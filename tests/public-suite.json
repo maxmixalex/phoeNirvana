@@ -21,6 +21,7 @@
     "test_nest_layout",
     "test_capacity_spans",
     "test_cm24_battery_policy",
-    "test_nest_endpoint_observer"
+    "test_nest_endpoint_observer",
+    "test_nest_launcher_arguments"
   ]
 }

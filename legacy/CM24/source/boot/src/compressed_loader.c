@@ -510,7 +510,7 @@ int pn_main(int argc, char **argv) {
     if (!scratch) { error = "Not enough memory for validation."; goto out; }
     copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
 #ifdef PN_LAUNCH_NEST
-    if(pnnest_handoff_capture_native((struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),
+    if(pnnest_launcher_capture31((struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),
         PN_BOOT_CONTEXT_BYTES,argv[0],signature)) {
         error="Nest source and Documents paths could not be verified.";goto out;
     }

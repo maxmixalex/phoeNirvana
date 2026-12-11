@@ -21,7 +21,7 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Scope | State and limit |
 | --- | --- |
 | Private source recovery | Complete bundle and tree verified; original private history preserved outside this repository. |
-| Public source tests | The prior 20 selected synthetic modules passed 114 local tests. Three newly added read-only endpoint-observer tests also pass; the complete suite was not repeated for this source-only addition. GitHub run 48718123868 completed successfully on public commit `33c6ae4ce54753502e8d43440521890c80a1c31e`. No private guest is booted by CI. |
+| Public source tests | The prior 20 selected synthetic modules passed 114 local tests. Three read-only endpoint-observer tests and the Launcher argument test with UndefinedBehaviorSanitizer also pass; the complete suite was not repeated for these source-only additions. GitHub run 48718123868 completed successfully on public commit `33c6ae4ce54753502e8d43440521890c80a1c31e`. No private guest is booted by CI. |
 | Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
 | Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
 | r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. The normal Settings return subsequently reached stock 3.1 Chinese Home without external Reset or memory injection. Uninstall and repeated full startup remain open. |
@@ -49,3 +49,19 @@ The optional Nest endpoint observer is read-only. It verifies exact runtime and
 ELF identities, fixed receipt layouts and split-bank mappings before reporting
 last-call counters and project queue roots. Its synthetic checks grant no ordinary
 startup, transfer, battery-freshness or hardware qualification.
+
+The first ordinary r7 Launcher attempt refused trusted path capture and recorded
+zero NAND mutation intents. That failed stage remains evidence and is not an
+accepted startup. The Launcher-only fix recognizes exactly two leading slashes
+only within the genuine Documents namespace, then invokes the unchanged strict
+handoff producer. Seventeen original ARM component cases pass; a new Launcher
+has been built, but its ordinary restart has not yet been executed. Runtime,
+PNCZ and resident capsule bytes are unchanged.
+
+| Launcher identity | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Earlier r7, ordinary path-capture refusal | 65,924 | `07c852de1977aa5b4775d74ce4074d66170b15aee0620df0116972146bb3db53` |
+| Launcher-only argument fix, ordinary restart pending | 66,372 | `c893888fece6e86ff2a798726c94e0f7cdca215d7a400c2ad9eab9ed8e0ec064` |
+
+These identities describe private artifacts; the artifacts and original firmware
+are not included in this source repository.

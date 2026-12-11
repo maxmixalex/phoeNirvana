@@ -55,3 +55,17 @@ ELF and source identities named in that endpoint's manifests. It reads fixed
 project receipts without guest calls, file enumeration or RAM writes. Snapshot
 state does not prove transfer history, fresh battery authorization or whole-system
 acceptance. The public tests do not need those private inputs or pyelftools.
+
+The Launcher-only argument test compiles the bounded normalization helper and
+unchanged shared handoff producer with UndefinedBehaviorSanitizer. It covers the
+original double-slash refusal, the accepted local Documents spelling, and rejected
+network/device, lookalike-root, traversal, oversized and empty-component paths:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v test_nest_launcher_arguments
+```
+
+The optional `verify_nest_handoff_stock31.py --launcher-arguments` component adds
+the same argument boundary cases to the existing original ARM identity checks.
+It requires the pinned private inputs described above and does not qualify an
+ordinary Launcher restart.

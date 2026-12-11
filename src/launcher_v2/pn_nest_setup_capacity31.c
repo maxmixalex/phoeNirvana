@@ -31,6 +31,39 @@ static int same(const struct pnnest_handoff *r,const struct namespace_identity *
            before->drive==after.drive&&before->handle==after.handle;
 }
 static uint8_t lower(uint8_t c){return c>='A'&&c<='Z'?(uint8_t)(c+32):c;}
+static uint32_t length(const char *s){
+    if(!s)return 256;
+    for(uint32_t n=0;n<256;n++)if(!s[n])return n;
+    return 256;
+}
+int pnnest_launcher_argument31(const char *program,const char *documents,const char **normalized) {
+    uint32_t n=length(program),d=length(documents);
+    if(!normalized||!n||n==256||d<2||d==256||program[0]!='/'||documents[0]!='/')return -6101;
+    if(documents[d-1]=='/')--d;
+    if(d<2)return -6101;
+    const char *candidate=program;
+    if(n>1&&program[1]=='/') {
+        if(n<3||program[2]=='/')return -6101;
+        ++candidate;--n;
+    }
+    /* Bind the observed spelling to the actual getter's local namespace,
+     * including its component boundary. Never reinterpret //host/path. */
+    if(n<=d+1||candidate[d]!='/')return -6101;
+    for(uint32_t i=0;i<d;i++)
+        if(lower((uint8_t)candidate[i])!=lower((uint8_t)documents[i]))return -6101;
+    char checked_queue[256];
+    if(pnnest_launcher_queue(candidate,checked_queue))return -6101;
+    *normalized=candidate;return 0;
+}
+int pnnest_launcher_capture31(struct pnnest_handoff *out,uint32_t bytes,
+                             const char *program,uint32_t signature) {
+    if(!out||bytes!=PNNEST_BOOT_CONTEXT_BYTES||signature!=0x102dc6b0u)return -6101;
+    const char *documents=FN(const char *(*)(void),0x10005d40u)();
+    const char *normalized;
+    int rc=pnnest_launcher_argument31(program,documents,&normalized);
+    if(rc)return rc;
+    return pnnest_handoff_capture_native(out,bytes,normalized,signature);
+}
 static int directory(const char *path) {
     uint8_t attribute=0;
     if(FN(int32_t (*)(uint8_t *,const char *),0x10396fa8u)(&attribute,path))return -6102;
