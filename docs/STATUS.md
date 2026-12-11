@@ -186,3 +186,20 @@ records cold Boot1 completion while explicitly retaining `passed=false`,
 strict reopen pending and semantic file comparison pending. Twelve
 standard-library synthetic tests cover profile corruption and cold-entry
 refusal. No model or runtime changes follow from this source addition.
+
+
+The independent current-cut UI continuation now has 14 synthetic admission
+checks and a plan-only check against the exact revalidated cold-cut evidence.
+It preserves the original failed cut report, uses a separate ancestry schema,
+and retains the existing capture, disk, RSS and wall limits. Normal keys, touch
+and separate VBUS segments are supported; USB file queues are explicitly
+unsupported. No recovery UI model run or strict reopen has been performed by
+this tool, and semantic recovery remains pending.
+
+The separate PN0506 Nest receipt observer has eight synthetic checks and a
+stock-endpoint rejection check. It binds the frozen ADC reader and existing
+runtime/ELF receipt decoder without converting ADC state into an ordinary v3
+endpoint. These checks do not qualify modern startup, fresh low-battery refusal,
+Nest transfers or hardware operation; the ongoing ADC guest work is reported
+separately only when its actual evidence is reviewed. No runtime bytes changed
+in this host-tool increment.

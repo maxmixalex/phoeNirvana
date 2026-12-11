@@ -160,3 +160,20 @@ Actual read-only revalidation retains the original Save wrapper hash and its
 private execution dependencies. The public wrapper currently matches that
 pin; a changed wrapper must be restored from the exact reviewed private source,
 not accepted by altering the hash. The original cut failure remains immutable.
+
+The current-cut UI continuation and separate PN0506 Nest observer add 14 and 8
+standard-library synthetic tests respectively. Run them without private inputs:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v test_si34_current_cut_ui test_nest_adc_observer
+```
+
+Actual recovery UI execution requires the exact private cold-cut addendum,
+control and source/artifact closure; the default operation only generates a plan.
+The optional ADC observer additionally requires the authorized frozen
+`read_si34_cm_adc_endpoint.py` helper, SHA-256
+`3b852afd3d639a0e8bfc20168bf9ec042fcee0ab50b244de124907461bab9623`,
+which remains outside this public export, plus the exact private ADC model,
+endpoint and runtime/ELF/source manifests. These private-input paths are not
+public CI or standalone native-build reproducibility claims. No fixture, model
+or firmware is supplied by the synthetic tests.

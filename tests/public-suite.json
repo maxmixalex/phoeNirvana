@@ -25,6 +25,8 @@
     "test_nest_launcher_arguments",
     "test_capacity_bind_modes",
     "test_nest_retained",
-    "test_revalidate_si34_save_cut_v3"
+    "test_revalidate_si34_save_cut_v3",
+    "test_si34_current_cut_ui",
+    "test_nest_adc_observer"
   ]
 }

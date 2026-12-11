@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 9119,
-      "sha256": "c639a7413caf254fe97fd187834df37bd736dd6346f58d9f432683d241cdd1d6",
+      "bytes": 10012,
+      "sha256": "df94aefabae93ae3cf89445e5c4beab4c1921268c5df5fd2ea11e3b57e4b3685",
       "publication_addition": true
     },
     {
@@ -67,6 +67,18 @@
       "path": "docs/PRIVATE-DEPENDENCIES.md",
       "bytes": 5088,
       "sha256": "cc1a4c3c6d6ed8b4179885552dff6227e971845eddbdfd1a327a9d39cf208466",
+      "publication_addition": true
+    },
+    {
+      "path": "docs/SI34-CURRENT-CUT-UI.md",
+      "bytes": 3391,
+      "sha256": "5dcfc9a0db712891f34efa7c2559f3f40854340b8689d78e611ccf3add6f3f86",
+      "publication_addition": true
+    },
+    {
+      "path": "docs/SI34-NEST-ADC-OBSERVER.md",
+      "bytes": 2129,
+      "sha256": "d217c030504cbe9b3f657f3e10f84964e7d77de643c6df76164565cf6488cf79",
       "publication_addition": true
     },
     {
@@ -83,8 +95,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 17031,
-      "sha256": "daa0a4b7df819543ff6d3feda493553c3ed8fb56851ce36dd89a019b4d84ccad",
+      "bytes": 18039,
+      "sha256": "a01b172cfc7441a6793a9713ba033ee435d0f4361fa920debcd611625c5f6300",
       "publication_addition": true
     },
     {
@@ -3035,8 +3047,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 830,
-      "sha256": "ee8f28457fb518d1ef084c20506f30f2b019f912c3a4a63d0cf5e435df5df0ff",
+      "bytes": 892,
+      "sha256": "a5ca4bffa3155f2dad8f1c7206a324f9c4903ac600ed822ff47c35fe4f88dac9",
       "publication_addition": true
     },
     {
@@ -3316,6 +3328,12 @@
       "publication_addition": true
     },
     {
+      "path": "tests/test_nest_adc_observer.py",
+      "bytes": 3745,
+      "sha256": "0f61833a3901ca37049be25b9db4788ce42a52651d991a63edb9c7593e834acf",
+      "publication_addition": true
+    },
+    {
       "path": "tests/test_nest_capacity.py",
       "bytes": 1119,
       "sha256": "499d05e5d2812baf5c2adb773528f63eb9bdf7b7fbe1657cd8ffd3a98f4849ce",
@@ -3558,6 +3576,12 @@
       "sha256": "1beee709bb6e356e8e634320b2c23d2aee81825c17df419327434e74f48c45c0",
       "baseline_git_blob": "f33515da8bde7a2c947bf17b18bae8e2e32e42a5",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tests/test_si34_current_cut_ui.py",
+      "bytes": 10053,
+      "sha256": "7de48719d892517d1c3d30e5bea8421cf988074265bf156bdfbe06011afec619",
+      "publication_addition": true
     },
     {
       "path": "tests/test_si34_diagnostic_after_log.py",
@@ -5217,6 +5241,12 @@
       "modified_from_baseline": false
     },
     {
+      "path": "tools/observe_si34_nest_adc_endpoint.py",
+      "bytes": 5727,
+      "sha256": "054ae474dd4220eba45318a558e387e823e388c2026417647299597cc7b7c828",
+      "publication_addition": true
+    },
+    {
       "path": "tools/observe_si34_nest_endpoint_v3.py",
       "bytes": 18628,
       "sha256": "e32970ced5de4ce0274142d77aab2616fbb1fe9a0ea5b534ba23a4eef3c5094b",
@@ -6301,6 +6331,12 @@
       "sha256": "e7b3a601713644562820753b6b57083003eecd1b046a4620a60819d10f9affe7",
       "baseline_git_blob": "8cec6c91d9046c0b3d065869256c7129288ea3f2",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tools/si34_current_cut_ui.py",
+      "bytes": 16484,
+      "sha256": "25bb70b212099519555caf491dc6849e2d56d8988b8c9d0f3073239716fda42a",
+      "publication_addition": true
     },
     {
       "path": "tools/si34_diagnostic_after_log.py",
