@@ -28,6 +28,10 @@ GUARDS=((0x1002f474,0x1002f7ec),(0x10496850,0x10496998),
 SITES=((0x1002f524,0x10493b54,'pnbr_cm24_startup'),
        (0x104cc610,0x104d3110,'pnbr_cm24_find_first_lower'),
        (0x104cc854,0x104d325c,'pnbr_cm24_find_next_lower'))
+DOCUMENTS_SITE=(0x1002f6f0,0x1002e1bc,'pnbr_cm24_nest_before_ui')
+DOCUMENTS_GUARDS=((0x1002eb70,0x1002ec3c),(0x1030218c,0x103021a4),
+                  (0x10022c1c,0x10022c4c),(0x10022244,0x100222dc),
+                  (0x100adb9c,0x100adcd8),(0x1002e1bc,0x1002e1ec))
 
 def elf_data(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -42,13 +46,15 @@ def elf_data(path):
         check(not any(used[off:off+sz]),'overlapping startup loads');used[off:off+sz]=bytes([1])*sz
         blob[off:off+fs]=s.data();loads.append(dict(address=a,bytes=sz,file_bytes=fs,flags=s['p_flags']))
     check(elf['e_entry']==symbols['pnbr_cm24_startup'],'startup entry differs')
-    for name in ('pnbr_cm24_startup','pnbr_cm24_find_first_lower','pnbr_cm24_find_next_lower','pnbr_cm24_terminal'):
+    hooks=['pnbr_cm24_startup','pnbr_cm24_find_first_lower','pnbr_cm24_find_next_lower','pnbr_cm24_terminal']
+    if 'pnbr_cm24_nest_before_ui'in symbols:hooks.append('pnbr_cm24_nest_before_ui')
+    for name in hooks:
         a=symbols[name];check(a%4==0 and any(x['flags']==5 and x['address']<=a<x['address']+x['bytes']for x in loads),'startup hook outside RX')
     return bytes(blob),symbols,loads
 
 def patches(raw,symbols):
     rows=[]
-    for site,callee,name in SITES:
+    for site,callee,name in SITES+((DOCUMENTS_SITE,)if 'pnbr_cm24_nest_before_ui'in symbols else ()):
         before=branch(site,callee,True);check(raw[site-BASE:site-BASE+4]==before,'original startup/directory call changed')
         rows.append(dict(address=site,before=before.hex(),after=branch(site,symbols[name],True).hex(),reason=name))
     return rows
@@ -73,6 +79,15 @@ def load_module(path):
     sm,_,ss=load_save(m['save_module']['path'])
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires actual native queue/temp-owner save module')
     blob,symbols,loads=elf_data(m['elf']['path']);raw=Path(m['original']['path']).read_bytes()
+    if m.get('nest_post_documents'):
+        check(m.get('walker_instruction_set')=='Thumb-1 ARM926 interworking' and
+              symbols['pnbr_walk_root']&1 and 'pnbr_cm24_nest_before_ui'in symbols,
+              'post-Documents hook or walker instruction-set binding differs')
+        check(m.get('nest_after_logger_start')is True and m.get('recovery_before_ready_bit2')is True and
+              all(x['address']+x['bytes']<=START+4096 if x['flags']==5 else x['address']==START+4096
+                  for x in loads),'post-Documents ordering or RX/RW page contract differs')
+        check(pin(m['walker_object']['path'])==m['walker_object'],'walker object changed')
+    else:check('pnbr_cm24_nest_before_ui'not in symbols,'undeclared post-Documents hook')
     check(('pnbr_nest_handoff'in symbols)==bool(m.get('retained_handoff')),
           'Boot retained symbol/manifest declaration differs')
     check(sha(raw)==RAW_SHA and blob==Path(m['pages']['path']).read_bytes(),'startup original or ELF differs')
@@ -89,6 +104,9 @@ def load_module(path):
                   all(slot[k]==nm['retained_handoff'][k]for k in ('address','bytes','epoch')),
                   'startup/Nest retained handoff pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
+        if m.get('nest_post_documents'):
+            check(nm.get('startup_uses_logger_pause')is True,'startup requires acknowledged logger pause')
+            imports['pnnest_cm24_startup_transfer']=ns['pnnest_cm24_startup_transfer']
         if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
     check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
     check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
@@ -107,6 +125,8 @@ def apply_module(image,original,path,used_end,reserved_end,save_path):
     check(m['save_module']==pin(save_path),'startup/save pairing');shared_binding(image,save_path)
     check(image[used_end-BASE:end-BASE]==bytes([0xa7])*(end-used_end),'startup overlap/canary')
     for lo,hi in GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'startup prerequisite code differs')
+    if m.get('nest_post_documents'):
+        for lo,hi in DOCUMENTS_GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'Documents initializer code differs')
     for p in m['patches']:
         a=p['address']-BASE;before=bytes.fromhex(p['before']);check(image[a:a+len(before)]==before,'startup hook occupied')
     for p in m['patches']:
@@ -156,6 +176,8 @@ def main():
         nm,_,ns=load_nest(a.nest_module)
         check(nm['save_module']==pin(a.save_module),'Nest/startup save pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
+        check(nm.get('startup_uses_logger_pause')is True,'new startup requires acknowledged logger pause')
+        imports['pnnest_cm24_startup_transfer']=ns['pnnest_cm24_startup_transfer']
         if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
     cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
@@ -165,7 +187,20 @@ def main():
     if a.nest_module:cmd+=['-DPN_NEST_RUNTIME','-I'+str(saved/'src/nest')]
     if a.nest_module and nm.get('native_capacity_preflight'):cmd+=['-DPN_NEST_CAPACITY']
     cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
-    cmd+=[str(saved/n)for n in SOURCES if n.endswith('.c')]+['-o',str(elf)]
+    walker=None;walk_command=None
+    if a.nest_module:
+        # Only the portable project traversal uses Thumb-1. Native OS call
+        # wrappers stay ARM; the linker provides AAPCS interworking. This
+        # preserves the exact one-page RX/two-page module and retained slot.
+        walker=out/'boot-walk-thumb.o'
+        walk_command=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-mthumb','-mthumb-interwork',
+            '-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto',
+            '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage',
+            '-Wall','-Wextra','-Werror','-c',str(saved/'src/save_service/pn_boot_recover.c'),'-o',str(walker)]
+        run=subprocess.run(walk_command,capture_output=True)
+        (out/'walker.stdout').write_bytes(run.stdout);(out/'walker.stderr').write_bytes(run.stderr);run.check_returncode()
+    cmd+=[str(walker)if walker and n.endswith('/pn_boot_recover.c')else str(saved/n)
+          for n in SOURCES if n.endswith('.c')]+['-o',str(elf)]
     run=subprocess.run(cmd,capture_output=True);(out/'build.stdout').write_bytes(run.stdout);(out/'build.stderr').write_bytes(run.stderr);run.check_returncode()
     blob,symbols,loads=elf_data(elf);pages=out/'boot-recovery.pages.bin';pages.write_bytes(blob)
     report=dict(schema='si34-native-boot-recovery-build/1',experimental=True,compiler=pin(compiler),command=cmd,
@@ -178,6 +213,9 @@ def main():
         uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,native_error_UI_implemented=False)
     if a.nest_module:
         report['nest_module']=pin(a.nest_module)
+        report.update(nest_post_documents=True,walker_instruction_set='Thumb-1 ARM926 interworking',
+                      walker_object=pin(walker),walker_command=walk_command,
+                      nest_after_logger_start=True,recovery_before_ready_bit2=True)
         check(nm.get('retained_handoff'),'new Boot build requires retained Nest ABI')
         report['retained_handoff']=retained_slot(elf)
     manifest=out/'boot-recovery.json';manifest.write_text(json.dumps(report,indent=2)+'\n')

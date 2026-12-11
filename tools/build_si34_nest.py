@@ -71,7 +71,9 @@ def elf_data(path):
         used[off:off+n]=b'\1'*n;data[off:off+f]=segment.data()
         loads.append(dict(address=a,bytes=n,file_bytes=f,flags=segment['p_flags']))
     check(elf['e_entry']==symbols['pnnest_native_entry']==START and START<symbols['__pnnest_end']<=END,'Nest entry/limit')
-    for name in ('pnnest_cm24_after_mount','pnnest_cm24_before_return','pnnest_cm24_directory_event','pnnest_tree_walk'):
+    lifecycle=['pnnest_cm24_after_mount','pnnest_cm24_before_return','pnnest_cm24_directory_event','pnnest_tree_walk']
+    if 'pnnest_cm24_startup_transfer'in symbols:lifecycle.append('pnnest_cm24_startup_transfer')
+    for name in lifecycle:
         a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
     return bytes(data),symbols,loads
 
@@ -99,6 +101,8 @@ def load_module(path):
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
     data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
+    check(('pnnest_cm24_startup_transfer'in symbols)==bool(m.get('startup_uses_logger_pause')),
+          'Nest startup logger-pause code/manifest declaration differs')
     check(('pnnest_retained_layout'in symbols)==bool(m.get('retained_handoff')),
           'Nest retained code/manifest declaration differs')
     if m.get('retained_handoff'):
@@ -179,6 +183,7 @@ def main():
          '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
          '-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
          '-Wl,--undefined=pnnest_cm24_startup_result',
+         '-Wl,--undefined=pnnest_cm24_startup_transfer',
          '-Wl,--undefined=pnnest_retained_layout',
          '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld'),
          '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
@@ -205,6 +210,7 @@ def main():
         native_crash_recovery_implemented=False,physical_execution_allowed=False,
         native_tree_support=True,tree_entries=128,tree_depth=8,
         native_capacity_preflight=True,
+        startup_uses_logger_pause=True,
         retained_handoff=retained_layout(elf),
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)

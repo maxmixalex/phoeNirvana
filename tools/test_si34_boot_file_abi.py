@@ -40,7 +40,14 @@ def load_frozen(path,expected):
     for spec in inputs:check(pin(spec['path'])==spec,'changed frozen input: '+spec['path'])
     check(m['original']['sha256']==RAW_SHA,'exact CM24 original required')
     sm,save,ss=load_save(m['save_module']['path'])
-    check(all(ss[k]==v for k,v in m['imports'].items()),'startup/save import binding')
+    shared=dict(ss)
+    if m.get('nest_module'):
+        from build_si34_nest import load_module as load_nest
+        nm,_,ns=load_nest(m['nest_module']['path'])
+        check(pin(m['nest_module']['path'])==m['nest_module'] and nm['save_module']==m['save_module'],
+              'startup/Nest import pairing')
+        shared.update(ns)
+    check(all(shared[k]==v for k,v in m['imports'].items()),'startup shared import binding')
     elf=ELFFile(io.BytesIO(Path(m['elf']['path']).read_bytes()))
     check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','ARM32 LE ELF required')
     symbols={s.name:s for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}

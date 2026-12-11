@@ -101,6 +101,34 @@ pass. Sixteen ARM component cases using the final decoder and paired Nest/Boot
 ELFs pass, including source-context destruction, Boot receipt clearing,
 unchanged rejection targets, corruption and generation refusal, and preserved
 call ABI. Thirteen malformed-layout controls are rejected. These checks start
-no OS or model and attach no media backend. The paired r8 ordinary boot has
-not been accepted; Home, browser handoff, Return, persistence and physical
-hardware remain unqualified for this candidate.
+no OS or model and attach no media backend. The paired r8 ordinary attempt kept its retained record valid, but stopped
+with -6101 because the Documents root was still empty at the early Nest call.
+The observer recorded zero visited/copied items and zero host source opens.
+That failed endpoint remains evidence, not a Home acceptance. Home, browser
+handoff, Return, persistence and physical hardware remain unqualified.
+
+
+The frozen r10b source keeps early storage recovery at `0x1002f524`, releases
+that lease, and leaves the original Documents/resource/logger initialization
+order intact. A separate hook at `0x1002f6f0`, before the original UI control
+call, pauses the initialized logger, acquires a fresh namespace lease, runs
+inbound Nest, releases the lease and resumes the logger. The original UI call
+is then forwarded with its arguments and return value. Task, CPU mode,
+interrupt, ready-state, authority, path, capacity and battery guards remain.
+Uncertain pause, I/O, release or resume failures stop the storage flow.
+
+The candidate passes 27 startup and 7 Return component cases, 10 malformed
+build-metadata controls, and 48 directory/63 file ABI fixtures. These compiled
+hook tests declare their OS and transfer substitutes. A separate read-only
+check executes 618 actual original Documents-initializer instructions on a
+copy of the failed endpoint and observes the expected root, with zero native
+filesystem calls. It does not produce an accepted endpoint or run the OS.
+
+Boot remains within its existing 8 KiB reservation: 3,872 bytes of RX, the
+2,744-byte receipt, and the separate 576-byte retained slot. Only the portable
+traversal is compiled as Thumb-1 with checked ARM interworking; native wrappers
+remain ARM. Nest stays within 32 KiB, the resident capsule is unchanged, and
+the total reservation remains 1852 KiB. The shared paused-transfer helper adds
+a conservative 168-byte nested compiler-frame budget on Return; full native
+stack-peak qualification is still open. Ordinary r10b boot and Home have not
+passed, and the intermediate r9 experiment is not the selected candidate.

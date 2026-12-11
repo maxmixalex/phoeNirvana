@@ -600,17 +600,22 @@ static void retry_queue_setup(void) {
     pnnest_native_cm24.result=rc;
     if(rc)pnnest_native_cm24.notice_pending=1;
 }
-static int return_transfer(void *parent) {
+static int paused_transfer(uint32_t direction) {
     struct pnlog_cm24_receipt logger={0};struct pnns_cm24_lease lease={0};
-    pnnest_native_cm24.return_ready=0;
-    /* The caller has completed the original unsaved-document pipeline. */
-    if(FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
     int rc=pnlog_cm24_pause(&logger);if(rc)storage_stop(rc);
     rc=pnns_cm24_acquire(&lease);if(rc)storage_stop(rc);
-    rc=run(&lease,PNNEST_OUTBOUND);
+    rc=run(&lease,direction);
     if(!soft_result(rc))storage_stop(rc); /* uncertain storage is never resumed as writable */
     int release=pnns_cm24_release(&lease);if(release)storage_stop(release);
     release=pnlog_cm24_resume(&logger);if(release)storage_stop(release);
+    return rc;
+}
+int pnnest_cm24_startup_transfer(void){return paused_transfer(PNNEST_INBOUND);}
+static int return_transfer(void *parent) {
+    pnnest_native_cm24.return_ready=0;
+    /* The caller has completed the original unsaved-document pipeline. */
+    if(FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
+    int rc=paused_transfer(PNNEST_OUTBOUND);
     /* A status acknowledgement is not consent to skip the transfer. The
      * explicit original OK/Cancel choice runs after all storage is released. */
     if(rc!=PNNEST_LOW_BATTERY&&rc!=PNNEST_NO_SPACE&&rc!=PNNEST_NO_MEMORY)show_status(parent);

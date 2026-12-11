@@ -29,12 +29,17 @@ def main():
                 saved={i:0x5a000000+i for i in range(4,12)}
                 for i,v in saved.items():u.reg_write(getattr(ar,'UC_ARM_REG_R'+str(i)),v)
                 def code(cpu,pc,size,unused):
-                    if pc not in (callee,0x10429b58):return
+                    event=s.get('pnnest_cm24_directory_event')
+                    if pc not in (callee,0x10429b58,event):return
                     check(cpu.reg_read(ar.UC_ARM_REG_SP)%8==0,'AAPCS call stack alignment')
                     if pc==callee:
                         seen=[cpu.reg_read(getattr(ar,'UC_ARM_REG_R'+str(i)))for i in range(min(4,len(args)))]
                         if len(args)>4:seen.append(word(cpu.reg_read(ar.UC_ARM_REG_SP)))
                         check(seen==args,'directory-call arguments changed');calls.append('lower');value=status
+                    elif pc==event:
+                        check(cpu.reg_read(ar.UC_ARM_REG_R0)==kind and
+                              cpu.reg_read(ar.UC_ARM_REG_R1)==status&0xffffffff,'Nest observer arguments changed')
+                        calls.append('event');value=0
                     else:calls.append('task');value=current
                     cpu.reg_write(ar.UC_ARM_REG_R0,value&0xffffffff);cpu.reg_write(ar.UC_ARM_REG_PC,cpu.reg_read(ar.UC_ARM_REG_LR))
                 u.hook_add(uc.UC_HOOK_CODE,code);u.emu_start(s[name],stop,count=5000)
@@ -44,7 +49,8 @@ def main():
                 own=active and current==owner
                 check(word(rec+52)==int(bool(own)) and word(rec+56)==int(bool(active and current!=owner)),'observer task isolation')
                 if own:check(word(rec+60)==(status if expected==kind else -6007)&0xffffffff,'observed original status changed')
-                check(calls==(['lower','task']if active else ['lower']),'unexpected service calls')
+                check(calls==['lower']+(['event']if 'pnnest_cm24_directory_event'in s else [])+
+                      (['task']if active else []),'unexpected service calls')
                 results.append(dict(wrapper=name,case=label,status=status,args_unchanged=True,return_unchanged=True,callee_saved_and_stack_preserved=True))
     report=dict(schema='si34-compiled-ARM-boot-directory-ABI-fixtures/1',module=pin(a.module),tool=pin(__file__),cases=results,count=len(results),all_passed=True,
         original_native_directory_function_executed=False,filesystem_or_media_tested=False,whole_system_qualified=False,physical_execution=False)

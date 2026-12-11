@@ -109,3 +109,17 @@ not start an OS or attach storage. The native builders still require the
 excluded inputs listed in [private dependencies](PRIVATE-DEPENDENCIES.md).
 No private checkpoint, captured record or generated native artifact is
 distributed with this source.
+
+
+The optional `tools/verify_nest_documents_order.py` checks the later startup
+ordering in paired private Boot/Nest modules. Its 27 startup and 7 Return
+cases execute the compiled project hooks with explicitly substituted OS and
+transfer callbacks. They include pause/acquire/release/resume errors, task and
+ready-state refusal, soft admission outcomes, repeat calls, and ARM/Thumb
+interworking. An optional separately declared native-initializer check needs
+the exact failed endpoint, raw input and namespace component ELF; it reads a
+copy and produces no accepted endpoint. The directory and file ABI tools also
+support the exact Nest imports while retaining their declared service fixtures.
+These optional tools are outside the public synthetic suite and retain all
+private dependency requirements. Component counts do not qualify normal boot,
+storage persistence or maximum native stack use.

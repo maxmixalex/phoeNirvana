@@ -8,6 +8,7 @@
 #include "pn_nest_native_cm24.h"
 #include "pn_nest.h"
 #include "pn_nest_retained.h"
+extern int pnnest_cm24_startup_transfer(void);
 struct pnnest_retained pnbr_nest_handoff __attribute__((section(".pnnest_handoff"),used));
 #endif
 #define FN(type,address) ((type)(uintptr_t)(address))
@@ -173,6 +174,15 @@ __attribute__((noinline,noreturn)) void pnbr_cm24_terminal(void){
         for(volatile uint32_t i=0;i<65536u;i++)__asm__ volatile("nop");
     }
 }
+static void release_lease(void){
+    pnbr_cm24.active=0;
+    pnbr_cm24.release_status=pnns_cm24_release(&pnbr_cm24.lease);
+    if(pnbr_cm24.release_status){pnbr_cm24.result=PNBR_RELEASE;pnbr_cm24_terminal();}
+}
+static void acquire_lease(void){
+    pnbr_cm24.lease_status=pnns_cm24_acquire(&pnbr_cm24.lease);
+    if(pnbr_cm24.lease_status){pnbr_cm24.result=PNBR_LEASE;pnbr_cm24_terminal();}
+}
 int32_t pnbr_cm24_startup(uint32_t argument){
     if(pnbr_cm24.magic){pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();}
     zero(&pnbr_cm24,sizeof(pnbr_cm24));pnbr_cm24.magic=MAGIC;pnbr_cm24.stage=1;
@@ -189,13 +199,29 @@ int32_t pnbr_cm24_startup(uint32_t argument){
        (pnbr_cm24.ready_bits_before&2u)||pnbr_cm24.documents_initialized||pnbr_cm24.logger_backing_before||word(0x114fb640u)){
         pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();
     }
-    pnbr_cm24.stage=2;pnbr_cm24.lease_status=pnns_cm24_acquire(&pnbr_cm24.lease);
-    if(pnbr_cm24.lease_status||pnbr_cm24.lease.open_files){pnbr_cm24.result=PNBR_LEASE;pnbr_cm24_terminal();}
+    pnbr_cm24.stage=2;acquire_lease();
+    if(pnbr_cm24.lease.open_files){pnbr_cm24.result=PNBR_LEASE;pnbr_cm24_terminal();}
     pnbr_cm24.stage=3;pnbr_cm24.active=1;
     pnbr_cm24.result=pnbr_walk_root(&api,0,&pnbr_cm24.walk);
     if(pnbr_cm24.result||pnbr_cm24.native_cursor_active||pnbr_cm24.files.open_descriptors)pnbr_cm24_terminal();
+    pnbr_cm24.stage=4;release_lease();
+    pnbr_cm24.stage=5;pnbr_cm24.completed=1;return 0;
+}
 #ifdef PN_NEST_RUNTIME
-    int nest_result=pnnest_cm24_after_mount(&pnbr_cm24.lease);
+/* The original startup has initialized Documents and enabled the logger.
+ * Before its final file/UI control call, use the same acknowledged logger
+ * pause and namespace lease as normal Return. Do not admit an unpaused log
+ * backing handle or reorder any original initialization call. */
+uint32_t pnbr_cm24_nest_before_ui(uint32_t mode,uint32_t context){
+    uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));
+    if(pnbr_cm24.magic!=MAGIC||pnbr_cm24.stage!=5||pnbr_cm24.completed!=1||
+       pnbr_cm24.active||pnbr_cm24.lease.active||task()!=pnbr_cm24.task||
+       mode||(status&0xffu)!=0x13u||pnbr_cm24.task!=word(CURRENT)||pnbr_cm24.task!=word(EXECUTE)||
+       (word(0x11458c18u)&18u)!=18u||!word(0x114fb63cu)||word(0x114fb640u)!=1u){
+        pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();
+    }
+    pnbr_cm24.stage=6;
+    int nest_result=pnnest_cm24_startup_transfer();
 #ifdef PN_NEST_CAPACITY
     if(!pnnest_cm24_startup_result(nest_result)) {
 #else
@@ -205,9 +231,7 @@ int32_t pnbr_cm24_startup(uint32_t argument){
 #endif
         pnbr_cm24.result=nest_result;pnbr_cm24_terminal();
     }
-#endif
-    pnbr_cm24.active=0;pnbr_cm24.stage=4;
-    pnbr_cm24.release_status=pnns_cm24_release(&pnbr_cm24.lease);
-    if(pnbr_cm24.release_status){pnbr_cm24.result=PNBR_RELEASE;pnbr_cm24_terminal();}
-    pnbr_cm24.stage=5;pnbr_cm24.completed=1;return 0;
+    pnbr_cm24.stage=8;
+    return FN(uint32_t (*)(uint32_t,uint32_t),0x1002e1bcu)(mode,context);
 }
+#endif

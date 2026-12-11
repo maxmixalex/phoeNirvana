@@ -29,8 +29,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 3457,
-      "sha256": "c0f9d5906b65fee6a03457b476948c21f7558b95a1714bc146ddaeab073f1fe6",
+      "bytes": 3531,
+      "sha256": "dba39471a42e971f650ea9d4074fe379074a696b0197f1b69b3ce4b6de205a0b",
       "publication_addition": true
     },
     {
@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 6471,
-      "sha256": "8428ce28ed877321da0a0b3f78fe962ebd2ae9cb7f0b6cf7af1cc43bfcebb9d4",
+      "bytes": 7367,
+      "sha256": "d43c79cbe3c111b329f6b787a691c5cae9462bb212ca142584d202194e166c65",
       "publication_addition": true
     },
     {
@@ -71,8 +71,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 11007,
-      "sha256": "c9f80582231b07b7f4dfdbd4243100c04b5d59962c734557fae24dd5e47bd8e2",
+      "bytes": 12911,
+      "sha256": "9a9eb61842d8c1462c505cc0aa03adf8fd70a5a376621ff95de199123ed42532",
       "publication_addition": true
     },
     {
@@ -1988,8 +1988,8 @@
     },
     {
       "path": "src/nest/README.md",
-      "bytes": 16599,
-      "sha256": "866da683f03d2a3b094cdc143783af37ab5151233c8f686912935d7e3d641c8d",
+      "bytes": 17221,
+      "sha256": "1818cabed10a173006507112cd18b7aa3462eeaec21bf3106829b1119b75e7f0",
       "publication_addition": true
     },
     {
@@ -2054,8 +2054,8 @@
     },
     {
       "path": "src/nest/pn_nest_native_cm24.c",
-      "bytes": 35377,
-      "sha256": "8adaf7e2119591dc1a86892a5bb5cce6e540e3dc81727f78d40f2049f0d2d0a5",
+      "bytes": 35562,
+      "sha256": "c6d343d82ed2b6ed8a6440c82a728297c678918defe85368e2bf05d2721ec409",
       "publication_addition": true
     },
     {
@@ -2419,8 +2419,8 @@
     },
     {
       "path": "src/save_service/cm24_boot_recover.c",
-      "bytes": 10802,
-      "sha256": "08d8b513e2718509b819ebfd5d39ebbebe96c2379cb14a8d100276f1d65b739e",
+      "bytes": 11950,
+      "sha256": "fdf2accafa72ca8978d3b7d4de5862b37c42e99692fa34a8cf0e4e9841800053",
       "baseline_git_blob": "08a5b2a53457af7126454a662547a3463ef8d73b",
       "modified_from_baseline": true
     },
@@ -4390,8 +4390,8 @@
     },
     {
       "path": "tools/build_si34_boot_recovery.py",
-      "bytes": 13203,
-      "sha256": "82ef4350edde5c28fcd95195a83bd4b78d8184b46749d27ae71b70f419d7b7ab",
+      "bytes": 16231,
+      "sha256": "34af03ada2941778e2d621b1b8ee8ce76b68b89d4945dc5582b14bcca0bfdc10",
       "baseline_git_blob": "106e569e6ce6c061dd591e8dce7f76e10be883c2",
       "modified_from_baseline": true
     },
@@ -4460,8 +4460,8 @@
     },
     {
       "path": "tools/build_si34_nest.py",
-      "bytes": 14321,
-      "sha256": "3c54d45b192ece1a707c3c14725cfa450c487508da86e4c9acf687a2f42303e7",
+      "bytes": 14708,
+      "sha256": "129a2a699b6139781d6f8a0dca4280fe3066b5c256cb2c81a8b575b86e04ea74",
       "publication_addition": true
     },
     {
@@ -5194,8 +5194,8 @@
     },
     {
       "path": "tools/observe_si34_nest_endpoint_v3.py",
-      "bytes": 18129,
-      "sha256": "242bc40ada1fb743fcd555b26897b06d010f071d8e271768c6d2db47985ac4bb",
+      "bytes": 18628,
+      "sha256": "e32970ced5de4ce0274142d77aab2616fbb1fe9a0ea5b534ba23a4eef3c5094b",
       "publication_addition": true
     },
     {
@@ -7615,10 +7615,10 @@
     },
     {
       "path": "tools/test_si34_boot_directory_abi.py",
-      "bytes": 4395,
-      "sha256": "6dfa478ed2e3a8a8967699231b8a2b3ce9e3625393edf89ee19e79b17bb2d421",
+      "bytes": 4814,
+      "sha256": "728d277e7ff7ce2833f34b4aade418d132a9ed63c493c222d6892012d5851b1a",
       "baseline_git_blob": "e0f91f14b51d04ce7d072c076a86151fec1ff25f",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
     },
     {
       "path": "tools/test_si34_boot_display_arm.py",
@@ -7636,10 +7636,10 @@
     },
     {
       "path": "tools/test_si34_boot_file_abi.py",
-      "bytes": 20419,
-      "sha256": "672c9b4978018adcf83caf5a0e51a30a6060d3230d2775da0588d515b6874be8",
+      "bytes": 20761,
+      "sha256": "8e02d75ec966744c0436110ea18151ee59699ed20bf24afb1d35fe75e20b9ed6",
       "baseline_git_blob": "f8e5a638962fc4aa46fa3ce754d802844db004c6",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
     },
     {
       "path": "tools/test_si34_capacity_binding_arm.py",
@@ -8077,6 +8077,12 @@
       "path": "tools/verify_nest_cm24_names.py",
       "bytes": 14971,
       "sha256": "064253511a7946fd887d5e7a5f7d8ce47e7312bc7dfa3b56bff3ef736a135965",
+      "publication_addition": true
+    },
+    {
+      "path": "tools/verify_nest_documents_order.py",
+      "bytes": 15680,
+      "sha256": "241361e71da974b8172459912399548608f0be1b9df1ad1c4aa3116ea94518c7",
       "publication_addition": true
     },
     {

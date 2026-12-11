@@ -233,8 +233,14 @@ def inspect_memory(data,runtime_path):
     boot_view={k:v for k,v in boot_fields.items()if k not in('task','logger_backing_before')}
     boot_view['stage_name']={0:'not_recorded',1:'original_init',2:'namespace_acquire',
         3:'recovery_and_nest',4:'namespace_release',5:'completed',255:'terminal_stop'}.get(boot_fields['stage'],'invalid')
+    if boot.get('nest_post_documents'):
+        boot_view['stage_name']={0:'not_recorded',1:'original_init',2:'recovery_namespace_acquire',
+            3:'recovery',4:'recovery_namespace_release',5:'recovery_completed',
+            6:'nest_with_logger_pause',8:'completed_before_original_UI_control',
+            255:'terminal_stop'}.get(boot_fields['stage'],'invalid')
     boot_view['magic_valid']=boot_fields['magic']==0x52424e50
     lease_view={k:lease[k]for k in ('active','handle','open_files','release_fault','stage','native_status','result','teardown_transferred')}
+    if boot.get('nest_post_documents'):lease_view['scope']='early_recovery_only; later Nest owns a separate paused-logger lease'
     require(pin(runtime_path)==runtime_pin,'runtime metadata changed during observation')
     return dict(runtime=runtime_pin,nest=np,boot=bp,resident_elf=ri.pin,verified_readonly_bytes=verified,
         last_transfer=dict(report,direction_name={0:'not_recorded',1:'inbound',2:'outbound'}[report['direction']],
