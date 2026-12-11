@@ -1,0 +1,18 @@
+{
+  "scope": "Synthetic host and C component tests; no proprietary images or historical evidence required",
+  "modules": [
+    "test_checkpoint",
+    "test_recovery",
+    "test_server",
+    "test_store",
+    "test_virtual_disk",
+    "test_si3_transaction",
+    "test_si3_rel31_io",
+    "test_si3_rel31_flush",
+    "test_si3_rel31_cycle",
+    "test_si34_transaction_strict",
+    "test_si34_save_replace",
+    "test_si34_container_archive",
+    "test_si34_animation_memory"
+  ]
+}

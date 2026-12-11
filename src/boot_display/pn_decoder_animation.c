@@ -1,0 +1,144 @@
+/* SPDX-License-Identifier: MIT
+ * SRAM-only display during verified decoding. Panel ordering derives from
+ * the retained original legacy backend; bounded SSP/clock checks match the
+ * existing quiesce transaction. No original OS service survives this point.
+ */
+#include "pn_decoder_animation.h"
+#include "pn_boot_display_handoff.h"
+#include "pn_boot_animation.h"
+#include "pn_legacy_lcd_context.h"
+#include "pn_compressed.h"
+#include "pn_compressed_launch.h"
+#include "pn_watchdog_reset.h"
+#define R32(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define R8(a) (*(volatile uint8_t *)(uintptr_t)(a))
+#define LCD 0xc0000000u
+#define SSP 0x90040000u
+#define CLOCK_FIELDS 0xc01ff1feu
+#define POLLS 4096u
+_Static_assert(PNDA_DECODER_FRAME>=PNCP_OUTPUT_END &&
+               PNDA_DECODER_FRAME>=PN_BOOT_CONTEXT_DRAM+PN_BOOT_CONTEXT_BYTES &&
+               PNDA_DECODER_FRAME+PNDA_FRAME_BYTES<PNCP_INPUT_BASE,"decoder display ownership");
+static struct pnba_state render;
+static uint32_t active,stage,screen_control;
+static void drain(void) {uint32_t z=0;__asm__ volatile("mcr p15,0,%0,c7,c10,4"::"r"(z):"memory");}
+static uint32_t tick(void) {return R32(0x900d0024u)&65535u;}
+static int wait_ticks(uint32_t duration) {
+    uint32_t start=tick(),last=start,unchanged=0,budget=(duration+1u)*POLLS;
+    while(budget--) {
+        uint32_t now=tick();if(((start-now)&65535u)>=duration)return 1;
+        if(now==last) {if(++unchanged>=POLLS)return 0;}
+        else {last=now;unchanged=0;}
+    }
+    return 0;
+}
+static void checked_wait(uint32_t n) {if(!wait_ticks(n))pn_watchdog_reset_original();}
+static uint32_t divide(uint32_t a,uint32_t b) {
+    uint32_t q=0,r=0;
+    for(unsigned n=0;n<32u;n++) {r=(r<<1)|(a>>31);a<<=1;q<<=1;if(r>=b){r-=b;q|=1u;}}
+    return q;
+}
+struct panel {uint32_t clock,cpsr,scr;};
+static int panel_prepare(struct panel *p) {
+    uint32_t requested,current,budget=POLLS;
+    do {requested=R32(0x900b0000u);current=R32(0x900b0024u);
+        if(!((requested^current)&CLOCK_FIELDS))break;}while(--budget);
+    if(!budget)return 0;
+    uint32_t hz;
+    if(current&0x100u)hz=48000000u>>((current>>30)+2u);
+    else {
+        uint32_t divisor=current&0xfeu,multiplier=(current>>15)&63u;
+        if(!divisor || !multiplier)return 0;
+        hz=divide(divide(6000000u*multiplier,divisor),((current>>12)&7u)+1u)>>1;
+    }
+    if(!hz)return 0;
+    uint32_t best=0xffffffffu;p->cpsr=0;p->scr=0;p->clock=current;
+    for(uint32_t c=2;c<=254u;c+=2u)for(uint32_t d=1;d<=256u;d++)
+        if((uint64_t)1000000u*c*d>=hz) {
+            uint32_t product=c*d;
+            if(product<best){best=product;p->cpsr=c;p->scr=d-1u;}break;
+        }
+    return best!=0xffffffffu && !(((R32(0x900b0000u)^current)|
+                                  (R32(0x900b0024u)^current))&CLOCK_FIELDS);
+}
+static int status(uint32_t mask,uint32_t value) {
+    for(uint32_t n=POLLS;n;n--)if((R32(SSP+12u)&mask)==value)return 1;
+    return 0;
+}
+static int panel_word(const struct panel *p,uint32_t command,uint32_t value) {
+    if(command>255u || value>255u ||
+       (((R32(0x900b0000u)^p->clock)|(R32(0x900b0024u)^p->clock))&CLOCK_FIELDS))return 0;
+    uint32_t gate=R32(0x900b0018u),power=R32(0x900a0004u);
+    R32(0x900b0018u)=gate&~1u;R32(0x900a0004u)=power&~0x800u;drain();
+    uint32_t cr0=R32(SSP),cr1=R32(SSP+4u),prescale=R32(SSP+16u),imsc=R32(SSP+20u);
+    int ok=!(cr1&2u) && !(R32(SSP+36u)&3u) && (R32(SSP+12u)&0x15u)==1u;
+    if(ok) {
+        R32(SSP+4u)=cr1&~7u;R32(SSP+20u)=imsc&~15u;
+        R32(SSP+16u)=p->cpsr;R32(SSP)=0xcfu|(p->scr<<8);
+        ok=status(2u,2u);
+        if(ok) {
+            R32(SSP+8u)=(command<<8)|value;R32(SSP+4u)=(cr1&~7u)|2u;
+            /* An issued frame cannot be rolled back by disabling SSE. */
+            if(!status(4u,4u))pn_watchdog_reset_original();
+            (void)R32(SSP+8u);
+            if(!status(0x11u,1u) || (R32(SSP+12u)&4u))pn_watchdog_reset_original();
+        }
+        R32(SSP+4u)&=~2u;R32(SSP)=cr0;R32(SSP+16u)=prescale;
+        R32(SSP+20u)=imsc;R32(SSP+4u)=cr1;
+    }
+    R32(0x900a0004u)=(R32(0x900a0004u)&~0x800u)|(power&0x800u);
+    R32(0x900b0018u)=(R32(0x900b0018u)&~1u)|(gate&1u);drain();return ok;
+}
+static int profile(const struct pn_legacy_lcd_boot *p) {
+    if(p->magic!=PN_LCD_BOOT_MAGIC || p->version!=PN_LCD_BOOT_VERSION ||
+       p->bytes!=PN_LCD_BOOT_BYTES || p->valid!=PN_LCD_BOOT_VALID_ALL ||
+       pncp_crc32(p,124u)!=p->crc32 || p->width!=320u || p->height!=240u ||
+       p->bpp!=16u || p->color!=1u || (p->control&0xebfu)!=0x82du ||
+       (((p->timing[0]>>2)&63u)+1u)*16u!=320u ||
+       (p->timing[1]&1023u)+1u!=240u || ((p->timing[2]>>16)&1023u)+1u!=320u ||
+       p->spi_count>PN_LCD_BOOT_SPI_PAIRS)return 0;
+    for(uint32_t i=0;i<p->spi_count;i++)if(p->spi[i].command>255u || p->spi[i].value>255u)return 0;
+    uint32_t lo=p->brightness_min,hi=p->brightness_max;
+    if(lo>hi){uint32_t t=lo;lo=hi;hi=t;}
+    return p->brightness_default>=lo && p->brightness_default<=hi;
+}
+int pnda_begin(void) {
+    const struct pn_legacy_lcd_boot *p=(const void *)(PN_BOOT_CONTEXT_SRAM+PN_LCD_BOOT_OFFSET);
+    uint32_t ctl,cpsr;struct panel panel;
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
+    __asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
+    if(active || (ctl&5u) || (cpsr&0xc0u)!=0xc0u || !profile(p) ||
+       R32(LCD+24u)!=(p->control&~0x801u) || !panel_prepare(&panel))return 0;
+    if(!pnba_begin(&render,(volatile uint16_t *)PNDA_DECODER_FRAME,76800u,320u,
+                   (p->control&0x100u)?PNBA_RGB565:PNBA_BGR565,PNBA_OWNER_DECODER,tick()))return 0;
+    /* Same GPIO23 direction/low output as the existing legacy panel driver. */
+    R8(0x90000090u)&=0x7fu;R8(0x90000094u)&=0x7fu;drain();
+    R32(LCD+24u)=0;
+    for(uint32_t i=0;i<4;i++)R32(LCD+4u*i)=p->timing[i];
+    R32(LCD+16u)=PNDA_DECODER_FRAME;R32(LCD+20u)=PNDA_DECODER_FRAME;
+    R32(0x900f0020u)=0x100u;drain();checked_wait(328u);
+    R32(LCD+24u)=(p->control&~0x800u)|1u;drain();checked_wait(33u);
+    R32(LCD+24u)=p->control|0x801u;drain();checked_wait(33u);
+    for(uint32_t i=0;i<p->spi_count;i++)
+        if(!panel_word(&panel,p->spi[i].command,p->spi[i].value))pn_watchdog_reset_original();
+    if(!panel_word(&panel,7u,0xefu) || !panel_word(&panel,0x30u,4u))pn_watchdog_reset_original();
+    checked_wait(4916u);R32(0x900f0020u)=0x1ffu;checked_wait(4u);
+    R32(0x900f0020u)=p->brightness;drain();
+    screen_control=p->control;active=1u;return 1;
+}
+void pnda_progress(uint32_t current,uint32_t done,uint32_t total) {
+    stage=current;
+    if(!active)return;
+    if(R32(LCD+16u)!=PNDA_DECODER_FRAME || R32(LCD+24u)!=screen_control)
+        pn_watchdog_reset_original();
+    if(pnba_step(&render,PNBA_OWNER_DECODER,tick(),current,done,total))drain();
+}
+void pnda_hash_progress(uint32_t done,uint32_t total) {pnda_progress(stage,done,total);}
+int pnda_handoff(void) {
+    if(!active)return 1;
+    pnda_progress(stage,1u,1u);
+    int result=((int (*)(uint32_t,uint32_t,uint32_t))(uintptr_t)PNDA_NATIVE_CODE)
+                (PNDA_DECODER_FRAME,screen_control,PNDA_ABI);
+    if(result) {pnba_release(&render,PNBA_OWNER_DECODER);active=0;}
+    return result;
+}

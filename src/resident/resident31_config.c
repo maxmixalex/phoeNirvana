@@ -1,0 +1,19 @@
+#include "resident31.h"
+#ifndef PNR_OUTER_SECTORS
+#define PNR_OUTER_SECTORS 32768u
+#endif
+#ifndef PNR_STORAGE_SECTORS
+#define PNR_STORAGE_SECTORS 15555u
+#define PNR_STORAGE_UUID 0xa0,0xec,0x00,0x6b,0x9a,0x6d,0x4f,0xdc,0x9e,0xf1,0x23,0xff,0x19,0x2b,0x4b,0x23
+#endif
+
+/* Separate translation unit, compiled with -fno-lto. Consumers must read
+ * the immutable configuration, not fold these standalone-verifier defaults.
+ * The packer binds request_ptr/payload_ptr to linked gateway symbols, records
+ * before/after page hashes and then seals the capsule. */
+const struct pnr_config pnr_configuration
+    __attribute__((section(".rodata.pnr_configuration"))) = {
+    PNR_MAGIC,PNR_VERSION,PNR_SHARED_LO,PNR_SHARED_HI,PNR_OUTER_SECTORS,83,
+    {{PNR_STORAGE_UUID},1,PNR_STORAGE_SECTORS},
+    0x1153b000u,0x11539000u
+};

@@ -1,0 +1,15 @@
+name: Public host checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Synthetic host and C component tests
+        run: python3 build.py check
+      - name: Compile interpreter model
+        run: python3 build.py model

@@ -1,0 +1,38 @@
+/* Temporary use of the native modern SRAM save/restore contract. */
+#ifndef PN_CM_POWER_BORROW_H
+#define PN_CM_POWER_BORROW_H
+#include <stdint.h>
+#include <stddef.h>
+#define PN_CM_SAVE_GLOBAL 0x113f724cu
+#define PN_CM_POWER_WINDOW 0xa4001000u
+#define PN_CM_POWER_WINDOW_BYTES 0x9f4u
+#define PN_CM_POWER_ENTRY 0xa4001014u
+struct pn_cm_power_memory {
+    void *context;
+    int (*read)(void *,uint32_t,void *,uint32_t);
+    int (*write)(void *,uint32_t,const void *,uint32_t);
+    /* Must clean copied data and synchronize the instruction view before entry. */
+    int (*publish_code)(void *,uint32_t,uint32_t);
+};
+struct pn_cm_power_preconditions {
+    /* ASIC 0x101 is shared with CX. The caller must independently establish
+     * the qualified CM-CAS product and physical RAM size from its platform
+     * contract; the ASIC value alone never supplies those identities. */
+    uint32_t asic,cpsr,ttbr,dma_enabled,lcd_control,product,ram_bytes;
+};
+struct pn_cm_power_borrowed {
+    uint32_t state,backup,entry,bytes;
+};
+enum { PN_CM_POWER_OK=0,PN_CM_POWER_GUARD=-1,PN_CM_POWER_READ=-2,
+       PN_CM_POWER_WRITE=-3,PN_CM_POWER_PUBLISH=-4,PN_CM_POWER_ROLLBACK=-5 };
+/* No MMIO side effect or entry is performed here. The caller must establish a
+ * complete CM PMU shutdown contract separately. On success the code is ready
+ * in an already-saved window; native modern resume restores the whole window.
+ * A copy/publish failure attempts exact rollback from the native DRAM backup.
+ * Never enter the leaf unless return==OK and state==1. */
+int pn_cm_power_borrow(const struct pn_cm_power_memory *,
+    const struct pn_cm_power_preconditions *,struct pn_cm_power_borrowed *);
+/* Abort after installation but before entry; restore the complete native
+ * interval, verify it and synchronize instructions. Does not touch PMU. */
+int pn_cm_power_release(const struct pn_cm_power_memory *,struct pn_cm_power_borrowed *);
+#endif

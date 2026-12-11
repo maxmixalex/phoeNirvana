@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef PN_BOOT_ANIMATION_H
+#define PN_BOOT_ANIMATION_H
+#include <stdint.h>
+#include <stddef.h>
+
+#define PNBA_WIDTH 320u
+#define PNBA_HEIGHT 240u
+#define PNBA_BAR_X 79u
+#define PNBA_BAR_Y 120u
+#define PNBA_BAR_WIDTH 160u
+#define PNBA_BAR_HEIGHT 7u
+#define PNBA_FRAME_TICKS 1311u /* Our 40 ms cadence, using the 32768 Hz counter. */
+#define PNBA_OWNER_LAUNCHER 1u
+#define PNBA_OWNER_DECODER 2u
+#define PNBA_OWNER_RUNTIME 3u
+#define PNBA_RGB565 0u
+#define PNBA_BGR565 1u
+
+/* Caller owns the framebuffer and its synchronization. No allocation, MMIO,
+ * sleeps, callbacks or permanent task. The state belongs to that same owner.
+ * Unknown formats and short/overflowing extents are rejected before any write. */
+struct pnba_state {
+    volatile uint16_t *pixels;
+    uint32_t stride, owner, format, active;
+    uint32_t last_tick, frame, stage, error, updates;
+};
+int pnba_begin(struct pnba_state *, volatile uint16_t *, size_t pixel_count,
+               uint32_t stride, uint32_t format, uint32_t owner, uint32_t tick);
+int pnba_step(struct pnba_state *, uint32_t owner, uint32_t tick,
+              uint32_t stage, uint32_t done, uint32_t total);
+int pnba_error(struct pnba_state *, uint32_t owner, uint32_t error);
+void pnba_release(struct pnba_state *, uint32_t owner);
+#endif

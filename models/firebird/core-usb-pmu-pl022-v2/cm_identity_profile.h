@@ -1,0 +1,33 @@
+/* Observed CM-CAS identity experiment; host configuration, not guest state. */
+#ifndef PN_CM_IDENTITY_PROFILE_H
+#define PN_CM_IDENTITY_PROFILE_H
+#include <stdint.h>
+#include <string.h>
+#define PN_CM_IDENTITY_LEGACY_SNAPSHOT_VER 0x504e0105u
+#define PN_CM_IDENTITY_SNAPSHOT_VER 0x504e0106u
+enum { PN_CM_IDENTITY_UNSET=0, PN_CM_IDENTITY_BASELINE=1, PN_CM_IDENTITY_OBSERVED=2 };
+typedef struct pn_cm_identity_tag { uint32_t words[8]; } pn_cm_identity_tag;
+static inline int pn_cm_identity_valid(uint32_t profile) {
+    return profile==PN_CM_IDENTITY_BASELINE || profile==PN_CM_IDENTITY_OBSERVED;
+}
+static inline uint32_t pn_cm_identity_asic(uint32_t profile) {
+    return profile==PN_CM_IDENTITY_OBSERVED ? 0x10000101u : 0x00000101u;
+}
+static inline uint32_t pn_cm_identity_user_hi(uint32_t profile) {
+    return profile==PN_CM_IDENTITY_OBSERVED ? 0x8c001cc4u : 0x8c000000u;
+}
+static inline const char *pn_cm_identity_name(uint32_t profile) {
+    return profile==PN_CM_IDENTITY_OBSERVED ? "observed-cm-cas-20261205" :
+        profile==PN_CM_IDENTITY_BASELINE ? "baseline-cm-cas" : "unset";
+}
+static inline int pn_cm_identity_make_tag(uint32_t profile,pn_cm_identity_tag *tag) {
+    if(!pn_cm_identity_valid(profile)) return 0;
+    const uint32_t words[8]={0x44494e50u,1u,32u,profile,
+        pn_cm_identity_asic(profile),2u,pn_cm_identity_user_hi(profile),0u};
+    memcpy(tag->words,words,sizeof words); return 1;
+}
+static inline int pn_cm_identity_check_tag(uint32_t profile,const pn_cm_identity_tag *tag) {
+    pn_cm_identity_tag expected;
+    return pn_cm_identity_make_tag(profile,&expected) && !memcmp(&expected,tag,sizeof expected);
+}
+#endif

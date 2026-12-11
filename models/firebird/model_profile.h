@@ -1,0 +1,5 @@
+#ifndef PHOE_MODEL_PROFILE_H
+#define PHOE_MODEL_PROFILE_H
+#define PHOE_MODEL_PROFILE "core"
+#define PHOE_UART_SNAPSHOT_JSON "true"
+#endif

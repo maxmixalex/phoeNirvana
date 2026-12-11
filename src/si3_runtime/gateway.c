@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: MIT
+ * Same-CPU storage gateway, offline model only. Reconstructed review draft.
+ * The resumed build must independently validate this revision.
+ */
+#include "gateway.h"
+
+volatile struct pnsg_config pnsg_config = {PNSG_MAGIC, 0, 0, 0, 83, 15555};
+volatile struct pnsg_request pnsg_request;
+unsigned char pnsg_payload[8192] __attribute__((aligned(16)));
+volatile uint32_t pnsg_calls, pnsg_ready, pnsg_busy, pnsg_fault, pnsg_closed;
+volatile uint32_t pnsg_last_op, pnsg_last_lba;
+static uint32_t sequence;
+
+static uint32_t exclude_interrupts(void)
+{
+    uint32_t saved, masked;
+    __asm__ volatile("mrs %0,cpsr\n\torr %1,%0,#0xc0\n\tmsr cpsr_c,%1"
+                     : "=r"(saved), "=&r"(masked) : : "memory", "cc");
+    return saved;
+}
+
+static void restore_interrupts(uint32_t saved)
+{
+    __asm__ volatile("msr cpsr_c,%0" : : "r"(saved) : "memory", "cc");
+}
+
+static int privileged(void)
+{
+    uint32_t mode;
+    __asm__ volatile("mrs %0,cpsr" : "=r"(mode));
+    return (mode & 31u) != 16u;
+}
+
+static int configuration_valid(void)
+{
+    return pnsg_config.magic == PNSG_MAGIC && pnsg_config.table &&
+           !(pnsg_config.table & 0x3fffu) && pnsg_config.entry &&
+           pnsg_config.stack && !(pnsg_config.stack & 7u) &&
+           pnsg_config.epoch && pnsg_config.sectors;
+}
+
+static int enter(uint32_t op, uint32_t lba, uint32_t count)
+{
+    int rc;
+    if (sequence == 0xffffffffu) return -104;
+    pnsg_request.magic = PNRQ_MAGIC;
+    pnsg_request.version = 1;
+    pnsg_request.op = op;
+    pnsg_request.epoch = pnsg_config.epoch;
+    pnsg_request.lba = lba;
+    pnsg_request.count = count;
+    pnsg_request.payload = (op == 1 || op == 2) ? (uint32_t)pnsg_payload : 0;
+    pnsg_request.sequence = ++sequence;
+    pnsg_request.status = -100;
+    pnsg_request.completed = 0;
+    pnsg_last_op = op;
+    pnsg_last_lba = lba;
+    rc = pnsg_enter(&pnsg_request);
+    ++pnsg_calls;
+    if (rc || pnsg_request.status ||
+        ((op == 1 || op == 2) && pnsg_request.completed != count)) return -101;
+    return 0;
+}
+
+int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
+                          void *buffer, uint32_t count)
+{
+    uint32_t saved;
+    int rc = -102;
+    (void)unused;
+    if (!privileged()) return -102;
+    saved = exclude_interrupts();
+    /* Exclusion covers serialization and bounce-buffer copies as well as
+     * the address-space switch. This service has no scheduler or IRQ handler. */
+    if (!configuration_valid() || pnsg_busy || pnsg_fault || pnsg_closed) goto done;
+    rc = -103;
+    if (op < 1 || op > 4) goto done;
+    if (op <= 2 && (!buffer || !count || count > 4 || lba >= pnsg_config.sectors ||
+                   count > pnsg_config.sectors - lba)) goto done;
+    if (op >= 3 && (count || lba || buffer)) goto done;
+    pnsg_busy = 1;
+    rc = 0;
+    if (!pnsg_ready) {
+        rc = enter(5, 0, 0);
+        if (!rc) pnsg_ready = 1;
+    }
+    if (!rc && op != 4) {
+        uint32_t bytes = count * 2048;
+        unsigned char *p = (unsigned char *)buffer;
+        if (op == 2)
+            for (uint32_t i = 0; i < bytes; ++i) pnsg_payload[i] = p[i];
+        rc = enter(op, lba, count);
+        if (!rc && op == 1)
+            for (uint32_t i = 0; i < bytes; ++i) p[i] = pnsg_payload[i];
+    }
+    if (rc) pnsg_fault = 1;
+    pnsg_busy = 0;
+done:
+    restore_interrupts(saved);
+    return rc;
+}
+
+int pnsg_shutdown(void)
+{
+    uint32_t saved;
+    int rc = -102;
+    if (!privileged()) return -102;
+    saved = exclude_interrupts();
+    if (!configuration_valid() || pnsg_busy || pnsg_fault) goto done;
+    if (pnsg_closed) { rc = 0; goto done; }
+    pnsg_busy = 1;
+    rc = pnsg_ready ? enter(4, 0, 0) : 0;
+    if (!rc) {
+        pnsg_ready = 0;
+        pnsg_closed = 1;
+    } else {
+        pnsg_fault = 1;
+    }
+    pnsg_busy = 0;
+done:
+    restore_interrupts(saved);
+    return rc;
+}

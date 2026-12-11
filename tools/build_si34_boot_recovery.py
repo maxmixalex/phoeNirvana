@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Build a separately bounded CM24 startup recovery module; never run a guest.
+
+Three exact normal-call hooks: successful POSIX startup boundary and two REL
+directory status observers. This never changes authentication or installation.
+An uncertain recovery outcome stops before publishing filesystem readiness;
+native error UI and whole-system crash qualification are explicitly pending.
+"""
+import argparse,io,json,shutil,struct,subprocess
+from pathlib import Path
+from elftools.elf.elffile import ELFFile
+from si34_cm24_return import pin,check,sha,RAW_SHA
+from si34_cm24_save_guard import branch
+from build_si34_save_publish import load_module as load_save
+
+ROOT=Path(__file__).resolve().parents[1]
+BASE,START,END=0x10000000,0x116d2000,0x116d4000
+IMPORTS=('pnns_cm24_acquire','pnns_cm24_release','pnfs_cm24_sync',
+         'cm24_file_owner_init','cm24_native_file_api','cm24_file_io','pnsv_recover')
+SOURCES=['src/save_service/'+x for x in ('pn_boot_recover.c','pn_boot_recover.h',
+ 'cm24_boot_recover.c','cm24_boot_recover.h','cm24_boot_recover.ld',
+ 'pn_save_replace.h','cm24_file_io.h','cm24_namespace.h')]+['src/lifecycle/cm24_fs_sync.h']
+GUARDS=((0x1002f474,0x1002f7ec),(0x10496850,0x10496998),
+        (0x104cc4e0,0x104cca6c),(0x104d3110,0x104d347c),
+        (0x104d2ca0,0x104d3058),(0x104d5abc,0x104d5d6c),
+        (0x10493a78,0x10493af8),(0x104945f0,0x104948cc),
+        (0x10338ee4,0x10338f14))
+SITES=((0x1002f524,0x10493b54,'pnbr_cm24_startup'),
+       (0x104cc610,0x104d3110,'pnbr_cm24_find_first_lower'),
+       (0x104cc854,0x104d325c,'pnbr_cm24_find_next_lower'))
+
+def elf_data(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','ARM32 LE ELF')
+    symbols={s.name:s['st_value']for s in elf.get_section_by_name('.symtab').iter_symbols()if s.name}
+    end=symbols['__pnbr_end'];check(START<end<=END,'startup reservation bound')
+    n=(end-START+4095)&~4095;blob=bytearray(n);used=bytearray(n);loads=[]
+    for s in elf.iter_segments():
+        if s['p_type']!='PT_LOAD' or not s['p_memsz']:continue
+        a,sz,fs=(s[k]for k in ('p_vaddr','p_memsz','p_filesz'));off=a-START
+        check(START<=a<a+sz<=end and 0<=fs<=sz and s['p_flags']in (5,6),'startup load extent/permission')
+        check(not any(used[off:off+sz]),'overlapping startup loads');used[off:off+sz]=bytes([1])*sz
+        blob[off:off+fs]=s.data();loads.append(dict(address=a,bytes=sz,file_bytes=fs,flags=s['p_flags']))
+    check(elf['e_entry']==symbols['pnbr_cm24_startup'],'startup entry differs')
+    for name in ('pnbr_cm24_startup','pnbr_cm24_find_first_lower','pnbr_cm24_find_next_lower','pnbr_cm24_terminal'):
+        a=symbols[name];check(a%4==0 and any(x['flags']==5 and x['address']<=a<x['address']+x['bytes']for x in loads),'startup hook outside RX')
+    return bytes(blob),symbols,loads
+
+def patches(raw,symbols):
+    rows=[]
+    for site,callee,name in SITES:
+        before=branch(site,callee,True);check(raw[site-BASE:site-BASE+4]==before,'original startup/directory call changed')
+        rows.append(dict(address=site,before=before.hex(),after=branch(site,symbols[name],True).hex(),reason=name))
+    return rows
+
+def load_module(path):
+    m=json.loads(Path(path).read_text())
+    check(m['schema']=='si34-native-boot-recovery-build/1' and m['experimental']is True and
+          m['physical_execution_allowed']is False and m['whole_system_qualified']is False and
+          m['native_error_UI_implemented']is False,'startup experimental scope')
+    for spec in (m['elf'],m['pages'],m['original'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'changed startup input')
+    sm,_,ss=load_save(m['save_module']['path'])
+    check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires actual native queue/temp-owner save module')
+    blob,symbols,loads=elf_data(m['elf']['path']);raw=Path(m['original']['path']).read_bytes()
+    check(sha(raw)==RAW_SHA and blob==Path(m['pages']['path']).read_bytes(),'startup original or ELF differs')
+    check(m['symbols']==symbols and m['loads']==loads and m['patches']==patches(raw,symbols),'startup metadata differs')
+    check(m['imports']=={n:ss[n]for n in IMPORTS} and all(symbols[n]==ss[n]for n in IMPORTS),'startup shared ABI binding')
+    check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
+    return m,blob,symbols
+
+def shared_binding(image,save_path):
+    sm,blob,ss=load_save(save_path);a=sm['module_start']-BASE
+    check(image[a:a+len(blob)]==blob,'startup shared save module bytes differ')
+    for p in sm['patches']:
+        a=p['address']-BASE;after=bytes.fromhex(p['after']);check(image[a:a+len(after)]==after,'shared save hooks differ')
+    return sm
+
+def apply_module(image,original,path,used_end,reserved_end,save_path):
+    m,blob,symbols=load_module(path);end=START+len(blob)
+    check(sha(original)==RAW_SHA and len(image)==reserved_end-BASE and used_end<=START<end<=reserved_end,'startup placement')
+    check(m['save_module']==pin(save_path),'startup/save pairing');shared_binding(image,save_path)
+    check(image[used_end-BASE:end-BASE]==bytes([0xa7])*(end-used_end),'startup overlap/canary')
+    for lo,hi in GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'startup prerequisite code differs')
+    for p in m['patches']:
+        a=p['address']-BASE;before=bytes.fromhex(p['before']);check(image[a:a+len(before)]==before,'startup hook occupied')
+    for p in m['patches']:
+        a=p['address']-BASE;after=bytes.fromhex(p['after']);image[a:a+len(after)]=after
+    image[START-BASE:end-BASE]=blob
+    return dict(id='native-boot-recovery-cm24-v1',physical_start=START,bytes=len(blob),manifest=pin(path),
+        pages=m['pages'],symbols=symbols,patches=m['patches'],mapping='native-common-TTBR-identity',
+        private_mapping=False,whole_system_qualified=False,native_error_UI_implemented=False)
+
+def verify_module(row,image,used_end,reserved_end,save_path):
+    check(row['id']=='native-boot-recovery-cm24-v1' and row['physical_start']==START and
+          row['mapping']=='native-common-TTBR-identity' and row['private_mapping']is False and
+          row['whole_system_qualified']is False and row['native_error_UI_implemented']is False,'startup runtime scope')
+    check(pin(row['manifest']['path'])==row['manifest'],'startup manifest changed')
+    m,blob,symbols=load_module(row['manifest']['path']);end=START+len(blob)
+    check(m['save_module']==pin(save_path) and row['pages']==m['pages'] and row['symbols']==symbols and row['patches']==m['patches'],'startup runtime binding')
+    shared_binding(image,save_path)
+    check(row['bytes']==len(blob) and used_end<=START<end<=reserved_end and
+          image[used_end-BASE:START-BASE]==bytes([0xa7])*(START-used_end),'startup preceding reservation')
+    check(image[START-BASE:end-BASE]==blob,'startup runtime image differs')
+    for p in row['patches']:
+        a=p['address']-BASE;after=bytes.fromhex(p['after']);check(image[a:a+len(after)]==after,'startup call hook differs')
+    return end
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for n in ('raw','save-module','output'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--compiler',type=Path,default=Path('arm-none-eabi-gcc'));a=p.parse_args()
+    sm,_,ss=load_save(a.save_module);raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24')
+    check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires native queue and temp owner')
+    out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir();sources=[]
+    for n in SOURCES:
+        target=saved/n;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/n,target);sources.append(pin(target))
+    helper=saved/Path(__file__).name;shutil.copyfile(__file__,helper);sources.append(pin(helper))
+    for n in ('pn_save_replace.h','cm24_file_io.h','cm24_namespace.h','cm24_fs_sync.h'):
+        original=next(x for x in sm['sources']if Path(x['path']).name==n)
+        current=next(x for x in sources if Path(x['path']).name==n)
+        check((original['bytes'],original['sha256'])==(current['bytes'],current['sha256']),'shared struct ABI header differs: '+n)
+    compiler=Path(shutil.which(str(a.compiler))or a.compiler).resolve(strict=True);elf=out/'boot-recovery.elf'
+    imports={n:ss[n]for n in IMPORTS}
+    cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
+         '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
+         '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
+         '-I'+str(saved/'src/save_service'),'-I'+str(saved/'src/lifecycle'),
+         '-Wl,-T,'+str(saved/'src/save_service/cm24_boot_recover.ld')]
+    cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
+    cmd+=[str(saved/n)for n in SOURCES if n.endswith('.c')]+['-o',str(elf)]
+    run=subprocess.run(cmd,capture_output=True);(out/'build.stdout').write_bytes(run.stdout);(out/'build.stderr').write_bytes(run.stderr);run.check_returncode()
+    blob,symbols,loads=elf_data(elf);pages=out/'boot-recovery.pages.bin';pages.write_bytes(blob)
+    report=dict(schema='si34-native-boot-recovery-build/1',experimental=True,compiler=pin(compiler),command=cmd,
+        elf=pin(elf),pages=pin(pages),sources=sources,original=pin(a.raw),save_module=pin(a.save_module),imports=imports,
+        symbols=symbols,loads=loads,patches=patches(raw,symbols),module_start=START,module_bytes=len(blob),
+        used_bytes=symbols['__pnbr_end']-START,reserved_end=START+len(blob),
+        single_native_directory_iterator=True,exact_lower_EOF_required=True,documents_global_required=False,
+        explicit_A_paths=True,native_path_max_canonical_bytes=253,
+        original_native_watchdog_feed=True,watchdog_CONTROL_modified=False,
+        uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,native_error_UI_implemented=False)
+    manifest=out/'boot-recovery.json';manifest.write_text(json.dumps(report,indent=2)+'\n')
+    load_module(manifest);print(json.dumps(dict(manifest=pin(manifest),used_bytes=report['used_bytes'],reserved_bytes=len(blob))))
+
+if __name__=='__main__':main()

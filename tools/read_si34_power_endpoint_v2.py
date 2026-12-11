@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Strict PN0306 v2 ordinary-transport admission, sharing the original byte parser.
+
+Old schema /1 and runner admission are unchanged in read_si34_power_endpoint.
+Unknown GET digests remain measured receipts, never inferred backup equality.
+"""
+from pathlib import Path
+import json
+from si34_lifecycle_stock import pin
+from read_si34_power_endpoint import (require, checked, _read_endpoint,
+                                     MODEL_SHA, BOOT_SHA, TIME_SHA, SRAM_BYTES)
+
+SCHEMA = 'si34-wfi-stock-segment/2'
+RUNNER_SHA_V2 = '06485931236c8ab0367c76eb8d36d46a1358ed8782ec6cf5e617f36302b5f255'
+
+
+def gate(result, plan):
+    require(result.get('schema') == SCHEMA, 'actual PN0306 runner schema required')
+    require(json.loads(checked(result['plan']).read_text()) == plan, 'actual pinned v2 plan required')
+    for key in ('clean', 'inputs_unchanged', 'media_unchanged_during_guest', 'NAND_audit_complete'):
+        require(result.get(key) is True, 'unclean power endpoint: ' + key)
+    require(type(result.get('returncode')) is int and result['returncode'] == 0 and
+            result.get('forced_stop') is None, 'completed power process required')
+    for owner in (result, plan):
+        require(all(owner.get(k) is False for k in
+                    ('snapshot_rewritten', 'RAM_or_register_injection', 'physical_execution')),
+                'unmodified offline endpoint required')
+    require(plan.get('schema') == 'si34-wfi-stock-plan/2' and
+            plan.get('inputs') == result['inputs'] and plan.get('CPU_only_reset') is None and
+            plan.get('device_controls_modified') is False, 'ordinary power plan required')
+    require(plan['runner']['sha256'] == plan['preserved_runner']['sha256'] == RUNNER_SHA_V2 and
+            plan['runner']['bytes'] == plan['preserved_runner']['bytes'],
+            'reviewed actual runner identity required')
+    require(plan['environment']['PN_NAND_READONLY'] == '1' and
+            plan['environment']['PN_HISTORY_SPARSE_FLAGS'] == '1', 'read-only host media required')
+    require(type(result.get('commits')) is int and result['commits'] >= 0 and
+            result['commits'] == result.get('mutation_intents'), 'NAND transaction audit incomplete')
+    require(set(result.get('paired_state') or {}) == {'snapshot', 'media'}, 'actual state/media pair required')
+    inputs = result['inputs']
+    require([inputs[k]['sha256'] for k in ('binary', 'boot1', 'fixed_time')] ==
+            [MODEL_SHA, BOOT_SHA, TIME_SHA], 'reviewed model/Boot1/time required')
+    summary = result['summary']
+    require((summary['model'], summary['product'], summary['ram_mib'], summary['sram_bytes']) ==
+            ('cm-cas', 0x110, 32, SRAM_BYTES), 'observed CM-C CAS32 identity required')
+    identity = summary['cm_identity_profile']
+    require((identity['name'], identity['asic_900a0000'], identity['user_hi_900a002c'], identity['user_lo_900a0028']) ==
+            ('observed-cm-cas-20261205', 0x10000101, 0x8c001cc4, 2), 'CM ASIC profile differs')
+    require(summary['snapshot_write_version'] == 0x504e0306 and
+            summary['cm_power_functional']['profile'] == 'si34-cm-power-functional-v2' and
+            summary['cm_power_functional']['faults'] == 0 and summary['unsupported_accesses'] == 0 and
+            summary['halted_exception'] == -1 and
+            all(summary['fault_state'][k] == 0 for k in ('address', 'data_status', 'instruction_status')),
+            'functional power model endpoint is not clean')
+    expected_stop = 'usb-actions-complete' if plan['ordinary_USB_actions'] else 'guest-time-limit'
+    require(summary['stop_reason'] == expected_stop, 'unexpected process stop')
+    require(plan.get('cold_boot1') is False and 'parent' in result['inputs'],
+            'v2 is an ordinary continuation, never a cold/reset conversion')
+    for key in ('runner', 'preserved_runner'):
+        checked(plan[key])
+    require(pin(Path(__file__).with_name('run_si34_wfi_stock_v2.py'))['sha256'] == RUNNER_SHA_V2,
+            'current v2 contract source differs from reviewed identity')
+    from run_si34_wfi_stock_v2 import (validate_usb, read_json, expected_actions,
+                                     DEFAULT_INSTRUCTIONS, readback_receipts)
+    actions = plan['ordinary_USB_actions']
+    contract = validate_usb(actions) if actions is not None else None
+    require(plan.get('USB_contract') == contract, 'exact explicit USB contract differs')
+    instructions = contract['instructions'] if contract else DEFAULT_INSTRUCTIONS
+    require(type(plan.get('instruction_limit')) is int and plan['instruction_limit'] == instructions,
+            'declared instruction budget differs')
+    argv = plan['argv']
+    require(argv.count('--max-instructions') == 1 and
+            argv[argv.index('--max-instructions')+1] == str(instructions), 'actual instruction budget differs')
+    require(result.get('USB_exact_backup_qualified') is False,
+            'transport receipt cannot grant backup qualification')
+    if contract:
+        require(read_json(checked(result['inputs']['usb_actions'])) == actions,
+                'actual USB input contract differs')
+        require(all(result['inputs'].get(k) == v for k,v in contract['inputs'].items()),
+                'declared USB source closure differs')
+        actual_actions = summary['usb_actions']
+        require([(x['kind'], x['remote']) for x in actual_actions] == expected_actions(contract) and
+                all(x['finished'] and x['progress'] == 100 for x in actual_actions),
+                'ordinary USB action order or completion differs')
+        output = Path(result['plan']['path']).parent
+        receipts = readback_receipts(contract, output)
+        require(result['USB_readbacks'] == receipts and all(x['received'] and
+                (x['expected'] is None or x['exact']) for x in receipts),
+                'bounded measured/exact USB receipt differs')
+        observed = []
+        for index, arg in enumerate(argv):
+            if arg in ('--send-file', '--get-file'):
+                observed.append(argv[index:index+3])
+        expected = [['--send-file', x['local'], x['remote']] for x in contract['send']] + [
+            ['--get-file', x['remote'], str(output/x['name'])] for x in contract['get']]
+        require(observed == expected, 'actual USB argv differs from explicit contract')
+    else:
+        require(result['USB_readbacks'] == [] and not any(x in argv for x in ('--send-file', '--get-file')),
+                'non-USB continuation contains USB actions')
+
+
+def read_endpoint(result_path):
+    ram, sram, provenance = _read_endpoint(result_path, gate)
+    provenance['shared_byte_parser'] = provenance['reader']
+    provenance['reader'] = pin(__file__)
+    provenance['USB_transport_does_not_verify_backup'] = True
+    return ram, sram, provenance

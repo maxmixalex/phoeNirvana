@@ -1,0 +1,46 @@
+# CM-C CAS qualification status
+
+Updated 2026-12-11. **SI-5 hardware admission: NO-GO.** There is no approved physical-device candidate. Public CI success covers only the explicit synthetic suite and does not establish full-system operation or hardware safety.
+
+## Candidate identities
+
+The private source baseline is commit `963694cdf8ce077662509b5c829dcac2380bb2ba`, tree `974a2f59eadc1b980838deaa0bedd3e731920ce9`. This public snapshot has a separate clean Git history; see [the mapping](../UPSTREAM-BASELINE.md). Its current source identity is the checked-out public Git commit.
+
+The first candidate to qualify uses power component r5, resource configuration v5, and the existing runtime built from `20d0598f348fd4af463116133222f5bf74bcf6f9`:
+
+| Private artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| CM runtime image | 24,109,056 | `4c583fb9b6450f5ac4ba6c0d7d85237e2ba85c446c0e01993cbc56c89833bda9` |
+| Shared PNCZ | 7,181,379 | `f9d72be79d9e970b267ccfb999f93e33de5d7f1009ddccf0d0359a3a77f5eaef` |
+| 16 MiB container | 16,799,744 | `0001bf3f8f96736cc527f32157f92d5a03164704bb0d7176a6fcf8e4269164b0` |
+
+These hashes identify private inputs, not public downloads or redistribution permission. Launcher, container identity, runtime and snapshot must be paired through the controlled recovery manifest; a matching filename alone is insufficient.
+
+## Qualification matrix
+
+| Scope | State and limit |
+| --- | --- |
+| Private source recovery | Complete bundle and tree verified; original private history preserved outside this repository. |
+| Public source tests | 96 tests passed in the 13 explicitly selected synthetic modules. No private guest is booted. |
+| Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
+| Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
+| r5/v5 ordinary installation | In progress. Old container backup remains preserved; new installation, first boot and return have not yet passed. |
+| Other fixed capacities | 32/48/64 MiB construction and filesystem measurements have historical evidence; current ordinary installation/boot/return regressions remain unexecuted. |
+| Deep sleep and wake | Historical r4 deep sleep passed; ON subsequently entered Off again. r5 component corrections exist, but the ordinary r5 full-system wake loop remains unqualified. |
+| Battery and VBUS | Existing model battery ADC uses a fixed value. Its displayed percentage does not establish low-battery behavior, charging semantics or physical accuracy. |
+| Memory and applications | Historical font recycling and multi-owner Python results exist. Requalification on the final integrated candidate is outstanding. |
+| Ndless | Full installation and real third-party application execution on the current candidate remain unqualified. Public SDK allocation results are not Ndless evidence. |
+| Document safety | A historical Lua serializer out-of-memory case can lose saved state while reporting success. It remains an unresolved release blocker. No rejected repair has been imported. |
+| Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
+| Nest | Transaction, bounded lifecycle and filesystem integration work is ongoing. No full bidirectional normal-browser handoff is qualified. Weak persistence must retain the source and report pending status. |
+| Normal return and switching | Historical endpoints exist; final-candidate cancellation, document handling and repeated switching remain to be tested. |
+| Physical hardware | Not run or authorized in this phase. Actual power consumption, battery accuracy and hardware sudden-power-loss safety are not inferred from a model. |
+
+## Current execution order
+
+1. Finish the exact current stock inventory and capacity preflight, then ordinary USB upload with independent readback, installation and startup of the 16 MiB candidate.
+2. Verify r5 sleep/wake, stock return, real document operations and memory on that candidate.
+3. Integrate bounded Nest services at valid filesystem lifecycle points, keeping source deletion disabled where persistence proof is unavailable.
+4. Bind focused regressions and remaining blockers to one final candidate before considering separate SI-5 admission.
+
+The current platform is CM-C CAS only. Untested CX revisions and non-CAS platforms are not part of this qualification gate. Historical successes are not inherited automatically by new runtime or resource bytes.
