@@ -200,6 +200,21 @@ def inputs_applied(u, s):
                 x['status']==0 and x['guest_state_directly_written'] is False,'VBUS not exactly applied')
 
 
+def cpu_observation_matches(parsed, observation, v):
+    # Frozen x86_64 arm_state is 204 bytes; its first 64 bytes are r0..r15.
+    # cpu_events is serialized separately. Keep the independent full CPU/NZCV
+    # observation and match the complete reread before decoding register fields.
+    cpu=parsed['cpu']
+    require(len(cpu)==204 and hashlib.sha256(cpu).hexdigest()==parsed['state']['CPU_SHA256'],
+            'complete final CPU reread differs')
+    v.cpu_matches_metadata(parsed['state'],observation)
+    require(list(struct.unpack_from('<16I',cpu,0))==observation['registers'],
+            'full final registers differ')
+    require(struct.unpack_from('<3I',cpu,72)==
+            (observation['control'],observation['ttbr'],observation['domain']),
+            'final CP15 identity differs')
+
+
 def verify_child(result, request, v, observer):
     p=invocation(request['ui'],request['input_pair'],request['roles'],Path(result['request']['path']).parent)
     require(request['invocation']==p,'planned invocation differs')
@@ -226,8 +241,7 @@ def verify_child(result, request, v, observer):
     parsed=observer.snapshot_data_profile(v,pair['snapshot']['path'],pair['media']['path'],
         p['input_roles']['nand']['path'],roles['boot1']['path'],roles['binary']['path'],
         segment['delta']['path'],'resumed-core')
-    v.cpu_matches_metadata(parsed['state'],final['observation'])
-    require(list(struct.unpack('<16I',parsed['cpu']))==final['observation']['registers'],'full final CPU differs')
+    cpu_observation_matches(parsed,final['observation'],v)
     return pair
 
 

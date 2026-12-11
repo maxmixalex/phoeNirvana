@@ -3579,8 +3579,8 @@
     },
     {
       "path": "tests/test_si34_current_cut_ui.py",
-      "bytes": 10053,
-      "sha256": "7de48719d892517d1c3d30e5bea8421cf988074265bf156bdfbe06011afec619",
+      "bytes": 12574,
+      "sha256": "87858875c9e21c8c2619e07924dfe793d5edd63be488c4bd0eca598d5cc2e500",
       "publication_addition": true
     },
     {
@@ -6334,8 +6334,8 @@
     },
     {
       "path": "tools/si34_current_cut_ui.py",
-      "bytes": 16484,
-      "sha256": "25bb70b212099519555caf491dc6849e2d56d8988b8c9d0f3073239716fda42a",
+      "bytes": 17165,
+      "sha256": "44d4f0b7b7d70db48c549fa4cb6020160cdd895f44e999469716353a201fd30c",
       "publication_addition": true
     },
     {

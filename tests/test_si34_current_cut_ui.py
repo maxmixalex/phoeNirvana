@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Synthetic admission tests; no proprietary input, model or guest execution."""
 import copy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -147,6 +148,42 @@ class CurrentCutTests(unittest.TestCase):
             M.main(['--anchor',str(anchor),'--ui',str(ui),'--output',str(self.root/'plan')])
         execute.assert_not_called();self.assertTrue((self.root/'plan/REQUEST.json').is_file())
         self.assertFalse((self.root/'plan/media.input.raw').exists())
+
+    def test_real_host_cpu_layout_with_independently_emitted_synthetic_state(self):
+        # Emitted by a C program using the frozen model's actual x86_64 cpu.h,
+        # sizeof(arm_state), offsetof assertions, and named fields. These are
+        # synthetic constants, not captured CPU/firmware bytes or parser output.
+        cpu=bytes.fromhex(
+            '4030201041312111423222124333231344342414453525154636261647372717'
+            '48382818493929194a3a2a1a4b3b2b1b4c3c2c1c4d3d2d1d4e3e2e1e4f3f2f1f'
+            'd3000000010001007f1005000000b01003000000070500004433221121436587'
+            '0000000000000000000000000000000000000000000000000000000000000000'
+            '000000000000000000000000ddccbbaa00000000000000000000000000000000'
+            '9200000000000000000000000000000000000000000000000000000000000000'
+            '000000000000000040000000')
+        self.assertEqual(len(cpu),204)
+        observation=dict(registers=[0x10203040+i*0x01010101 for i in range(16)],
+                         pc=0x1f2f3f4f,cpsr=0xa00000d3,control=0x5107f,ttbr=0x10b00000,domain=3)
+        state=dict(PC=observation['pc'],CPSR=observation['cpsr'],CPU_SHA256=hashlib.sha256(cpu).hexdigest())
+        parsed=dict(cpu=cpu,state=state)
+        def independent_metadata(actual, expected):
+            self.assertEqual((actual['PC'],actual['CPSR']),(expected['pc'],expected['cpsr']))
+        v=mock.Mock(cpu_matches_metadata=independent_metadata)
+        M.cpu_observation_matches(parsed,observation,v)
+        for size in (64,203,205,208):
+            b=(cpu+bytes(4))[:size]
+            with self.subTest(size=size),self.assertRaises(ValueError):
+                M.cpu_observation_matches(dict(cpu=b,state=dict(state,CPU_SHA256=hashlib.sha256(b).hexdigest())),observation,v)
+        for field in ('control','ttbr','domain'):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                M.cpu_observation_matches(parsed,dict(observation,**{field:observation[field]^1}),v)
+        bad=copy.deepcopy(observation);bad['registers'][7]^=1
+        with self.assertRaises(ValueError):M.cpu_observation_matches(parsed,bad,v)
+        bad=bytearray(cpu);bad[200]^=1
+        with self.assertRaises(ValueError):M.cpu_observation_matches(dict(parsed,cpu=bytes(bad)),observation,v)
+        for field in ('pc','cpsr'):
+            with self.subTest(field=field),self.assertRaises(AssertionError):
+                M.cpu_observation_matches(parsed,dict(observation,**{field:observation[field]^1}),v)
 
 
 if __name__=='__main__':unittest.main()
