@@ -6,6 +6,7 @@
 #include "pn_nest_native_cm24.h"
 #include "pn_nest_cm24.h"
 #include "pn_nest_handoff.h"
+#include "pn_nest_retained.h"
 #include "pn_nest_tree.h"
 #include "pn_nest_rel31.h"
 #include "pn_nest_stock31_protocol.h"
@@ -18,6 +19,7 @@
 extern int pnsg_nest_exchange(uint32_t,void *,uint32_t);
 extern volatile uint32_t pnsi_sectors;
 struct pnnest_native_report pnnest_native_cm24;
+const uint32_t pnnest_retained_layout[3]={PNNEST_RETAINED_ADDRESS,PNNEST_RETAINED_BYTES,PNNEST_RETAINED_EPOCH};
 static struct pnnest_cm24_copy inbound;
 static struct pnnest_rel31_request input;
 static struct pnns_request output;
@@ -33,6 +35,9 @@ static int tree_transfer(uint32_t,const char *);
 static int guest_mkdir(const char *);
 static int setup_kind(void *,const char *,uint32_t *);
 static int capacity_gate(uint32_t,uint32_t,uint32_t,uint32_t);
+static const struct pnnest_handoff *handoff(void) {
+    return &((const struct pnnest_retained *)(uintptr_t)PNNEST_RETAINED_ADDRESS)->handoff;
+}
 static int guest_absent(void *unused,const char *path) {
     uint32_t kind;(void)unused;int rc=setup_kind(0,path,&kind);
     return rc==PNNEST_ABSENT?0:rc?rc:PNNEST_CONFLICT;
@@ -110,8 +115,7 @@ static int inbound_run(void) {
         if(input.kind!=PNNEST_REGULAR||!admitted_leaf(input.path)) {
             ++pnnest_native_cm24.skipped;continue;
         }
-        const struct pnnest_handoff *handoff=(const struct pnnest_handoff *)(uintptr_t)PNNEST_HANDOFF_DRAM;
-        if(length(handoff->launcher_queue)+length(input.path)>=256){++pnnest_native_cm24.skipped;continue;}
+        if(length(handoff()->launcher_queue)+length(input.path)>=256){++pnnest_native_cm24.skipped;continue;}
         copy(leaf,input.path,length(input.path)+1);source_bytes=input.size;source_name[0]=0;
         rc=capacity_gate(PNNEST_INBOUND,source_bytes,1,0);if(rc)return rc;
         rc=pnnest_cm24_copy_inbound(&inbound,&cm24_native_file_api,&source,documents,
@@ -364,8 +368,7 @@ static int tree_admit(void *unused,const char *path,uint32_t kind,uint32_t bytes
     (void)unused;(void)bytes;uint32_t n=length(path),root=length(tree_top);
     if(n<=root||path[root]!='/')return PNNEST_INVALID;
     if(tree_direction==PNNEST_OUTBOUND) {
-        const struct pnnest_handoff *handoff=(const struct pnnest_handoff *)(uintptr_t)PNNEST_HANDOFF_DRAM;
-        uint32_t host=length(handoff->host_documents),relative=n-root-1;
+        uint32_t host=length(handoff()->host_documents),relative=n-root-1;
         if(host==256||host+n>=256||host+30+relative>=256)return PNNEST_LIMIT;
         if(kind==PNNEST_REGULAR) {
             uint32_t parent=relative;const char *child=tree_relative(path);
@@ -374,8 +377,7 @@ static int tree_admit(void *unused,const char *path,uint32_t kind,uint32_t bytes
         }
         return joined(guest_root,path,guest_path,CM24_CANONICAL_PATH_MAX_BYTES-5);
     }
-    const struct pnnest_handoff *handoff=(const struct pnnest_handoff *)(uintptr_t)PNNEST_HANDOFF_DRAM;
-    uint32_t queue=length(handoff->launcher_queue);
+    uint32_t queue=length(handoff()->launcher_queue);
     if(queue+n+(kind==PNNEST_DIRECTORY?2u:0u)>=256)return PNNEST_LIMIT;
     int rc=joined(tree_stage,tree_relative(path),guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
     if(kind==PNNEST_REGULAR) {
@@ -499,8 +501,8 @@ static int tree_transfer(uint32_t direction,const char *name) {
 }
 static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
     if(pnnest_native_cm24.active)return PNNEST_BUSY;
-    const struct pnnest_handoff *handoff=(const struct pnnest_handoff *)(uintptr_t)PNNEST_HANDOFF_DRAM;
-    if(!pnnest_handoff_valid(handoff,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u)||handoff->reserved!=1)
+    if(!pnnest_retained_valid((const struct pnnest_retained *)(uintptr_t)PNNEST_RETAINED_ADDRESS,
+                             pnsg_config.epoch))
         return PNNEST_UNSUPPORTED;
     active_lease=lease;if(held(0)){active_lease=0;return PNNEST_BUSY;}
     pnnest_native_cm24.active=1;pnnest_native_cm24.direction=direction;

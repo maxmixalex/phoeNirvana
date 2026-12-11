@@ -18,7 +18,7 @@ ID='native-nest-cm24-v1'
 IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
          'pnns_cm24_acquire','pnns_cm24_release','pnlog_cm24_pause','pnlog_cm24_resume')
 SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h',
- 'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_cm24.c','pn_nest_cm24.h',
+ 'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_retained.c','pn_nest_retained.h','pn_nest_cm24.c','pn_nest_cm24.h',
  'pn_nest_tree.c','pn_nest_tree.h',
  'pn_nest_capacity.c','pn_nest_capacity.h',
  'pn_nest_native_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
@@ -75,6 +75,15 @@ def elf_data(path):
         a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
     return bytes(data),symbols,loads
 
+def retained_layout(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name('pnnest_retained_layout')or[]
+    check(len(rows)==1 and rows[0]['st_size']==12,'Nest retained layout object ABI')
+    s=rows[0];section=elf.get_section(s['st_shndx']);off=s['st_value']-section['sh_addr']
+    check(not(section['sh_flags']&1) and section.data()[off:off+12]==
+          struct.pack('<3I',0x116d3dc0,576,83),'Nest retained layout is not the exact readonly ABI')
+    return dict(address=0x116d3dc0,bytes=576,epoch=83,layout_symbol=s['st_value'])
+
 
 def load_module(path):
     m=json.loads(Path(path).read_text())
@@ -90,6 +99,10 @@ def load_module(path):
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
     data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
+    check(('pnnest_retained_layout'in symbols)==bool(m.get('retained_handoff')),
+          'Nest retained code/manifest declaration differs')
+    if m.get('retained_handoff'):
+        check(m['retained_handoff']==retained_layout(m['elf']['path']),'Nest retained handoff binding differs')
     check(('pnnest_cm24_power_poll' in symbols)==m['native_battery_adapter'] and
           ('pncm_power_last' in symbols)==m['native_battery_adapter'],'Nest battery adapter code/state mismatch')
     if m['native_battery_adapter']:
@@ -166,6 +179,7 @@ def main():
          '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
          '-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
          '-Wl,--undefined=pnnest_cm24_startup_result',
+         '-Wl,--undefined=pnnest_retained_layout',
          '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld'),
          '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
     if a.native_battery:cmd+=['-DPN_NEST_POWER_ADAPTER']
@@ -191,6 +205,7 @@ def main():
         native_crash_recovery_implemented=False,physical_execution_allowed=False,
         native_tree_support=True,tree_entries=128,tree_depth=8,
         native_capacity_preflight=True,
+        retained_handoff=retained_layout(elf),
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)
     manifest=out/'nest.json';manifest.write_text(json.dumps(m,indent=2)+'\n');load_module(manifest)

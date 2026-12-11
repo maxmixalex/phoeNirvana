@@ -21,7 +21,7 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Scope | State and limit |
 | --- | --- |
 | Private source recovery | Complete bundle and tree verified; original private history preserved outside this repository. |
-| Public source tests | The prior 20 selected synthetic modules passed 114 local tests. Three read-only endpoint-observer tests and the Launcher argument test with UndefinedBehaviorSanitizer also pass; the complete suite was not repeated for these source-only additions. GitHub run 48718123868 completed successfully on public commit `33c6ae4ce54753502e8d43440521890c80a1c31e`. No private guest is booted by CI. |
+| Public source tests | The prior 20 selected synthetic modules passed 114 local tests. Four read-only endpoint-observer tests, three retained-handoff tests with UndefinedBehaviorSanitizer, and the prior Launcher argument test pass; the complete suite was not repeated for these additions. GitHub run 48718123868 completed successfully on public commit `33c6ae4ce54753502e8d43440521890c80a1c31e`. No private guest is booted by CI. |
 | Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
 | Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
 | r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. The normal Settings return subsequently reached stock 3.1 Chinese Home without external Reset or memory injection. Uninstall and repeated full startup remain open. |
@@ -58,15 +58,16 @@ handoff producer. Seventeen original ARM argument component cases pass. The subs
 launch passed payload decode, then hit the stale C capacity-identity extent
 guard (-5911) and reset before guest entry. The C guard now matches the fixed
 Nest banks admitted by the Python builder while preserving the original scalar
-and non-Nest limits. A new Launcher is built; its ordinary restart remains
-unexecuted and will use the prior qualified stock endpoint. Runtime, PNCZ and
-resident capsule bytes are unchanged.
+and non-Nest limits. That Launcher subsequently entered 6.4 without a reset, then stopped during
+filesystem preparation with -6106. The temporary 544-byte Nest record was all
+zero at that point. This was normal entry, not a successful Home startup. The
+failed stage remains preserved as evidence.
 
 | Launcher identity | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Earlier r7, ordinary path-capture refusal | 65,924 | `07c852de1977aa5b4775d74ce4074d66170b15aee0620df0116972146bb3db53` |
 | Argument fix, decode passed then capacity guard refused | 66,372 | `c893888fece6e86ff2a798726c94e0f7cdca215d7a400c2ad9eab9ed8e0ec064` |
-| Fixed Nest capacity-identity extent, ordinary restart pending | 66,436 | `e3aae0ee5e4dd8c1570da11a56e6c022e773e1cf0e4192f5089941eeacdde7e1` |
+| Fixed capacity extent, entered 6.4 then handoff lifetime failure | 66,436 | `e3aae0ee5e4dd8c1570da11a56e6c022e773e1cf0e4192f5089941eeacdde7e1` |
 
 These identities describe private artifacts; the artifacts and original firmware
 are not included in this source repository.
@@ -77,3 +78,29 @@ AAPCS and control state. Both synthetic host modes pass ASan address checking
 and UBSan. Local LeakSanitizer was unavailable under ptrace, so leaks remain
 untested; no sanitizer default was changed in the public tests or CI. These
 checks do not qualify the new ordinary Launcher or guest runtime.
+
+
+The r8 fix gives Boot a separate 576-byte retained handoff at
+`0x116d3dc0..0x116d4000` inside its existing 8 KiB reservation. The matched
+decoder installs the validated capture before guest entry, and the native
+Nest caller validates that retained record instead of reading the temporary
+boot context. The 528-byte resident authority, resident ELF, 388-page capsule,
+module locations and total 1852 KiB reservation remain unchanged. CRC checks
+detect corruption; authority still comes from the exact pre-entry producer,
+module ownership and paired build identity.
+
+| Retained-handoff r8 private artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Runtime image | 24,162,304 | `9ba61e0fa94f4a1d01685cce0cc1ea9ba285c5cadc0f9d3682205dc601b27a1a` |
+| Shared PNCZ | 7,195,778 | `4a3132257ca3e99c916856b2176221adf566e27cd2c7c27c15dac6ff17e32306` |
+| Paired 16 MiB Launcher | 66,820 | `a8e378d37bb6837fda946a95a0a9b93a6eae3aec27727e66f165b24ff60c0b54` |
+| Final SRAM decoder ELF | 31,540 | `d6e6afaf94df07f2854e8b8be2e6d4fe54d96210ad3438de09b600922ba8c9e3` |
+
+The exact r8 runtime audit, payload generation and capacity-family verification
+pass. Sixteen ARM component cases using the final decoder and paired Nest/Boot
+ELFs pass, including source-context destruction, Boot receipt clearing,
+unchanged rejection targets, corruption and generation refusal, and preserved
+call ABI. Thirteen malformed-layout controls are rejected. These checks start
+no OS or model and attach no media backend. The paired r8 ordinary boot has
+not been accepted; Home, browser handoff, Return, persistence and physical
+hardware remain unqualified for this candidate.

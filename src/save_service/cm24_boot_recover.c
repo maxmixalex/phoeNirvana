@@ -7,6 +7,8 @@
 #ifdef PN_NEST_RUNTIME
 #include "pn_nest_native_cm24.h"
 #include "pn_nest.h"
+#include "pn_nest_retained.h"
+struct pnnest_retained pnbr_nest_handoff __attribute__((section(".pnnest_handoff"),used));
 #endif
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define CURRENT 0x1149a060u

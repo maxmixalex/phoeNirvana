@@ -53,6 +53,17 @@ def patches(raw,symbols):
         rows.append(dict(address=site,before=before.hex(),after=branch(site,symbols[name],True).hex(),reason=name))
     return rows
 
+def retained_slot(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name('pnbr_nest_handoff')or[]
+    check(len(rows)==1 and rows[0]['st_size']==576 and rows[0]['st_value']==0x116d3dc0,
+          'Boot retained handoff symbol ABI differs')
+    section=elf.get_section(rows[0]['st_shndx'])
+    check(section['sh_type']=='SHT_NOBITS' and section['sh_flags']==3 and
+          section['sh_addr']==0x116d3dc0 and section['sh_size']==576,
+          'Boot retained handoff is not exact zero-initialized owned data')
+    return dict(address=0x116d3dc0,bytes=576,epoch=83,zero_initial_sha256=sha(bytes(576)))
+
 def load_module(path):
     m=json.loads(Path(path).read_text())
     check(m['schema']=='si34-native-boot-recovery-build/1' and m['experimental']is True and
@@ -62,6 +73,8 @@ def load_module(path):
     sm,_,ss=load_save(m['save_module']['path'])
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires actual native queue/temp-owner save module')
     blob,symbols,loads=elf_data(m['elf']['path']);raw=Path(m['original']['path']).read_bytes()
+    check(('pnbr_nest_handoff'in symbols)==bool(m.get('retained_handoff')),
+          'Boot retained symbol/manifest declaration differs')
     check(sha(raw)==RAW_SHA and blob==Path(m['pages']['path']).read_bytes(),'startup original or ELF differs')
     check(m['symbols']==symbols and m['loads']==loads and m['patches']==patches(raw,symbols),'startup metadata differs')
     imports={n:ss[n]for n in IMPORTS}
@@ -70,6 +83,11 @@ def load_module(path):
         check(pin(m['nest_module']['path'])==m['nest_module'],'startup Nest pin changed')
         nm,_,ns=load_nest(m['nest_module']['path'])
         check(nm['save_module']==m['save_module'],'startup/Nest save pairing differs')
+        if nm.get('retained_handoff'):
+            slot=retained_slot(m['elf']['path'])
+            check(m.get('retained_handoff')==slot and
+                  all(slot[k]==nm['retained_handoff'][k]for k in ('address','bytes','epoch')),
+                  'startup/Nest retained handoff pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
         if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
     check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
@@ -122,7 +140,8 @@ def main():
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires native queue and temp owner')
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir();sources=[]
     source_names=list(SOURCES)
-    if a.nest_module:source_names+=['src/nest/pn_nest.h','src/nest/pn_nest_native_cm24.h']
+    if a.nest_module:source_names+=['src/nest/pn_nest.h','src/nest/pn_nest_native_cm24.h',
+                                  'src/nest/pn_nest_handoff.h','src/nest/pn_nest_retained.h']
     for n in source_names:
         target=saved/n;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/n,target);sources.append(pin(target))
     helper=saved/Path(__file__).name;shutil.copyfile(__file__,helper);sources.append(pin(helper))
@@ -157,7 +176,10 @@ def main():
         explicit_A_paths=True,native_path_max_canonical_bytes=253,
         original_native_watchdog_feed=True,watchdog_CONTROL_modified=False,
         uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,native_error_UI_implemented=False)
-    if a.nest_module:report['nest_module']=pin(a.nest_module)
+    if a.nest_module:
+        report['nest_module']=pin(a.nest_module)
+        check(nm.get('retained_handoff'),'new Boot build requires retained Nest ABI')
+        report['retained_handoff']=retained_slot(elf)
     manifest=out/'boot-recovery.json';manifest.write_text(json.dumps(report,indent=2)+'\n')
     load_module(manifest);print(json.dumps(dict(manifest=pin(manifest),used_bytes=report['used_bytes'],reserved_bytes=len(blob))))
 

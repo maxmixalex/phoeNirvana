@@ -162,18 +162,34 @@ def main():
               'Nest authority leaves matched capsule/private bounds')
         data=image_path.read_bytes();at=authority['physical']-0x10000000
         check(data[at:at+528]==bytes(528),'Nest authority initial bytes differ')
+        from build_si34_boot_recovery import load_module as load_boot
+        boot_rows=[x for x in runtime['native_modules']if x['id']=='native-boot-recovery-cm24-v1']
+        check(len(boot_rows)==1 and boot_rows[0]['manifest']==file_pin(boot_rows[0]['manifest']['path']),
+              'one exact retained-handoff Boot module required')
+        boot,_,_=load_boot(boot_rows[0]['manifest']['path']);retained=boot.get('retained_handoff')
+        check(retained and boot['nest_module']==nest_modules[0]['manifest'] and nest.get('retained_handoff') and
+              all(retained[k]==nest['retained_handoff'][k]for k in ('address','bytes','epoch')) and
+              retained['epoch']==authority['epoch'],'Nest/Boot retained handoff lifetime binding differs')
+        at=retained['address']-0x10000000
+        check(data[at:at+retained['bytes']]==bytes(retained['bytes']) and
+              retained['zero_initial_sha256']==hashlib.sha256(bytes(retained['bytes'])).hexdigest(),
+              'retained Nest handoff target is not initial zero data')
         header=out/'pn_nest_build.h'
         fields={'PHYSICAL':authority['physical'],'BYTES':528,'PRIVATE_VA':authority['private_va'],
                 'PHYSICAL_LO':authority['physical_lo'],'PHYSICAL_HI':authority['physical_hi'],'EPOCH':authority['epoch']}
         header.write_text('#ifndef PN_NEST_BUILD_H\n#define PN_NEST_BUILD_H\n'+
-            ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+'#endif\n')
+            ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+
+            f'#define PN_NEST_RETAINED_ADDRESS 0x{retained["address"]:x}u\n'+
+            f'#define PN_NEST_RETAINED_BYTES {retained["bytes"]}u\n#endif\n')
         for name in ('pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_setup31.c','pn_nest_setup31.h',
-                     'pn_nest_capacity.c','pn_nest_capacity.h','pn_nest.h'):
+                     'pn_nest_capacity.c','pn_nest_capacity.h','pn_nest.h','pn_nest_retained.c','pn_nest_retained.h'):
             path=ROOT/'src/nest'/name;sources[str(path)]=file_pin(path)
         for name in ('pn_nest_setup_capacity31.c','pn_nest_setup_capacity31.h'):
             path=ROOT/'src/launcher_v2'/name;sources[str(path)]=file_pin(path)
         sources[str(ROOT/'tools/build_si34_nest.py')]=file_pin(ROOT/'tools/build_si34_nest.py')
+        sources[str(ROOT/'tools/build_si34_boot_recovery.py')]=file_pin(ROOT/'tools/build_si34_boot_recovery.py')
         nest_handoff=dict(module=nest_modules[0]['manifest'],authority=authority,generated_header=file_pin(header),
+            retained_handoff=retained,retained_boot_module=boot_rows[0]['manifest'],
             context_bytes=0x700,native_root_producer='original CM3.1 argv/Documents getter/canonical converter/mount resolver',
             producer_API_addresses=[0x10005d40,0x10368888,0x1036a0e8,0x1036d4bc],
             stage='after verified decode; before first guest instruction',source_delete_allowed=False,
@@ -255,7 +271,7 @@ def main():
 
     decoder=[legacy/'boot/compressed'/p for p in ('pn_compressed.c','crc32.c','memory.c',
         'vendor/7zip/LzmaDec.c','vendor/7zip/Sha256.c')]+[legacy/'boot/src/stage_record.c']
-    if a.nest:decoder.append(ROOT/'src/nest/pn_nest_handoff.c')
+    if a.nest:decoder += [ROOT/'src/nest/pn_nest_handoff.c',ROOT/'src/nest/pn_nest_retained.c']
     decoder_objects=[compile_one(p,'decoder')for p in decoder]
     sram_objects=[compile_one(legacy/'boot/src'/p,'sram')for p in
                   ('compressed_sram.S','compressed_sram.c','runtime_binding.c')]

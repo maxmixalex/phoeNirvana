@@ -23,6 +23,7 @@
     "test_cm24_battery_policy",
     "test_nest_endpoint_observer",
     "test_nest_launcher_arguments",
-    "test_capacity_bind_modes"
+    "test_capacity_bind_modes",
+    "test_nest_retained"
   ]
 }

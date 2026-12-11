@@ -21,6 +21,8 @@ After payload and resource validation, the ordinary Launcher checks that its que
 
 The trusted decoder validates and copies the 544-byte capture into an initially zero 528-byte resident-private authority **before guest entry**. Resident initialization can bind only from that private record; no guest operation sets roots. CRC detects corruption and is not an authority mechanism. Exact runtime/module/Launcher identities and the decoder's placement checks are required together.
 
+The guest caller uses a separate 576-byte retained record owned by Boot at `0x116d3dc0..0x116d4000`, within its existing 8 KiB reservation. The matched decoder installs it before guest entry; the temporary capture is not a valid long-lived guest source. Installation requires an initially zero, nonoverlapping target, the exact epoch and a valid native-mode capture. Rebinding and malformed records fail without modifying the target. The Nest and Boot builders require matching ELF declarations and the Launcher requires that exact zero-filled destination. This adds no resident pages. Component checks cover clearing both the temporary capture and Boot receipt; ordinary startup remains a separate qualification.
+
 The existing context prefix remains exactly 0x4e0 bytes, including the display and power identity data. `PN_LAUNCH_NEST` appends the distinct record to make 0x700 bytes; builds without that flag retain the original 0x4e0-byte context. The build parser and C tests validate both variants and the SRAM/context/boot-record bounds.
 
 Actual callers are present:

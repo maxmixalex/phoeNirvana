@@ -29,8 +29,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 3097,
-      "sha256": "7fd48717b7b2a84acf8c6486cdf080850f1f13cdc3b815ccc2ee1e60d0608eeb",
+      "bytes": 3457,
+      "sha256": "c0f9d5906b65fee6a03457b476948c21f7558b95a1714bc146ddaeab073f1fe6",
       "publication_addition": true
     },
     {
@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 5494,
-      "sha256": "9219d73614c6b8f81cbfaf2a01f8234469fcb58294ef9fd3f2c1ca6c76674804",
+      "bytes": 6471,
+      "sha256": "8428ce28ed877321da0a0b3f78fe962ebd2ae9cb7f0b6cf7af1cc43bfcebb9d4",
       "publication_addition": true
     },
     {
@@ -71,8 +71,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 9238,
-      "sha256": "0442afe5a021497de0f27ec8b1e3161944fe856cad84a70777d714b342dbe6f3",
+      "bytes": 11007,
+      "sha256": "c9f80582231b07b7f4dfdbd4243100c04b5d59962c734557fae24dd5e47bd8e2",
       "publication_addition": true
     },
     {
@@ -409,8 +409,8 @@
     },
     {
       "path": "legacy/CM24/source/boot/src/compressed_sram.c",
-      "bytes": 7806,
-      "sha256": "cac079ca7fdb0d5c3b4131f5058c1835d82400e2210d300d3cbbd397ae6684d9",
+      "bytes": 8392,
+      "sha256": "04ec01fbc70ea82672afec447c7cf9d412fd2520a0b100ddec429a0d29e2d304",
       "baseline_git_blob": "456dca0fd28453ff7fed0984d9e3ca153471d18a",
       "modified_from_baseline": true
     },
@@ -1988,8 +1988,8 @@
     },
     {
       "path": "src/nest/README.md",
-      "bytes": 15884,
-      "sha256": "a3dba0333ab0aff1fc5c1dae397e82f2bf2d1bfefddf449d0b89e154dca08040",
+      "bytes": 16599,
+      "sha256": "866da683f03d2a3b094cdc143783af37ab5151233c8f686912935d7e3d641c8d",
       "publication_addition": true
     },
     {
@@ -2054,8 +2054,8 @@
     },
     {
       "path": "src/nest/pn_nest_native_cm24.c",
-      "bytes": 35460,
-      "sha256": "da21a19366219d8d369c82708d900f88623c104338fbd29ece5f4969e227b0fd",
+      "bytes": 35377,
+      "sha256": "8adaf7e2119591dc1a86892a5bb5cce6e540e3dc81727f78d40f2049f0d2d0a5",
       "publication_addition": true
     },
     {
@@ -2086,6 +2086,18 @@
       "path": "src/nest/pn_nest_rel31.h",
       "bytes": 3684,
       "sha256": "889fe0c5f36fd0786c1c8522b8734354150c2cb056947dac41ea216a578b57cf",
+      "publication_addition": true
+    },
+    {
+      "path": "src/nest/pn_nest_retained.c",
+      "bytes": 1743,
+      "sha256": "56a75bf996d760b20364db0ff2cfddff0f919484a298a60d1c3f7d98c62b5125",
+      "publication_addition": true
+    },
+    {
+      "path": "src/nest/pn_nest_retained.h",
+      "bytes": 1080,
+      "sha256": "c91ec9d94bbbb20de2b25da01fa1fbe1b9ca04230d797636c3d488741ccd3573",
       "publication_addition": true
     },
     {
@@ -2407,8 +2419,8 @@
     },
     {
       "path": "src/save_service/cm24_boot_recover.c",
-      "bytes": 10681,
-      "sha256": "01aee4cb121fb7128b6038fae714e6cebcb015509793d1ebb7cbbd81afd40d6f",
+      "bytes": 10802,
+      "sha256": "08d8b513e2718509b819ebfd5d39ebbebe96c2379cb14a8d100276f1d65b739e",
       "baseline_git_blob": "08a5b2a53457af7126454a662547a3463ef8d73b",
       "modified_from_baseline": true
     },
@@ -2421,10 +2433,10 @@
     },
     {
       "path": "src/save_service/cm24_boot_recover.ld",
-      "bytes": 411,
-      "sha256": "68b0ce43897a89be766eea4ad61eb12f0592b574584d64311d4c7f33577ab3d2",
+      "bytes": 798,
+      "sha256": "5a2fc8f1a7715176820657906644a2d2636b0357fea56915bb5471f96239be0b",
       "baseline_git_blob": "7cf34696e9ed82c2d63f18173c76c2d29ba47bfc",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
     },
     {
       "path": "src/save_service/cm24_file_io.c",
@@ -3011,8 +3023,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 764,
-      "sha256": "31ff005cfe056aebd3a4ee78be9e7dcb4f9262957e212e482192d9adbe9e1297",
+      "bytes": 790,
+      "sha256": "b06ffe56fd5d2414eaa91e04c608d619a7e14431489a33bd65c0023f6c48a95d",
       "publication_addition": true
     },
     {
@@ -3299,8 +3311,8 @@
     },
     {
       "path": "tests/test_nest_endpoint_observer.py",
-      "bytes": 2090,
-      "sha256": "b92333b084de981d2cf5f950057a11c52c463240432980e57dba4ca79f5bdd45",
+      "bytes": 2950,
+      "sha256": "811d70742f55ea89e548cfe59a42c46e888e97187023414502e3830760dfdfb5",
       "publication_addition": true
     },
     {
@@ -3319,6 +3331,12 @@
       "path": "tests/test_nest_observer_patch.py",
       "bytes": 2548,
       "sha256": "88774400b6e201f403dc232ee623ce602f58b44017538c89908f2392667ff362",
+      "publication_addition": true
+    },
+    {
+      "path": "tests/test_nest_retained.py",
+      "bytes": 3579,
+      "sha256": "9b23b1d64529167dfff15a9a024d73b12a9d7ae0fec79c9b02089c2983652b9d",
       "publication_addition": true
     },
     {
@@ -4372,8 +4390,8 @@
     },
     {
       "path": "tools/build_si34_boot_recovery.py",
-      "bytes": 11848,
-      "sha256": "aa36374f2e4a63eadaa23173d7e1b524175831e41cb26439f6ba913f0fa0fbcf",
+      "bytes": 13203,
+      "sha256": "82ef4350edde5c28fcd95195a83bd4b78d8184b46749d27ae71b70f419d7b7ab",
       "baseline_git_blob": "106e569e6ce6c061dd591e8dce7f76e10be883c2",
       "modified_from_baseline": true
     },
@@ -4442,8 +4460,8 @@
     },
     {
       "path": "tools/build_si34_nest.py",
-      "bytes": 13290,
-      "sha256": "1d695056ea013d307fdae0d1a5eb3d7fbb018b0b24ae3e6d1b25e57480cb42fa",
+      "bytes": 14321,
+      "sha256": "3c54d45b192ece1a707c3c14725cfa450c487508da86e4c9acf687a2f42303e7",
       "publication_addition": true
     },
     {
@@ -5176,8 +5194,8 @@
     },
     {
       "path": "tools/observe_si34_nest_endpoint_v3.py",
-      "bytes": 16376,
-      "sha256": "82c1f9e661903cb5b5eb19e4823a7c22b324ad9a9fe9cf3e4b7c54a8164360d4",
+      "bytes": 18129,
+      "sha256": "242bc40ada1fb743fcd555b26897b06d010f071d8e271768c6d2db47985ac4bb",
       "publication_addition": true
     },
     {
@@ -6473,8 +6491,8 @@
     },
     {
       "path": "tools/si34_launcher_handoff/build_candidate_v2.py",
-      "bytes": 24955,
-      "sha256": "260c16d56eeb7e0cf85f184bd84bb1071572c12f69f58e799162856b96c49f28",
+      "bytes": 26420,
+      "sha256": "26e36444ea7e83e2bf2bcaca00917e48b4c791c78ea796aa995ec2cedb61b021",
       "baseline_git_blob": "8d45e573fea2411867adc06a33dd1a5b12f01132",
       "modified_from_baseline": true
     },
@@ -8077,6 +8095,12 @@
       "path": "tools/verify_nest_resident_physical.py",
       "bytes": 9723,
       "sha256": "1fbc76c3227265e56a0d8727e19cca8d564cfd45ed8d7e8d56084f4cf1fc1a97",
+      "publication_addition": true
+    },
+    {
+      "path": "tools/verify_nest_retained_component.py",
+      "bytes": 9324,
+      "sha256": "dcbdf85b64513474f7dfbdee767bbd6388da339170941cc45f8393b27990fbc5",
       "publication_addition": true
     },
     {

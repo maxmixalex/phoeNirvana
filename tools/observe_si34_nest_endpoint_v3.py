@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import struct
+import zlib
 
 BASE=0x10000000
 RAM_BYTES=32*1024*1024
@@ -20,6 +21,7 @@ POWER_FIELDS='attempts state raw millivolts conversions_before conversions_after
 BOOT_FIELDS='magic stage active task original_init_calls original_init_status result lease_status release_status ready_bits_before documents_initialized logger_backing_before expected_lower lower_calls foreign_lower_calls lower_status last_nu_status last_recovery_status native_cursor_active cursor_first_calls cursor_next_calls cursor_close_calls lower_expected_sequence completed terminal_irq_masks terminal_preemption_before'.split()
 LEASE_FIELDS='active task old_preemption old_if mount drive volume table list_mutex serial_mutex drive_mutex table_mutex handle drive_acquired owner_entered list_acquired preemption_changed open_files release_fault stage native_status result readonly_entry readonly_owner observed_readonly_entries log_entry log_owner log_backing_file paused_events paused_task_state teardown_transferred'.split()
 HEADER_ABI={
+ 'pn_nest_retained.h':'c91ec9d94bbbb20de2b25da01fa1fbe1b9ca04230d797636c3d488741ccd3573',
  'pn_nest_native_cm24.h':'89d0bc40c3de00ac0fe19877e6582e596fe968247d000306447633d0421ce0e3',
  'cm24_native_battery.h':'e416b3050e4ea168874896b96455d735538efe1ebe24841ffc995f77e81a4bdf',
  'cm24_boot_recover.h':'324b746ec5f6203a390ea7c2ba9c7068cdf4d155195596d04996a47cae72c8f4',
@@ -59,6 +61,23 @@ def legal_root(value,queue=False):
     if not parts or any(not p or p in ('.','..')or p[-1]in'. 'or
         any(ord(c)<32 or ord(c)==127 or c in '/:*?"<>|'for c in p)for p in parts):return False
     return not queue or parts[-1]=='nest'
+
+def retained_receipt(data,epoch):
+    require(len(data)==576,'retained Nest receipt ABI differs')
+    outer=struct.unpack_from('<8I',data);inner=data[32:];words=struct.unpack_from('<8I',inner)
+    outer_crc=zlib.crc32(data[:24]+bytes(8)+data[32:])
+    inner_crc=zlib.crc32(inner[:24]+bytes(8)+inner[32:])
+    try:
+        queue=fixed_string(inner[32:288]);docs=fixed_string(inner[288:544])
+        roots=legal_root(queue,True)and legal_root(docs)and queue.lower().startswith(docs.lower())
+    except (ValueError,UnicodeError):queue='';roots=False
+    outer_valid=outer[:4]==(0x434e4e50,1,576,epoch)and epoch==83 and not outer[5]and\
+        outer[4]==words[6]and outer[6]==outer_crc and outer[7]==(0x434e4e50^outer_crc)
+    inner_valid=words[:6]==(0x524e4e50,1,544,0x700,0x102dc6b0,1)and\
+        words[6]==inner_crc and words[7]==(0x524e4e50^inner_crc)
+    return dict(valid=bool(outer_valid and inner_valid and roots),envelope_valid=bool(outer_valid),
+        handoff_valid=bool(inner_valid),roots_legal=bool(roots),epoch=outer[3],
+        queue_path=queue if roots else None,all_zero=not any(data))
 
 class Memory:
     def __init__(self,data,rows):
@@ -151,6 +170,14 @@ def inspect_memory(data,runtime_path):
         ('original_init_status','result','lease_status','release_status','lower_status','last_nu_status','last_recovery_status','terminal_preemption_before'))
     lease=fields(m.read(boot_address+104,124),LEASE_FIELDS,('native_status','result'))
     authority=r['nest_authority'];ri=Image(authority['symbol_pin']['resident_elf'])
+    retained=None
+    if nest.get('retained_handoff'):
+        abi_headers(nest,['pn_nest_retained.h'])
+        slot=boot.get('retained_handoff');require(slot and all(slot[k]==nest['retained_handoff'][k]
+            for k in ('address','bytes','epoch')),'Nest/Boot retained layout differs')
+        require(bi.object('pnbr_nest_handoff',576)==slot['address']==0x116d3dc0,
+                'retained slot is not the exact Boot-owned object')
+        retained=retained_receipt(m.read(slot['address'],576),authority['epoch'])
     configuration=ri.object('pnr_configuration',56)
     patches=r['configuration_patches']
     require([(x['field'],x['address'])for x in patches]==
@@ -215,7 +242,7 @@ def inspect_memory(data,runtime_path):
         guest_queue_path=guest_queue if own_queue else None,
         guest_queue_setup_prefix=bool(own_queue and guest_queue.endswith('/phoeNirvana')),
         host=host,boot_recovery=boot_view,boot_namespace=lease_view,
-        power=power,no_user_documents_enumerated=True,no_user_filenames_read=True,
+        power=power,retained_handoff=retained,no_user_documents_enumerated=True,no_user_filenames_read=True,
         no_transfer_history_inferred=True)
 
 def observe_memory(ram,provenance,runtime_path):

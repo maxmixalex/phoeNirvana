@@ -42,7 +42,7 @@ dependencies remain explicit in [private dependencies](PRIVATE-DEPENDENCIES.md).
 
 The remaining test files and tools retain research interfaces. Unrestricted `unittest discover` is not the public acceptance command: some tests require excluded historical receipts, selected firmware fragments, or private modules. Restoring an authorized private overlay is a separate workflow, described in `PRIVATE-DEPENDENCIES.md`. Never copy those dependencies into a public commit.
 
-The read-only Nest endpoint observer has three standard-library tests for signed
+The read-only Nest endpoint observer has four standard-library tests for signed
 receipt fields, bounded roots and split-page reads. Run them independently with:
 
 ```sh
@@ -89,3 +89,23 @@ ELF and checks four capacity identities, malformed layouts, complete image
 writes, AAPCS, IRQ/FIQ and CP15 preservation. It does not compile a substitute
 binder, resume the model or access NAND. Its 37 component cases are separate
 from the public synthetic suite and do not qualify ordinary boot.
+
+
+The retained-handoff increment adds three synthetic tests which compile the
+actual handoff and retained-record C helpers with UndefinedBehaviorSanitizer:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v \
+  test_nest_retained test_nest_endpoint_observer
+```
+
+They check survival after the temporary source is cleared, unchanged targets
+on refusal, overlap/rebind guards, both CRCs and epoch rejection. These seven
+tests need only the host compiler and Python standard library. The optional
+`tools/verify_nest_retained_component.py` additionally requires pyelftools,
+Unicorn, the exact private decoder checkpoint and paired Nest/Boot/Launcher
+manifests. Its final-decoder mode executes the supplied actual ELF; it does
+not start an OS or attach storage. The native builders still require the
+excluded inputs listed in [private dependencies](PRIVATE-DEPENDENCIES.md).
+No private checkpoint, captured record or generated native artifact is
+distributed with this source.
