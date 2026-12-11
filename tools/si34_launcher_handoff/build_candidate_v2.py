@@ -123,7 +123,7 @@ def main():
             p=ROOT/'src/boot_display'/name;sources[str(p)]=file_pin(p)
     if capacity_family:
         for p in [ROOT/'src/boot_storage'/n for n in
-                  ('pn_capacity_bind.h','pn_capacity_bind.c','pn_capacity_sram.c')]+[ROOT/'tools/si34_capacity_family.py']:
+                  ('pn_capacity_bind.h','pn_capacity_bind.c','pn_capacity_sram.c')]+[ROOT/'tools/si34_capacity_family.py',ROOT/'tools/si34_capacity_spans.py',ROOT/'tools/si34_nest_layout.py']:
             sources[str(p)]=file_pin(p)
     if storage:
         sources[str(ROOT/'host/phoeplatform/storage.py')]=file_pin(ROOT/'host/phoeplatform/storage.py')
@@ -167,13 +167,17 @@ def main():
                 'PHYSICAL_LO':authority['physical_lo'],'PHYSICAL_HI':authority['physical_hi'],'EPOCH':authority['epoch']}
         header.write_text('#ifndef PN_NEST_BUILD_H\n#define PN_NEST_BUILD_H\n'+
             ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+'#endif\n')
-        for name in ('pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_setup31.c','pn_nest_setup31.h'):
+        for name in ('pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_setup31.c','pn_nest_setup31.h',
+                     'pn_nest_capacity.c','pn_nest_capacity.h','pn_nest.h'):
             path=ROOT/'src/nest'/name;sources[str(path)]=file_pin(path)
+        for name in ('pn_nest_setup_capacity31.c','pn_nest_setup_capacity31.h'):
+            path=ROOT/'src/launcher_v2'/name;sources[str(path)]=file_pin(path)
         sources[str(ROOT/'tools/build_si34_nest.py')]=file_pin(ROOT/'tools/build_si34_nest.py')
         nest_handoff=dict(module=nest_modules[0]['manifest'],authority=authority,generated_header=file_pin(header),
             context_bytes=0x700,native_root_producer='original CM3.1 argv/Documents getter/canonical converter/mount resolver',
             producer_API_addresses=[0x10005d40,0x10368888,0x1036a0e8,0x1036d4bc],
             stage='after verified decode; before first guest instruction',source_delete_allowed=False,
+            host_setup_capacity_preflight=True,host_setup_volume_bound_bytes=59008*2048,
             ordinary_execution_qualified=False)
     compiler=a.compiler.resolve(strict=True)
     objcopy=compiler.with_name('arm-none-eabi-objcopy')
@@ -280,7 +284,9 @@ def main():
     launch += [ROOT/'src/boot_display'/p for p in ('pn_boot_animation.c','pn_launcher_animation.c')]
     launch += [ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/crc32.c',
         legacy/'boot/compressed/memory.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',out/'sram_blob.S']
-    if a.nest:launch += [ROOT/'src/nest'/name for name in ('pn_nest_handoff.c','pn_nest_setup31.c')]
+    if a.nest:
+        launch += [ROOT/'src/nest'/name for name in ('pn_nest_handoff.c','pn_nest_setup31.c','pn_nest_capacity.c')]
+        launch.append(ROOT/'src/launcher_v2/pn_nest_setup_capacity31.c')
     objects=[compile_one(p,'launcher',True)for p in launch]
     elf=out/'launcher.elf';binary=out/'launcher.bin'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+

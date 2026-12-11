@@ -22,6 +22,8 @@ This list covers the Nest agent's new project files. It does not approve or pack
 * `src/nest/pn_nest_tree.h`
 * `src/nest/pn_nest_tree.c`
 * `src/nest/README.md`
+* `src/launcher_v2/pn_nest_setup_capacity31.c`
+* `src/launcher_v2/pn_nest_setup_capacity31.h`
 
 The stock31 destination/protocol files in the same directory are separately owned and reviewed by the public-audit agent. The native battery source is separately owned and reviewed by the power agent.
 
@@ -35,9 +37,13 @@ The stock31 destination/protocol files in the same directory are separately owne
 * `tools/build_si34_nest.py`
 * `tools/verify_nest_native_names.py`
 * `tools/verify_nest_cm24_names.py`
+* `tools/verify_nest_handoff_stock31.py`
+* `tools/verify_nest_setup_capacity31.py`
 * `docs/nest-source-export.md`
 
-The host tests use synthetic data. The setup probe contains project code and numeric native ABI references only. The two native-name tools require explicit, hash-pinned private firmware and existing project fixture inputs, create only new synthetic logical volumes and report component-level evidence. They neither contain nor download firmware. The CM24 tool derives a private initialization fixture from the supplied pinned project harness; it must retain the declaration that its RTOS/task/block boundaries are a single-task logical model. The stock setup31 source and observer-patch builder are separately reviewed by the public-audit agent.
+The host tests use synthetic data. The setup probe contains project code and numeric native ABI references only. The two native-name tools require explicit, hash-pinned private firmware and existing project fixture inputs, create only new synthetic logical volumes and report component-level evidence. They neither contain nor download firmware. The CM24 tool derives a private initialization fixture from the supplied pinned project harness; it must retain the declaration that its RTOS/task/block boundaries are a single-task logical model. The handoff tool requires a strictly verified existing returned-stock endpoint, runs the project producer and actual original lookup APIs on a separate RAM copy, and declares all negative-control mutations; it contains no original code or data. The stock setup31 source and observer-patch builder are separately reviewed by the public-audit agent.
+
+The Launcher-only capacity wrapper reuses that stock setup routine and the common bounded capacity helper. Its new component tool executes the actual original attributes, capacity and mkdir routines in a fresh synthetic REL volume. The mount resolver/current-drive are explicitly declared namespace fixtures; the actual handle1 producer proof remains separate. No firmware or generated fixture bytes are embedded in this tool.
 
 ## Narrow changes to existing project files
 

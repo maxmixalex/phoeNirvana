@@ -1,0 +1,79 @@
+/* SPDX-License-Identifier: MIT */
+#include "pn_nest_setup_capacity31.h"
+#include "../nest/pn_nest_setup31.h"
+#include "../nest/pn_nest_capacity.h"
+#define FN(type,address) ((type)(uintptr_t)(address))
+struct namespace_identity { uint32_t mount,table,drive;uint16_t handle; };
+static int aligned(uint32_t p,uint32_t bytes) {
+    return !(p&3u)&&p>=0x10000000u&&p<=0x12000000u-bytes;
+}
+static int identity(const struct pnnest_handoff *r,struct namespace_identity *id) {
+    if(FN(int32_t (*)(void),0x1036a0e8u)()!=0)return -6102;
+    uint32_t q=FN(uint32_t (*)(const char *),0x1036d4bcu)(r->launcher_queue);
+    uint32_t d=FN(uint32_t (*)(const char *),0x1036d4bcu)(r->host_documents);
+    if(q!=d||!aligned(q,0x20))return -6102;
+    uint32_t table=*(const volatile uint32_t *)(uintptr_t)q;
+    if(!aligned(table,0x60)||
+       *(const volatile uint32_t *)(uintptr_t)(table+0x10)!=0x10395630u||
+       *(const volatile uint32_t *)(uintptr_t)(table+0x5c)!=0x10395410u)return -6102;
+    uint32_t drive=*(const volatile uint32_t *)(uintptr_t)0x10b22ed0u;
+    if(!aligned(drive,0x228)||*(const volatile uint32_t *)(uintptr_t)(drive+4)||
+       *(const volatile uint32_t *)(uintptr_t)(drive+0x10)!=0x55aaaa55u||
+       *(const volatile uint32_t *)(uintptr_t)(drive+0x220)!=1)return -6102;
+    uint16_t handle=*(const volatile uint16_t *)(uintptr_t)(q+0x16);
+    if(handle==UINT16_MAX||handle!=*(const volatile uint16_t *)(uintptr_t)(drive+0x21c))return -6102;
+    id->mount=q;id->table=table;id->drive=drive;id->handle=handle;return 0;
+}
+static int same(const struct pnnest_handoff *r,const struct namespace_identity *before) {
+    struct namespace_identity after;
+    if(identity(r,&after))return 0;
+    return before->mount==after.mount&&before->table==after.table&&
+           before->drive==after.drive&&before->handle==after.handle;
+}
+static uint8_t lower(uint8_t c){return c>='A'&&c<='Z'?(uint8_t)(c+32):c;}
+static int directory(const char *path) {
+    uint8_t attribute=0;
+    if(FN(int32_t (*)(uint8_t *,const char *),0x10396fa8u)(&attribute,path))return -6102;
+    return (attribute&0x10u)&&!(attribute&0x0eu)?0:-6104;
+}
+int pnnest_setup_capacity31(const struct pnnest_handoff *r) {
+    if(!pnnest_handoff_valid(r,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u)||r->reserved!=1)return -6101;
+    uint32_t q=0,d=0;while(r->launcher_queue[q])++q;while(r->host_documents[d])++d;
+    if(q<d+5||d<4)return -6101;
+    for(uint32_t i=0;i<d;i++)
+        if(lower((uint8_t)r->launcher_queue[i])!=lower((uint8_t)r->host_documents[i]))return -6101;
+    struct namespace_identity before;
+    if(identity(r,&before))return -6102;
+    char path[256];for(uint32_t i=0;i<q;i++)path[i]=r->launcher_queue[i];path[q-1]=0;
+    uint8_t attribute=0;
+    int rc=FN(int32_t (*)(uint8_t *,const char *),0x10396fa8u)(&attribute,path);
+    if(!same(r,&before))return -6102;
+    if(!rc) {
+        if(!(attribute&0x10u)||(attribute&0x0eu))return -6104;
+        /* This branch must stay read-only even if a directory disappears
+         * between checks. Calling setup31 here could otherwise recreate it
+         * without the capacity admission that only the missing branch has. */
+        for(uint32_t i=0;i<d;i++)path[i]=r->host_documents[i];
+        path[d-1]=0;
+        rc=directory(path);
+        if(!rc) {
+            for(uint32_t i=0;i<q;i++)path[i]=r->launcher_queue[i];
+            path[q-6]=0;
+            rc=directory(path);
+            if(!rc) {path[q-6]='\\';path[q-1]=0;rc=directory(path);}
+        }
+        if(!same(r,&before))return -6102;
+        return rc;
+    }else {
+        if(rc!=-3024)return -6102;
+        /* This is the independently bounded stock physical volume ceiling,
+         * not an inner-container capacity or a guessed REL handle for A:. */
+        rc=pnnest_capacity_check(FN(pnnest_capacity_api *,0x10395410u),before.handle,
+            r->host_documents,59008u*2048u,0,0,1);
+        if(!same(r,&before))return -6102;
+        if(rc)return rc;
+    }
+    rc=pnnest_setup31(r);
+    if(!same(r,&before))return -6102;
+    return rc;
+}

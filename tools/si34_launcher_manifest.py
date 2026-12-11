@@ -323,6 +323,8 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
         check(modules[-1] is nest_rows[0] and len(modules)==11,
               'Nest must be the last module of the complete eleven-module candidate')
         nest_pin=nest_rows[0]['manifest']
+        check(read_json(pinned(nest_pin,JSON_LIMIT)).get('native_capacity_preflight') is True,
+              'current Nest candidate requires native capacity admission and gateway v3')
         for identifier in ('native-inner-return-cm24-v1','native-boot-recovery-cm24-v1'):
             matched=[m for m in modules if m.get('id')==identifier]
             check(len(matched)==1 and read_json(pinned(matched[0]['manifest'],JSON_LIMIT)).get('nest_module')==nest_pin,

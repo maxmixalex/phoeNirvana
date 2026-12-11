@@ -19,6 +19,7 @@
     "test_nest_capacity",
     "test_nest_observer_patch",
     "test_nest_layout",
+    "test_capacity_spans",
     "test_cm24_battery_policy"
   ]
 }

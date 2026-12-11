@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 import struct
 
-from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
 from read_stock_vfs import RAW_SHA,BASE,CODE_RANGES,check,pin
 
 RANGES=dict(CODE_RANGES,**{
@@ -30,6 +29,7 @@ RANGES=dict(CODE_RANGES,**{
 
 
 def main():
+    from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--raw',type=Path,required=True)
     p.add_argument('--output-directory',type=Path,required=True);a=p.parse_args()
     source=pin(a.raw);check(source['sha256']==RAW_SHA,'original source identity')

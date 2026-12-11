@@ -14,7 +14,7 @@
 #include "expected_image.h"
 #ifdef PN_LAUNCH_NEST
 #include "pn_nest_handoff.h"
-#include "pn_nest_setup31.h"
+#include "pn_nest_setup_capacity31.h"
 #endif
 #ifdef PN_LAUNCH_ANIMATION
 #include "pn_launcher_animation.h"
@@ -592,10 +592,11 @@ int pn_main(int argc, char **argv) {
      * payload/resource validation, ensure the one queue beside this launcher
      * is inside the actual Documents root. Existing directories are read-only
      * checks; type/I/O failures stop before any handoff or guest execution. */
-    int nest_setup=pnnest_setup31((const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET));
+    int nest_setup=pnnest_setup_capacity31((const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET));
     if(nest_setup) {
         journal_detail=(uint32_t)nest_setup;
-        error=nest_setup==-6104?"The Nest folder name is occupied by another item type.":
+        error=nest_setup==-6107?"There is not enough space to prepare the Nest folder.":
+            nest_setup==-6104?"The Nest folder name is occupied by another item type.":
             "The Nest folder could not be safely prepared inside Documents.";
         goto out;
     }

@@ -58,10 +58,14 @@ def runtime_layout(path, *, source_relocation=None):
     identity=image[identity_offset:identity_offset+24]
     require(identity==bytes.fromhex(binding['storage']['uuid'])+struct.pack('<II',1,8192),
             'resident identity does not match template storage')
-    spans=[(p,p+4) for p in offsets]+[(identity_offset,identity_offset+24)]
-    for i,(lo,hi) in enumerate(spans):
-        require(not lo&3 and 0x1538000<=lo<hi<=min(len(image),0x16fc000) and
-            all(hi<=x or y<=lo for x,y in spans[:i]),'invalid or overlapping data extents')
+    nest=r.get('nest_gateway') is True
+    if nest:
+        from si34_nest_layout import verify_mapping,PRIMARY_START,RESERVATION_KIB
+        require(r['resident_reservation_kib']==RESERVATION_KIB,
+                'Nest capacity binding needs the exact owned reservation')
+        verify_mapping(r['physical_pages'],r['capsule_page_banks'],PRIMARY_START,r['reserved_end'])
+    from si34_capacity_spans import check_capacity_spans
+    check_capacity_spans(offsets,identity_offset,len(image),nest)
     # This contract binds configuration to the decompressed image. The
     # Launcher builder separately verifies the complete paired PNCZ stream,
     # including a bounded decode and its hash. Re-encoding here would add no

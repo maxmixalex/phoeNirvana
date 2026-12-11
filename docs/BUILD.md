@@ -21,12 +21,17 @@ the existing fourteen classification boundaries under UndefinedBehaviorSanitizer
 it never calls the firmware driver or accesses native MMIO. Portable engine
 strong-barrier tests do not grant that capability to the native adapter.
 
+Four additional capacity-span tests keep the three sector-count words within
+their established range and admit the 24-byte identity only inside the fixed
+resident banks. They reject module gaps, cross-page identity data, overlaps,
+foreign scalar locations and incorrect image extents.
+
 To run just this increment:
 
 ```sh
 PYTHONPATH=host:tools:tests python3 -m unittest -v \
   test_nest test_nest_stock31 test_nest_capacity test_nest_observer_patch \
-  test_nest_layout test_cm24_battery_policy
+  test_nest_layout test_capacity_spans test_cm24_battery_policy
 ```
 
 The optional native builders and probes are outside this command. Their source
