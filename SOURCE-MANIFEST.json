@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 8595,
-      "sha256": "4950f193bfb9a41409bb6d030f05ab52f28ac3134ff8550e4b83cd1d597c7ee4",
+      "bytes": 9119,
+      "sha256": "c639a7413caf254fe97fd187834df37bd736dd6346f58d9f432683d241cdd1d6",
       "publication_addition": true
     },
     {
@@ -70,6 +70,12 @@
       "publication_addition": true
     },
     {
+      "path": "docs/SI34-SAVE-CUT-READONLY-ADDENDUM.md",
+      "bytes": 3152,
+      "sha256": "59ec284da7ebc238b5f95a93d49e889a1fcac1927836a027ba552e64effe513e",
+      "publication_addition": true
+    },
+    {
       "path": "docs/SI34-SAVE-RESET-V3.md",
       "bytes": 7671,
       "sha256": "5b4aadaf2400e41a6f96662aaa921af40c7934bcbdeb4e07b887000ed17e6694",
@@ -77,8 +83,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 15692,
-      "sha256": "24f4ffd4744250e3733f04c246f9d2a55a5b9da020af139fd6da563bf4f08e2f",
+      "bytes": 17031,
+      "sha256": "daa0a4b7df819543ff6d3feda493553c3ed8fb56851ce36dd89a019b4d84ccad",
       "publication_addition": true
     },
     {
@@ -3029,8 +3035,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 790,
-      "sha256": "b06ffe56fd5d2414eaa91e04c608d619a7e14431489a33bd65c0023f6c48a95d",
+      "bytes": 830,
+      "sha256": "ee8f28457fb518d1ef084c20506f30f2b019f912c3a4a63d0cf5e435df5df0ff",
       "publication_addition": true
     },
     {
@@ -3364,6 +3370,12 @@
       "sha256": "190255beaa1b6262cd334633cebcef3822166878b2bb467c70900699365aac7b",
       "baseline_git_blob": "2b959e6e3a162c89f9cca5754cc9d6683905309c",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tests/test_revalidate_si34_save_cut_v3.py",
+      "bytes": 5129,
+      "sha256": "87a9276d440e10864ac5383e439d94b8a2dedb38dde3e3b2a83d72dd5ef86c50",
+      "publication_addition": true
     },
     {
       "path": "tests/test_server.py",
@@ -5634,6 +5646,12 @@
       "sha256": "e127df70fb7c205b56caa4bf92aa47330dea9906fbec0ccc612abf77f92909cd",
       "baseline_git_blob": "9ca22ed7d8506ebd07e295a986ea3f0b11ee92b2",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tools/revalidate_si34_save_cut_v3.py",
+      "bytes": 15253,
+      "sha256": "42175d57dc9c74accb22335e030f61574ad0978ac2968c6d4c98656303841d4a",
+      "publication_addition": true
     },
     {
       "path": "tools/review_resource_evidence.py",

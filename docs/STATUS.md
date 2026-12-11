@@ -31,7 +31,7 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Memory and applications | At current r5 Home, copied-heap original ARM libc and actual public SDK allocation components each pass 256/512/768 KiB and 1 MiB full read/write/free with exact pool restoration (8 cases). Explicit SVC fixture; this is not installed Ndless. At r10b Home the same isolated component passes eight default allocations and 28 recovery outcomes described below. Full application and live task-contention qualification remain open. |
 | Ndless | Full installation and real third-party application execution on the current candidate remain unqualified. Public SDK allocation results are not Ndless evidence. |
 | Document safety | A historical Lua serializer out-of-memory case can lose saved state while reporting success. It remains an unresolved release blocker. No rejected repair has been imported. |
-| Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. The optional PN0306 v3 Save cut-admission tool passes 21 synthetic checks and a static final-r10b Boot/Nest ELF identity/ABI check. Actual passive replay, both Save cuts, cold restart continuation and strict file readback have not run for this tool. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
+| Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. The optional PN0306 v3 Save cut-admission tool passes 21 synthetic checks and a static final-r10b Boot/Nest ELF identity/ABI check. The executed passive replay control matches complete normalized state, NAND, frame and summary. One payload-boundary cut reached cold Boot1, but its original observer rejected a scheduler profile; a separate read-only addendum revalidates that cold-only state and still keeps passed=false. Descriptor-boundary cutting, strict reopen and semantic recovery remain pending. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
 | Nest | Portable engine and bounded source-retaining native flat/tree publication source are present. Synthetic host fault tests and separate original ARM/controller component runs pass, including UTF-8 names, no-replace conflicts, two file readbacks, tree cancellation and storage lease guards. The new 1852 KiB candidate uses a 388-page resident capsule and fixed 32 KiB Nest module. Ordinary r10b startup now reaches CAS Home; Return and bidirectional browser handoff remain unqualified. Automatic queue initialization, capacity admission before creation, precise filesystem errors and a continue-without-transfer choice during low battery are implemented in source. Separate component checks cover the bounded guards; their ordinary Launcher and UI integration remain unqualified. Native lower_barrier is false; source deletion is unavailable. |
 | Normal return and switching | The unchanged r5 runtime returned through the normal Settings menu and its confirmation to stock 3.1 Chinese Home. The final paired endpoint has the exact original 3.1 code identity. Final Nest-candidate cancellation, transfer handling and repeated switching remain to be tested. |
 | Physical hardware | Not run or authorized in this phase. Actual power consumption, battery accuracy and hardware sudden-power-loss safety are not inferred from a model. |
@@ -168,3 +168,21 @@ ten completed conversions and a 3981 mV result. This snapshot observation does
 not grant fresh transaction authorization or qualify dynamic low/critical
 behavior. Current-candidate browser transfer, normal Return, sleep/wake,
 broader applications, Save fault recovery and physical hardware remain open.
+
+
+The current r10b ordinary saved-document Off path has a strict six-second
+sleeping hold with zero CPU instructions and zero NAND commits. RAM, SRAM,
+CPU, PC, control state, CPU events, DMC state and NAND match the preceding
+sleep endpoint. This bounded hold does not qualify physical power consumption
+or the later wake/application/Return loop.
+
+The separate `revalidate_si34_save_cut_v3.py` observer preserves the original
+Save wrapper and failed cut report. It verifies the distinct cold-frontend
+scheduler profile against all five exact frozen-model ELF callbacks at one
+load bias, only after a NAND-only cold Boot1 invocation with zero resets.
+It recomputes the original passive control and transaction boundary, and
+retains complete cold SNP/NAND/delta/Boot/RAM/SRAM checks. The actual addendum
+records cold Boot1 completion while explicitly retaining `passed=false`,
+strict reopen pending and semantic file comparison pending. Twelve
+standard-library synthetic tests cover profile corruption and cold-entry
+refusal. No model or runtime changes follow from this source addition.

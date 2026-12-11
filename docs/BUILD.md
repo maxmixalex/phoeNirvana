@@ -147,3 +147,16 @@ contiguous request and smaller retry, then repeated mixed allocations on the
 same isolated heap. The original default eight independent-request cases remain.
 It neither resumes an endpoint nor changes runtime, scheduler or allocator code;
 its 28 component outcomes are outside the public synthetic suite.
+
+
+The explicit public suite includes twelve standard-library checks for the
+separate cold Save-cut revalidation observer:
+
+```sh
+python3 -m unittest discover -s tests -p test_revalidate_si34_save_cut_v3.py -v
+```
+
+Actual read-only revalidation retains the original Save wrapper hash and its
+private execution dependencies. The public wrapper currently matches that
+pin; a changed wrapper must be restored from the exact reviewed private source,
+not accepted by altering the hash. The original cut failure remains immutable.
