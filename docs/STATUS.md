@@ -24,11 +24,11 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Public source tests | 96 tests passed in the 13 explicitly selected synthetic modules. No private guest is booted. |
 | Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
 | Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
-| r5/v5 ordinary installation | In progress. Old container backup remains preserved; new installation, first boot and return have not yet passed. |
+| r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. Normal return, uninstall and repeated startup remain open. |
 | Other fixed capacities | 32/48/64 MiB construction and filesystem measurements have historical evidence; current ordinary installation/boot/return regressions remain unexecuted. |
-| Deep sleep and wake | Historical r4 deep sleep passed; ON subsequently entered Off again. r5 component corrections exist, but the ordinary r5 full-system wake loop remains unqualified. |
-| Battery and VBUS | Existing model battery ADC uses a fixed value. Its displayed percentage does not establish low-battery behavior, charging semantics or physical accuracy. |
-| Memory and applications | Historical font recycling and multi-owner Python results exist. Requalification on the final integrated candidate is outstanding. |
+| Deep sleep and wake | Current r5 ordinary Off enters sleep. A separate 6-second hold has zero CPU instructions and zero NAND writes. Short ON returns to Home without another sleep entry; Calculator 2+3=5 and a new document save work afterwards. USB, long ON and repeated scenario qualification remain open. |
+| Battery and VBUS | A separately identified ADC input model and source-only controls are implemented. Stock normal/low/critical observations exist; modern integration and all low-battery transaction gates remain unqualified. Existing fixed-ADC endpoints do not prove physical battery accuracy or charging safety. |
+| Memory and applications | At current r5 Home, copied-heap original ARM libc and actual public SDK allocation components each pass 256/512/768 KiB and 1 MiB full read/write/free with exact pool restoration (8 cases). Explicit SVC fixture; this is not installed Ndless. Full application and final Nest-candidate memory qualification remain open. |
 | Ndless | Full installation and real third-party application execution on the current candidate remain unqualified. Public SDK allocation results are not Ndless evidence. |
 | Document safety | A historical Lua serializer out-of-memory case can lose saved state while reporting success. It remains an unresolved release blocker. No rejected repair has been imported. |
 | Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
@@ -38,7 +38,7 @@ These hashes identify private inputs, not public downloads or redistribution per
 
 ## Current execution order
 
-1. Finish the exact current stock inventory and capacity preflight, then ordinary USB upload with independent readback, installation and startup of the 16 MiB candidate.
+1. Preserve the now completed ordinary 16 MiB install/first-boot endpoint, with its exact runtime, Launcher, PNCZ and container identity.
 2. Verify r5 sleep/wake, stock return, real document operations and memory on that candidate.
 3. Integrate bounded Nest services at valid filesystem lifecycle points, keeping source deletion disabled where persistence proof is unavailable.
 4. Bind focused regressions and remaining blockers to one final candidate before considering separate SI-5 admission.
