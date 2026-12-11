@@ -43,3 +43,16 @@ The USB v3 runner and endpoint reader contain source and identity metadata;
 they require paired private model, Boot1, media, time and snapshot inputs.
 Measured GET receipts are not verified backups without an exact expected
 digest. None of these optional tools downloads or redistributes the inputs.
+
+The optional PN0306 v3 Save cut-admission wrapper also checks the excluded
+`tools/build_si34_save_publish.py` and `tools/si34_cm24_return.py` as part of its
+private source closure. Its source and synthetic tests are publishable, but the
+public checkout cannot supply actual control/cut prerequisites. Execution needs
+the unchanged resident ELF, the exact final Boot/Nest/Save module manifests and
+source captures, an accepted ordinary Home and completed normal Save, and paired
+private model, firmware, media and snapshot inputs. These must remain private.
+Its synthetic checks need `pyelftools`; they do not use the private overlay.
+The model/launcher inspection import is deferred until actual snapshot
+validation. That execution path still requires the excluded `build_si3_runtime`
+dependency and keeps all of its original checks. The optional synthetic module
+is separate from the default standard-library public suite.

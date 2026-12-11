@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 7367,
-      "sha256": "d43c79cbe3c111b329f6b787a691c5cae9462bb212ca142584d202194e166c65",
+      "bytes": 8044,
+      "sha256": "dd6430841f2a6de975ed8a8795b744ed6d7000bfc8b85d2292091c35feecb709",
       "publication_addition": true
     },
     {
@@ -65,14 +65,20 @@
     },
     {
       "path": "docs/PRIVATE-DEPENDENCIES.md",
-      "bytes": 4163,
-      "sha256": "d470804725ab3dfbb1e22e80586755f0e1f0fdbbdfd39710ebbbd1e39edc9b8e",
+      "bytes": 5088,
+      "sha256": "cc1a4c3c6d6ed8b4179885552dff6227e971845eddbdfd1a327a9d39cf208466",
+      "publication_addition": true
+    },
+    {
+      "path": "docs/SI34-SAVE-RESET-V3.md",
+      "bytes": 7671,
+      "sha256": "5b4aadaf2400e41a6f96662aaa921af40c7934bcbdeb4e07b887000ed17e6694",
       "publication_addition": true
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 12911,
-      "sha256": "9a9eb61842d8c1462c505cc0aa03adf8fd70a5a376621ff95de199123ed42532",
+      "bytes": 13161,
+      "sha256": "d14b67eb134f4c7a402fcbe806d0980135c2067e7b522a6929a10899d5019cb0",
       "publication_addition": true
     },
     {
@@ -3885,6 +3891,12 @@
       "modified_from_baseline": false
     },
     {
+      "path": "tests/test_si34_reset_save_v3.py",
+      "bytes": 13355,
+      "sha256": "ad61e22061a0ab842c011cc695078d596658ecdf5da7eefe259029754ace939d",
+      "publication_addition": true
+    },
+    {
       "path": "tests/test_si34_resident_heap.py",
       "bytes": 1683,
       "sha256": "342426de5e35de4e65c08be6fd65496000811651b5b544c233ab54a0b3963455",
@@ -7193,6 +7205,12 @@
       "sha256": "91ebe719ab48016d126e6c3929220fe9b4b73e4365d05df6f8e9913f06ed87a2",
       "baseline_git_blob": "e2b3468f5d1f8be0a7182c797706aa8543caca76",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tools/si34_reset_save_v3.py",
+      "bytes": 41628,
+      "sha256": "f0c470b3bfec3d54dbafabf55d5538351984d7f05773833d945880a669d797bd",
+      "publication_addition": true
     },
     {
       "path": "tools/si34_reset_verify.py",

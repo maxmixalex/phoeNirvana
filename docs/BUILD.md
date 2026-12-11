@@ -1,5 +1,20 @@
 # Public source build and checks
 
+The optional Save cut-admission wrapper has 21 synthetic refusal and identity
+tests. They need the separately provisioned `pyelftools` package in addition
+to Python; they execute no model, original code or guest:
+
+```sh
+python3 -m unittest discover -s tests -p test_si34_reset_save_v3.py -v
+```
+
+These tests are outside the default standard-library public suite. Actual
+`control` and `cut` execution additionally requires the exact authorized private
+overlay and final ordinary Home/Save inputs described in
+[the Save tool documentation](SI34-SAVE-RESET-V3.md) and
+[private dependencies](PRIVATE-DEPENDENCIES.md). No actual Save fault run has
+been qualified for this wrapper.
+
 Use Python 3.10 or newer, a C11 compiler with AddressSanitizer and UndefinedBehaviorSanitizer support, a C++ compiler, GNU make, and zlib development headers. On Debian/Ubuntu the usual system packages are `python3`, `build-essential`, and `zlib1g-dev`. The documented host checks use the Python standard library and do not download dependencies.
 
 From the repository root:
