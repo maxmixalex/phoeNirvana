@@ -42,7 +42,7 @@ struct pnnest_roots {
 /* The actual backend resolves these semantics while acquiring an exclusive,
  * no-wait lease on BOTH filesystems and stable roots:
  * INBOUND: launcher executable's parent/nest -> guest user-documents root.
- * OUTBOUND: guest user-documents/phoeNirvana/nest -> host user-documents root.
+ * OUTBOUND: guest user-documents/nest -> launcher executable's parent/nest.
  * Never infer these from an A: drive label or the current working directory.
  * Reject roots which alias each other, symlinks, mount traversal, protected
  * files, launcher/container files, and directory aliases outside these roots.

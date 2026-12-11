@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from si34_launcher_manifest import (ROOT,check,read_json,pinned,file_pin,
     normalized_identity,verify_runtime,verify_payload,require_offline_build)
-from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,runtime_binding
+from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES,runtime_binding
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
     a=p.parse_args();request=read_json(a.request)
     source_paths={name:getattr(a,name) for name in ('stock31_raw','cm24_raw','cm24_captured_raw')}
     platform=require_offline_build(request,source_paths)
-    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES) and
+    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES,*CM_NEST_TUPLES) and
         platform['storage_backend']=='original-physical' and platform['model_execution_authorized'] is False,
         'requires the exact offline physical1792 tuple with no execution authorization')
     runtime=read_json(a.runtime);layout=platform['layout']

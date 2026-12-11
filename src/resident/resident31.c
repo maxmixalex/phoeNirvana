@@ -2,12 +2,16 @@
 #include "resident31.h"
 #include "rel31_file_service.h"
 #if defined(PN_RESIDENT_NEST)
+#include "../nest/pn_nest_commit31.h"
+#include "../nest/pn_nest_journal31.h"
 #if !defined(PN_RESIDENT_FORMAT3)
 #error PN_RESIDENT_NEST_requires_format3
 #endif
 #include "../nest/pn_nest_rel31.h"
 #include "../nest/pn_nest_stock31.h"
-struct pnr_nest_authority pnr_nest_authority;
+/* The published authority is mapped by one retained page. Keep its complete
+ * 528-byte object inside that page when neighboring native state grows. */
+struct pnr_nest_authority pnr_nest_authority __attribute__((aligned(1024)));
 static struct pnnest_rel31 pnr_nest_source;
 static struct pnns_context pnr_nest_destination;
 const uint32_t pnr_nest_layout[5]={sizeof(struct pnr_nest_authority),
@@ -289,6 +293,10 @@ static int32_t format3_lease(void *unused,uint32_t epoch)
 }
 #endif
 #if defined(PN_RESIDENT_NEST)
+/* Read-only policy identity: the returned files go to the same independently
+ * captured Launcher sibling queue. The separate Documents root still proves
+ * that queue's ownership; a caller cannot select a replacement destination. */
+const uint32_t pnr_nest_destination_queue = 1;
 uint32_t pnnest_stock31_bound_volume_bytes(void)
 {
     return pnr_configuration.outer_sectors<=UINT32_MAX/2048u?
@@ -300,6 +308,427 @@ static int nest_lease(void *unused,uint32_t epoch)
     return epoch==pnr_configuration.epoch && pnr_stats.busy && pnr_stats.mounted &&
         !pnr_stats.fault && (lifecycle==PNR_INITIALIZING||lifecycle==PNR_LIVE)?0:PNNEST_BUSY;
 }
+#if defined(PNR_PHYSICAL31)
+struct pnnest_commit31_receipt pnr_nest_commit_receipt;
+struct pnnj31 pnr_nest_journal;
+struct pnr_nest_source_hold {
+    uint32_t active,bytes,read,eof,identity[3];int32_t fd;
+    char relative[256],native[256];CSha256 sha;uint8_t digest[32];
+};
+static struct pnr_nest_source_hold nest_source_hold;
+/* This is a current-lease membership set, not a persistent object identity.
+ * Keep exact SHA-256 path commitments rather than 128 duplicate 256-byte
+ * strings. Every operation still validates the full supplied relative path
+ * beneath the single journal root and retains the exclusive namespace lease. */
+struct pnr_nest_source_entry {uint8_t path[32];uint32_t bytes;uint8_t kind,copied,removed,pad;};
+static struct pnr_nest_source_entry *nest_source_entries;
+static uint32_t nest_source_tree,nest_source_count,nest_source_expected,nest_source_current;
+static uint32_t nest_authorization_commit;
+static CSha256 nest_source_tree_digest;
+const uint32_t pnr_nest_session_bytes=sizeof(nest_source_hold)+sizeof(nest_source_entries)+
+    sizeof(nest_source_tree_digest)+5*sizeof(uint32_t);
+const uint32_t pnr_nest_tree_peak_bytes=128*sizeof(struct pnr_nest_source_entry);
+const uint32_t pnr_nest_journal_bytes=sizeof(struct pnnj31);
+const uint32_t pnr_nest_commit_protocol=3;
+static int32_t nest_commit_lease(void *owner,uint32_t epoch){return nest_lease(owner,epoch);}
+static int nest_commit_with(int32_t fd,int32_t anchor,int full)
+{
+    if(nest_lease(0,pnr_configuration.epoch)||
+       pnr_format3.state!=PNR3_READY||pnr_format3.busy||
+       pnr_format3.transaction.state!=PNST_READY||
+       pnr_format3.file.fd<0||fd<0||anchor<0){
+        if(!pnr_stats.fault)pnr_stats.fault=PNR_LOWER_FAULT;
+        return PNNEST_BUSY;
+    }
+    if(pnr_nest_commit_receipt.state&&pnr_nest_commit_receipt.state!=2)return PNNEST_IO;
+    for(uint32_t i=0;i<sizeof(pnr_nest_commit_receipt)/4;i++)
+        ((uint32_t *)&pnr_nest_commit_receipt)[i]=0;
+    int rc=(full?pnnest_commit31_volume:pnnest_commit31_file)(&pnr_nest_commit_receipt,fd,anchor,
+        pnr_configuration.epoch,nest_commit_lease,0);
+    if(rc&&!pnr_stats.fault)pnr_stats.fault=PNR_LOWER_FAULT;
+    return rc;
+}
+__attribute__((noinline)) static int nest_commit(int32_t fd,int32_t anchor){return nest_commit_with(fd,anchor,0);}
+int pnnest_stock31_commit_file(int32_t fd)
+{
+    /* Adoption becomes active only AFTER its new authorization was committed
+     * and the actual writer was closed. The narrow live call scope admits
+     * that writer without granting source-removal authority beforehand. */
+    if((!pnr_nest_journal.active&&!nest_authorization_commit)||
+       pnr_nest_journal.writer!=fd)return PNNEST_BUSY;
+    return nest_commit(fd,pnr_format3.file.fd);
+}
+static int nest_journal_commit(void *unused,int32_t fd)
+{(void)unused;return pnnest_stock31_commit_file(fd);}
+static int nest_journal_finish_barrier(void *unused)
+{
+    (void)unused;
+    if(nest_lease(0,pnr_configuration.epoch)||!pnr_nest_journal.active||
+       (pnr_nest_journal.phase!=PNNEST_PUBLISHED&&pnr_nest_journal.phase!=PNNEST_SOURCE_REMOVED)||pnr_nest_journal.writer>=0||
+       pnr_nest_journal.reader>=0)return PNNEST_BUSY;
+    /* Recovery may have performed only reads of the existing guest target.
+     * Do not invent a write flag on the container. A separate original full-
+     * volume commit uses the strictly same-volume retained descriptor pair. */
+    const struct pnns_api *api=pnns_cm31_api();
+    int32_t anchor=api->open(0,pnr_format3.cycle.path,0,PNNS_NATIVE_MODE);
+    if(anchor<0||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+    int rc=nest_commit_with(pnr_format3.file.fd,anchor,1);
+    if(rc)return rc;
+    int32_t v=api->close(anchor);
+    return v||nest_lease(0,pnr_configuration.epoch)?PNNEST_IO:0;
+}
+static int nest_journal_bind(void)
+{
+    if(nest_lease(0,pnr_configuration.epoch)||pnr_format3.state!=PNR3_READY||pnr_format3.busy)
+        return PNNEST_BUSY;
+    if(!pnr_nest_journal.api){
+        int rc=pnnj31_bind(&pnr_nest_journal,pnns_cm31_api(),pnr_nest_authority.source_queue_native,
+            pnr_configuration.identity.uuid,pnr_configuration.epoch,nest_lease,
+            nest_journal_commit,nest_journal_finish_barrier,0);
+        if(rc)return rc;
+    }
+    return 0;
+}
+static int nest_journal_start(uint32_t direction,uint32_t phase,const char *name,uint32_t kind,
+    uint32_t bytes,uint32_t entries)
+{
+    int rc=nest_journal_bind();if(rc)return rc;
+    uint8_t stamp[16];uint32_t seq=pnr_nest_destination.last_sequence;
+    copy(stamp,&pnr_configuration.epoch,4);copy(stamp+4,&seq,4);
+    copy(stamp+8,&pnr_format3.transaction.last_txid,8);
+    if(phase==PNNJ_INSPECT)return pnnj31_inspect(&pnr_nest_journal,name,direction,kind);
+    return pnnj31_begin(&pnr_nest_journal,name,direction,kind,bytes,entries,
+        phase==PNNJ_BEGIN?seq:0,stamp);
+}
+static int nest_journal_adopt_to(const uint8_t digest[32],uint32_t through){
+    uint8_t stamp[16];uint32_t seq=pnr_nest_destination.last_sequence;
+    if(!seq||nest_authorization_commit||nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+    copy(stamp,&pnr_configuration.epoch,4);copy(stamp+4,&seq,4);
+    copy(stamp+8,&pnr_format3.transaction.last_txid,8);
+    nest_authorization_commit=1;
+    int rc=pnnj31_adopt(&pnr_nest_journal,digest,stamp);
+    nest_authorization_commit=0;
+    while(!rc&&pnr_nest_journal.phase<through)rc=pnnj31_phase(&pnr_nest_journal,pnr_nest_journal.phase+1,digest);
+    return rc;
+}
+static int nest_restart_allowed(void){
+    if(nest_lease(0,pnr_configuration.epoch)||!pnr_nest_journal.api||
+       pnr_nest_journal.epoch!=pnr_configuration.epoch)return PNNEST_BUSY;
+    if(pnr_nest_journal.faulted)return PNNEST_IO;
+    return pnr_nest_journal.api&&!pnr_nest_journal.active&&
+        pnr_nest_journal.writer<0&&pnr_nest_journal.reader<0&&
+        pnr_nest_journal.phase>=1&&pnr_nest_journal.phase<=2?0:PNNEST_CONFLICT;
+}
+int pnnest_stock31_transaction(uint32_t phase,const char *name,uint32_t kind,
+    uint32_t bytes,uint32_t entries,const uint8_t *digest)
+{
+    int rc;
+    if(phase==PNNJ_PROBE||phase==PNNJ_BEGIN||phase==PNNJ_INSPECT)
+        rc=nest_journal_start(PNNEST_OUTBOUND,phase,name,kind,bytes,entries);
+    else if(phase==PNNJ_ADOPT)
+        rc=pnr_nest_journal.cleanup_only||(kind==2&&(pnr_nest_journal.kind!=2||pnr_nest_journal.phase<2))?PNNEST_CONFLICT:nest_journal_adopt_to(digest,3);
+    else if(phase==PNNJ_RESTART_ALLOWED){
+        rc=nest_restart_allowed();
+        if(!rc&&entries&&(pnr_nest_journal.kind!=kind||pnr_nest_journal.bytes!=bytes||pnr_nest_journal.entries!=entries))rc=PNNEST_CONFLICT;
+    }
+    else if(phase==PNNJ_RESTART_READY){
+        rc=nest_restart_allowed();if(!rc)rc=nest_journal_adopt_to(digest,2);
+    }
+    else if(phase==PNNJ_REMOVED&&pnr_nest_journal.active&&pnr_nest_journal.phase==4)rc=0;
+    else if(phase>=PNNJ_READY&&phase<=PNNJ_REMOVED)
+        rc=pnnj31_phase(&pnr_nest_journal,phase,digest);
+    else if(phase==PNNJ_FINISH)rc=pnnj31_finish(&pnr_nest_journal);
+    else if(phase==PNNJ_CANCEL)rc=pnr_nest_journal.active?pnnj31_cancel(&pnr_nest_journal):0;
+    else rc=PNNEST_INVALID;
+    if((rc==PNNEST_IO||rc==PNNEST_CORRUPT)&&!pnr_stats.fault)pnr_stats.fault=PNR_LOWER_FAULT;
+    return rc;
+}
+static int nest_equal(const void*a,const void*b,uint32_t n){const uint8_t*p=a,*q=b;while(n--)if(*p++!=*q++)return 0;return 1;}
+static uint32_t nest_length(const char*s){for(uint32_t i=0;i<256;i++)if(!s[i])return i;return 256;}
+static int nest_source_identity(void)
+{
+    struct pnr_nest_source_hold*s=&nest_source_hold;uint32_t id[3];
+    if(!s->active||s->fd<0||nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+    int rc=pnnest_commit31_identity(s->fd,id);
+    return rc?rc:!nest_equal(id,s->identity,sizeof id)||nest_lease(0,pnr_configuration.epoch)?PNNEST_IO:0;
+}
+static int nest_source_close(void)
+{
+    struct pnr_nest_source_hold*s=&nest_source_hold;int rc=nest_source_identity();if(rc)return rc;
+    int32_t v=pnns_cm31_api()->close(s->fd);
+    if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+    s->fd=-1;s->active=0;++pnr_nest_source.closed;return 0;
+}
+static int nest_source_path(const char*name,int child)
+{
+    if(!pnnest_path_valid(name))return 0;
+    uint32_t n=nest_length(pnr_nest_journal.name);
+    if(child)return nest_source_tree&&nest_equal(name,pnr_nest_journal.name,n)&&name[n]=='/';
+    for(uint32_t i=0;name[i];i++)if(name[i]=='/')return 0;
+    return 1;
+}
+static int nest_source_open(const char*name,uint32_t bytes,int child)
+{
+    struct pnr_nest_source_hold*s=&nest_source_hold;const struct pnns_api*a=pnns_cm31_api();
+    if(s->active||pnr_nest_journal.cleanup_only||!nest_source_path(name,child)||bytes>PNNEST_MAX_FILE_BYTES)return PNNEST_INVALID;
+    uint32_t n=nest_length(pnr_nest_authority.source_queue_native),m=nest_length(name);
+    if(n+m>=256)return PNNEST_LIMIT;
+    copy(s->native,pnr_nest_authority.source_queue_native,n);
+    for(uint32_t i=0;i<=m;i++)s->native[n+i]=name[i]=='/'?'\\':name[i];
+    copy(s->relative,name,m+1);
+    if(nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+    uint8_t attr=0;int32_t v=a->attributes(&attr,s->native);
+    if(nest_lease(0,pnr_configuration.epoch)||v)return PNNEST_IO;
+    if(attr&30u)return PNNEST_CONFLICT;
+    s->fd=a->open(0,s->native,0,PNNS_NATIVE_MODE);
+    if(s->fd>=0){s->active=1;++pnr_nest_source.opened;}
+    if(s->fd<0||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+    int rc=pnnest_commit31_identity(s->fd,s->identity);if(rc)return rc;
+    uint32_t container[3];rc=pnnest_commit31_identity(pnr_format3.file.fd,container);if(rc)return rc;
+    if(container[1]!=s->identity[1]||container[0]==s->identity[0])return PNNEST_CONFLICT;
+    v=a->seek(s->fd,0,2);if(v<0||(uint32_t)v!=bytes||nest_source_identity())return PNNEST_CONFLICT;
+    s->bytes=bytes;s->read=s->eof=0;Sha256_Init(&s->sha);return 0;
+}
+static int nest_source_read(struct pnnest_rel31_request*q)
+{
+    struct pnr_nest_source_hold*s=&nest_source_hold;const struct pnns_api*a=pnns_cm31_api();
+    char path[256];copy(path,q->path,256);q->returned=0;
+    if(q->operation!=PNNEST_REL31_READ||!q->sequence||q->sequence<=pnr_nest_source.last_sequence||
+       nest_length(path)==256||!nest_equal(path,s->relative,nest_length(s->relative)+1)||
+       q->expected_size!=s->bytes||q->offset!=s->read||!q->bytes||q->bytes>1024||s->eof)return PNNEST_INVALID;
+    int rc=nest_source_identity();if(rc)return rc;
+    uint32_t expected=s->bytes-s->read;if(expected>q->bytes)expected=q->bytes;
+    int32_t v=a->seek(s->fd,(int32_t)s->read,0);
+    if(v!=(int32_t)s->read||nest_source_identity())return PNNEST_IO;
+    v=a->read(s->fd,pnr_nest_source.bounce,q->bytes);
+    if(v!=(int32_t)expected||nest_source_identity())return PNNEST_IO;
+    if(expected){Sha256_Update(&s->sha,pnr_nest_source.bounce,expected);s->read+=expected;}
+    else{s->eof=1;Sha256_Final(&s->sha,s->digest);}
+    copy(q->data,pnr_nest_source.bounce,expected);q->returned=expected;q->size=s->bytes;
+    pnr_nest_source.last_sequence=q->sequence;return 0;
+}
+static int nest_tree_native(const char*name,char path[256]){
+    uint32_t n=nest_length(pnr_nest_authority.source_queue_native),m=nest_length(name);
+    if(!pnnest_path_valid(name)||n+m>=256)return PNNEST_INVALID;
+    copy(path,pnr_nest_authority.source_queue_native,n);
+    for(uint32_t i=0;i<=m;i++)path[n+i]=name[i]=='/'?'\\':name[i];
+    return 0;
+}
+static int nest_tree_release(void){
+    if(nest_source_entries){pnr_free(nest_source_entries);nest_source_entries=0;}
+    nest_source_tree=0;return pnr_stats.fault?PNNEST_IO:0;
+}
+static int nest_tree_find(const char*name){
+    uint32_t n=nest_length(name);if(n==256)return -1;
+    uint8_t hash[32];CSha256 sha;Sha256_Init(&sha);Sha256_Update(&sha,(const uint8_t*)name,n+1);Sha256_Final(&sha,hash);
+    for(uint32_t i=0;i<nest_source_count;i++)if(nest_equal(hash,nest_source_entries[i].path,32))return (int)i;
+    return -1;
+}
+static void nest_tree_path(struct pnr_nest_source_entry*e,const char*name){
+    CSha256 sha;Sha256_Init(&sha);Sha256_Update(&sha,(const uint8_t*)name,nest_length(name)+1);Sha256_Final(&sha,e->path);
+}
+static int nest_tree_add(const char*name,uint32_t kind,uint32_t bytes){
+    if(!nest_source_path(name,1)||nest_source_count>=nest_source_expected||nest_tree_find(name)>=0)return PNNEST_CONFLICT;
+    struct pnr_nest_source_entry*e=&nest_source_entries[nest_source_count];zero(e,sizeof(*e));
+    nest_tree_path(e,name);e->kind=(uint8_t)kind;e->bytes=bytes;
+    nest_source_current=nest_source_count++;return 0;
+}
+static void nest_tree_digest_entry(struct pnr_nest_source_entry*e,const char*name,const uint8_t*digest){
+    uint8_t kind=(uint8_t)e->kind;Sha256_Update(&nest_source_tree_digest,&kind,1);
+    Sha256_Update(&nest_source_tree_digest,(const uint8_t*)name,nest_length(name)+1);
+    if(e->kind==PNNEST_REGULAR)Sha256_Update(&nest_source_tree_digest,digest,32);
+}
+static int nest_inbound_tree(uint32_t op,const char*name,uint32_t bytes,uint32_t kind,uint32_t mode,uint8_t digest[32]){
+    const struct pnns_api*a=pnns_cm31_api();char path[256];uint8_t attr=0;int rc;int32_t v;
+    if(op==PNNS_IN_TREE_PROBE||op==PNNS_IN_TREE_BEGIN||op==PNNS_IN_TREE_REOPEN){
+        if(nest_source_tree||nest_source_hold.active||kind<1||kind>128||mode>1)return PNNEST_INVALID;
+        rc=nest_tree_native(name,path);if(rc)return rc;
+        v=a->attributes(&attr,path);if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+        if((attr&30u)!=16u)return PNNEST_CONFLICT;
+        if(op==PNNS_IN_TREE_REOPEN){
+            rc=nest_journal_start(1,PNNJ_INSPECT,name,2,0,1);
+            if(rc!=PNNEST_PENDING_DURABILITY)return rc?rc:PNNEST_CONFLICT;
+            if(mode){
+                rc=nest_restart_allowed();if(rc)return rc;
+                if(bytes!=pnr_nest_journal.bytes||kind!=pnr_nest_journal.entries)return PNNEST_CONFLICT;
+            }else if(pnr_nest_journal.phase<2)return PNNEST_CONFLICT;
+        }
+        if(op!=PNNS_IN_TREE_PROBE){
+            if(nest_source_entries)return PNNEST_BUSY;
+            nest_source_entries=pnr_allocate(kind*sizeof(*nest_source_entries));
+            if(!nest_source_entries)return pnr_stats.fault?PNNEST_IO:PNNEST_NO_MEMORY;
+        }
+        if(op!=PNNS_IN_TREE_REOPEN){
+            rc=nest_journal_start(1,op==PNNS_IN_TREE_BEGIN?PNNJ_BEGIN:PNNJ_PROBE,name,2,bytes,kind);
+            if(rc){if(rc!=PNNEST_IO&&rc!=PNNEST_CORRUPT&&rc!=PNNEST_BUSY){int released=nest_tree_release();if(released)return released;}return rc;}
+        }
+        if(op==PNNS_IN_TREE_PROBE)return 0;
+        nest_source_tree=op==PNNS_IN_TREE_REOPEN?(mode?2:3):1;
+        nest_source_count=1;nest_source_expected=kind;Sha256_Init(&nest_source_tree_digest);
+        zero(nest_source_entries,kind*sizeof(*nest_source_entries));
+        nest_tree_path(&nest_source_entries[0],name);nest_source_entries[0].kind=2;nest_source_entries[0].copied=1;return 0;
+    }
+    if(!nest_source_tree||pnr_nest_journal.direction!=1||mode)return PNNEST_INVALID;
+    int collecting=nest_source_tree==1?(pnr_nest_journal.active&&pnr_nest_journal.phase==1):!pnr_nest_journal.active;
+    if(op==PNNS_IN_TREE_DIR||op==PNNS_IN_TREE_FILE){
+        if(!collecting||nest_source_hold.active)return PNNEST_INVALID;
+        rc=nest_tree_add(name,op==PNNS_IN_TREE_DIR?2:1,op==PNNS_IN_TREE_DIR?0:bytes);if(rc)return rc;
+        if(op==PNNS_IN_TREE_FILE)return nest_source_open(name,bytes,1);
+        rc=nest_tree_native(name,path);if(rc)return rc;
+        v=a->attributes(&attr,path);if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+        if((attr&30u)!=16u)return PNNEST_CONFLICT;
+        nest_source_entries[nest_source_current].copied=1;nest_tree_digest_entry(&nest_source_entries[nest_source_current],name,0);return 0;
+    }
+    if(op==PNNS_IN_TREE_FILE_END){
+        struct pnr_nest_source_entry*e=&nest_source_entries[nest_source_current];
+        if(!collecting||!nest_source_hold.eof||!nest_equal(digest,nest_source_hold.digest,32)||
+           nest_tree_find(nest_source_hold.relative)!=(int)nest_source_current||e->copied)return PNNEST_INVALID;
+        rc=nest_source_close();if(rc)return rc;e->copied=1;nest_tree_digest_entry(e,nest_source_hold.relative,digest);return 0;
+    }
+    if(nest_source_hold.active)return PNNEST_BUSY;
+    if(op==PNNS_IN_TREE_READY){
+        if(!collecting||nest_source_count!=nest_source_expected)return PNNEST_CONFLICT;
+        for(uint32_t i=0;i<nest_source_count;i++)if(!nest_source_entries[i].copied)return PNNEST_CONFLICT;
+        if(nest_source_tree==3){
+            /* The caller first read the ENTIRE committed target tree, then
+             * compared every current remaining source under this same lease. */
+            if(!nest_equal(digest,pnr_nest_journal.digest,32))return PNNEST_CONFLICT;
+            rc=nest_journal_adopt_to(digest,3);
+        }else{
+            Sha256_Final(&nest_source_tree_digest,digest);
+            rc=nest_source_tree==2?nest_journal_adopt_to(digest,2):pnnj31_phase(&pnr_nest_journal,2,digest);
+        }
+        if(!rc)nest_source_tree=1;
+        return rc;
+    }
+    if(!pnr_nest_journal.active)return PNNEST_INVALID;
+    if(op==PNNS_IN_TREE_PUBLISHED){if(!nest_equal(digest,pnr_nest_journal.digest,32))return PNNEST_CORRUPT;return pnnj31_phase(&pnr_nest_journal,3,digest);}
+    if(pnr_nest_journal.phase<3||pnr_nest_journal.phase>4)return PNNEST_INVALID;
+    if(op==PNNS_IN_TREE_DELETE){
+        int found=nest_tree_find(name);if(found<0)return PNNEST_CONFLICT;
+        struct pnr_nest_source_entry*e=&nest_source_entries[found];
+        if(!e->copied||e->removed||e->kind!=kind||(kind==1&&e->bytes!=bytes))return PNNEST_CONFLICT;
+        rc=nest_tree_native(name,path);if(rc)return rc;
+        v=a->attributes(&attr,path);if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+        if((attr&30u)!=(kind==2?16u:0u))return PNNEST_CONFLICT;
+        if(kind==1){rc=nest_source_open(name,bytes,1);if(rc)return rc;rc=nest_source_close();if(rc)return rc;}
+        v=kind==2?((int32_t(*)(const char*))(uintptr_t)0x103966e0u)(path):a->unlink(path);
+        if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+        v=a->attributes(&attr,path);if(v!=PNNS_ABSENT||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+        e->removed=1;return nest_journal_finish_barrier(0);
+    }
+    if(op==PNNS_IN_TREE_FINISH){
+        for(uint32_t i=0;i<nest_source_count;i++)if(!nest_source_entries[i].removed)return PNNEST_CONFLICT;
+        if(pnr_nest_journal.phase<4){rc=pnnj31_phase(&pnr_nest_journal,4,pnr_nest_journal.digest);if(rc)return rc;}
+        rc=pnnj31_finish(&pnr_nest_journal);if(!rc)rc=nest_tree_release();return rc;
+    }
+    return PNNEST_INVALID;
+}
+static int nest_inbound(struct pnns_request*q)
+{
+    uint32_t op=q->operation,sequence=q->sequence,bytes=q->total;char name[256];uint8_t digest[32];
+    copy(name,q->name,256);copy(digest,q->data,32);
+    q->source_delete_allowed=q->completed=q->verified=0;q->native_status=0;q->state=PNNS_IDLE;
+    if(!sequence||sequence<=pnr_nest_destination.last_sequence||pnr_nest_destination.busy||
+       pnns_blocks_storage(&pnr_nest_destination)||nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+    pnr_nest_destination.last_sequence=sequence;
+    if(op==PNNS_PENDING_INSPECT||op==PNNS_PENDING_FINISH){
+        uint32_t direction=q->offset;
+        if((direction!=1&&direction!=2)||q->bytes||bytes||nest_source_hold.active||nest_source_tree||
+           pnr_nest_journal.active)return PNNEST_INVALID;
+        int rc=nest_journal_bind();if(rc)return rc;
+        if(op==PNNS_PENDING_INSPECT){
+            rc=pnnj31_discover(&pnr_nest_journal,name,direction);
+            if(rc!=PNNEST_PENDING_DURABILITY)return rc;
+        }else if(pnr_nest_journal.direction!=direction||pnr_nest_journal.phase<3||
+                 !nest_equal(name,pnr_nest_journal.name,256)||!nest_equal(digest,pnr_nest_journal.digest,32))return PNNEST_CONFLICT;
+        /* The host side is rechecked during this same lease. Inbound cleanup
+         * requires true source absence; outbound cleanup requires its actual
+         * complete published target. No source-remove API is called here. */
+        char path[256];uint8_t attr=0;
+        int result=nest_tree_native(pnr_nest_journal.name,path);if(result)return result;
+        int32_t native=pnns_cm31_api()->attributes(&attr,path);
+        if(nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+        if(native&&native!=PNNS_ABSENT)return PNNEST_IO;
+        if(direction==1){if(native!=PNNS_ABSENT)return op==PNNS_PENDING_INSPECT?0:PNNEST_CONFLICT;}
+        else if(native==PNNS_ABSENT||(attr&14u)||((attr&16u)?2u:1u)!=pnr_nest_journal.kind)return PNNEST_CONFLICT;
+        if(op==PNNS_PENDING_INSPECT){
+            copy(q->name,pnr_nest_journal.name,256);q->offset=pnr_nest_journal.kind;
+            q->bytes=pnr_nest_journal.entries;q->total=pnr_nest_journal.bytes;q->verified=pnr_nest_journal.phase;
+            copy(q->data,pnr_nest_journal.digest,32);return PNNEST_PENDING_DURABILITY;
+        }
+        rc=nest_journal_adopt_to(digest,4);
+        if(!rc)rc=pnnj31_finish(&pnr_nest_journal);
+        if(!rc)q->state=PNNS_COMPLETE;
+        return rc;
+    }
+    if(op==PNNS_TREE_INSPECT){
+        if((q->offset!=1&&q->offset!=2)||q->bytes||bytes)return PNNEST_INVALID;
+        int rc=nest_journal_start(q->offset,PNNJ_INSPECT,name,2,0,1);
+        if(rc!=PNNEST_PENDING_DURABILITY)return rc;
+        q->verified=pnr_nest_journal.phase;q->total=pnr_nest_journal.bytes;q->bytes=pnr_nest_journal.entries;
+        copy(q->data,pnr_nest_journal.digest,32);
+        if(q->offset==2){
+            char path[256];uint8_t attr;int result=nest_tree_native(name,path);if(result)return result;
+            int32_t v=pnns_cm31_api()->attributes(&attr,path);
+            if(nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+            if(v&&v!=PNNS_ABSENT)return PNNEST_IO;
+            q->completed=v==PNNS_ABSENT?0:(attr&14u)?PNNEST_OTHER:(attr&16u)?2:1;
+        }
+        return rc;
+    }
+    if((op>=PNNS_IN_TREE_PROBE&&op<=PNNS_IN_TREE_FINISH)||op==PNNS_IN_TREE_REOPEN){
+        int rc=nest_inbound_tree(op,name,bytes,q->offset,q->bytes,digest);
+        if(!rc&&op==PNNS_IN_TREE_READY)copy(q->data,digest,32);
+        return rc;
+    }
+    if(op==PNNS_IN_PROBE){
+        int rc=nest_journal_start(1,PNNJ_PROBE,name,1,bytes,1);q->verified=pnr_nest_journal.phase;return rc;
+    }
+    if(op==PNNS_IN_REOPEN){
+        if(q->offset>1||q->bytes)return PNNEST_INVALID;
+        int rc=nest_journal_start(1,PNNJ_PROBE,name,1,bytes,1);
+        if(rc!=PNNEST_PENDING_DURABILITY)return rc?rc:PNNEST_CONFLICT;
+        if(q->offset&&(rc=nest_restart_allowed()))return rc;
+        rc=nest_source_open(name,bytes,0);
+        if(rc==PNNEST_CONFLICT&&nest_source_hold.active){int closed=nest_source_close();if(closed)return closed;}
+        return rc;
+    }
+    if(op==PNNS_IN_BEGIN){
+        int rc=nest_source_open(name,bytes,0);
+        if(rc){if(rc==PNNEST_CONFLICT&&nest_source_hold.active){int closed=nest_source_close();if(closed)return closed;}return rc;}
+        rc=nest_journal_start(1,PNNJ_BEGIN,name,1,bytes,1);
+        if(rc&&(rc==PNNEST_CONFLICT||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_NO_SPACE)){
+            int closed=nest_source_close();if(closed)return closed;
+        }
+        return rc;
+    }
+    if(op==PNNS_IN_CANCEL){
+        int rc=nest_source_hold.active?nest_source_close():0;if(rc)return rc;
+        rc=nest_tree_release();if(rc)return rc;
+        return pnr_nest_journal.active?pnnj31_cancel(&pnr_nest_journal):PNNEST_PENDING_DURABILITY;
+    }
+    if(bytes||q->offset||q->bytes||(!pnr_nest_journal.active&&op!=PNNS_IN_ADOPT&&op!=PNNS_IN_RESTART_READY)||pnr_nest_journal.direction!=1||
+       !nest_source_hold.eof||!nest_equal(digest,nest_source_hold.digest,32))return PNNEST_INVALID;
+    int rc=nest_source_identity();if(rc)return rc;
+    if(op==PNNS_IN_ADOPT)return nest_journal_adopt_to(digest,3);
+    if(op==PNNS_IN_RESTART_READY){rc=nest_restart_allowed();return rc?rc:nest_journal_adopt_to(digest,2);}
+    if(op==PNNS_IN_READY)return pnnj31_phase(&pnr_nest_journal,2,digest);
+    if(op==PNNS_IN_PUBLISHED)return pnnj31_phase(&pnr_nest_journal,3,digest);
+    if(op!=PNNS_IN_REMOVE||pnr_nest_journal.phase<3||pnr_nest_journal.phase>4)return PNNEST_INVALID;
+    /* This original descriptor has stayed live through every guest write,
+     * target readback and both volume barriers. Close/unlink occur without
+     * releasing the same exclusive namespace; a new mount never enters here. */
+    rc=nest_source_close();if(rc)return rc;
+    const struct pnns_api*a=pnns_cm31_api();
+    int32_t v=a->unlink(nest_source_hold.native);
+    if(v||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+    uint8_t attr=0;v=a->attributes(&attr,nest_source_hold.native);
+    if(v!=PNNS_ABSENT||nest_lease(0,pnr_configuration.epoch))return PNNEST_IO;
+    if(pnr_nest_journal.phase==3){rc=pnnj31_phase(&pnr_nest_journal,4,digest);if(rc)return rc;}
+    return pnnj31_finish(&pnr_nest_journal);
+}
+#endif
 static void nest_bind(void)
 {
     const struct pnr_nest_authority *a=&pnr_nest_authority;
@@ -309,26 +738,52 @@ static void nest_bind(void)
     (void)pnnest_rel31_bind(&pnr_nest_source,pnnest_rel31_cm_api(),
         a->source_queue_native,a->epoch,nest_lease,0);
     (void)pnns_bind(&pnr_nest_destination,pnns_cm31_api(),
-        a->destination_docs_native,a->epoch,nest_lease,0);
+        a->source_queue_native,a->epoch,nest_lease,0);
 }
-static int nest_blocks_storage(void)
+static int nest_blocks_storage(uint32_t operation)
 {
+#if !defined(PNR_PHYSICAL31)
+    (void)operation;
+#endif
     return pnns_blocks_storage(&pnr_nest_destination)||
+#if defined(PNR_PHYSICAL31)
+        (operation==PNR_SHUTDOWN&&(nest_source_hold.active||nest_source_tree))||
+        (pnr_nest_journal.api&&(pnr_nest_journal.writer>=0||pnr_nest_journal.reader>=0))||
+#endif
         (pnr_nest_source.faulted&&pnr_nest_source.opened!=pnr_nest_source.closed);
 }
 static void nest_request(uint32_t op,void *payload)
 {
     if(op==PNR_NEST_READ){
         struct pnnest_rel31_request *q=payload;
+#if defined(PNR_PHYSICAL31)
+        if(nest_source_hold.active){q->status=nest_source_read(q);
+            if(q->status&&(q->status==PNNEST_IO||q->status==PNNEST_CORRUPT))pnr_nest_source.faulted=1;
+        }else
+#endif
         if(pnr_nest_source.api){q->returned=0;q->status=pnnest_rel31_request(&pnr_nest_source,q);}
         else {q->status=PNNEST_UNSUPPORTED;q->returned=0;}
     }else{
         struct pnns_request *q=payload;
+#if defined(PNR_PHYSICAL31)
+        if((q->operation>=PNNS_IN_BEGIN&&q->operation<=PNNS_IN_TREE_FINISH)||
+           q->operation==PNNS_IN_REOPEN||q->operation==PNNS_IN_ADOPT||q->operation==PNNS_IN_RESTART_READY||
+           q->operation==PNNS_TREE_INSPECT||q->operation==PNNS_IN_TREE_REOPEN||
+           q->operation==PNNS_PENDING_INSPECT||q->operation==PNNS_PENDING_FINISH){
+            q->status=nest_inbound(q);
+            if(q->status==PNNEST_PENDING_DURABILITY)q->state=PNNS_PENDING;
+            if(q->status==PNNEST_IO||q->status==PNNEST_CORRUPT)pnr_stats.fault=PNR_LOWER_FAULT;
+        }else
+#endif
         (void)pnns_request(&pnr_nest_destination,q);
     }
 }
 #endif
+#if defined(PN_RESIDENT_COMPACT)
+__attribute__((noinline)) static int32_t initialize(void)
+#else
 int32_t pnr_initialize(void)
+#endif
 {
     typedef int32_t (*call0)(void);
 #if !defined(PNR_PHYSICAL31)
@@ -379,7 +834,16 @@ int32_t pnr_initialize(void)
 failed:
     pnr_stats.busy=0; return fault(PNR_FILE_FAULT);
 }
+#if defined(PN_RESIDENT_COMPACT)
+int32_t pnr_initialize(void){return initialize();}
+#endif
+#if defined(PN_RESIDENT_COMPACT)
+/* Preserve the public ARM entry while the portable dispatcher uses Thumb-1.
+ * No CPSR/CP15 or native instruction is moved into this C-only body. */
+__attribute__((noinline)) static int32_t service_entry(struct pnr_request *request)
+#else
 int32_t pnr_service_entry(struct pnr_request *request)
+#endif
 {
     struct pnr_request r; int32_t result=PNSC_INVALID;
     /* Never touch caller-selected gateway code or configuration words. */
@@ -406,7 +870,7 @@ int32_t pnr_service_entry(struct pnr_request *request)
         else {
             pnr_stats.busy=1;
 #if defined(PN_RESIDENT_NEST)
-            if((r.op==PNR_WRITE||r.op==PNR_SYNC||r.op==PNR_SHUTDOWN)&&nest_blocks_storage())
+            if((r.op==PNR_WRITE||r.op==PNR_SYNC||r.op==PNR_SHUTDOWN)&&nest_blocks_storage(r.op))
                 result=PNNEST_BUSY;
             else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION){
                 if(!pnr_stats.mounted)result=PNSC_STATE;
@@ -464,3 +928,7 @@ int32_t pnr_service_entry(struct pnr_request *request)
     request->completed=!result && (r.op==PNR_READ || r.op==PNR_WRITE)?r.count:0;
     request->status=result; return result;
 }
+
+#if defined(PN_RESIDENT_COMPACT)
+int32_t pnr_service_entry(struct pnr_request*request){return service_entry(request);}
+#endif

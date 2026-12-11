@@ -1,5 +1,6 @@
 """Host tests of the bounded traversal contract, not native storage qualification."""
 import ctypes as C
+import copy
 from pathlib import Path
 import subprocess,tempfile,unittest
 
@@ -10,6 +11,7 @@ class Walk(C.Structure):
     _fields_=[(x,U)for x in 'directories entries scans closed recovered absent orphans depth max_depth iterator_open finished'.split()]+[
         ('result',I),('callback_status',I),('path',C.c_char*256),('after',C.c_char*256),('best',C.c_char*256),
         ('lengths',C.c_uint16*128),('entry',Entry)]
+class Pending(C.Structure):_fields_=[('files',U),('first',C.c_char*256)]
 Recover=C.CFUNCTYPE(I,C.c_void_p,C.c_char_p)
 First=C.CFUNCTYPE(I,C.c_void_p,C.c_char_p,C.POINTER(Entry))
 Next=C.CFUNCTYPE(I,C.c_void_p,C.POINTER(Entry))
@@ -52,6 +54,11 @@ class Fixture:
         self.open=False;return 0
     def execute(self,lib):
         rc=lib.pnbr_walk_root(C.byref(self.api),None,C.byref(self.walk));assert not self.errors,self.errors;return rc
+    def execute_pending(self,lib):
+        self.pending=Pending()
+        rc=lib.pnbr_walk_root_pending(C.byref(self.api),None,C.byref(self.walk),C.byref(self.pending))
+        assert not self.errors,self.errors
+        return rc
 
 class BootTraversalTests(unittest.TestCase):
     @classmethod
@@ -63,6 +70,8 @@ class BootTraversalTests(unittest.TestCase):
         cls.lib=C.CDLL(str(p/'walk.so'));assert cls.lib.walk_size()==C.sizeof(Walk)
         cls.lib.pnbr_walk_root.argtypes=[C.POINTER(API),C.c_void_p,C.POINTER(Walk)]
         cls.lib.pnbr_walk_root.restype=I
+        cls.lib.pnbr_walk_root_pending.argtypes=[C.POINTER(API),C.c_void_p,C.POINTER(Walk),C.POINTER(Pending)]
+        cls.lib.pnbr_walk_root_pending.restype=I
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
     def test_nonlexical_native_order_and_nested_recovery(self):
@@ -100,6 +109,51 @@ class BootTraversalTests(unittest.TestCase):
         f=Fixture({'/':[(name,0) for name in names]})
         self.assertEqual(f.execute(self.lib),0)
         self.assertEqual((f.walk.finished,f.walk.orphans,f.open),(1,0,False))
+    def test_pending_temporary_is_distinct_from_success_and_keeps_original_names(self):
+        t={'/':[('documents',16)],'/documents':[('old.tns',0),('old.tns.pn34tmp.tns',0)]}
+        before=copy.deepcopy(t);f=Fixture(t)
+        self.assertEqual(f.execute_pending(self.lib),2)
+        self.assertEqual((f.walk.result,f.walk.finished,f.walk.iterator_open,f.open),(2,1,0,False))
+        self.assertEqual((f.pending.files,f.pending.first),(1,b'/documents/old.tns.pn34tmp.tns'))
+        self.assertEqual(t,before)
+        # Repeated boots have identical read-only outcomes, not automatic
+        # publication/deletion and not a success claim for an incomplete save.
+        again=Fixture(t);self.assertEqual(again.execute_pending(self.lib),2)
+        self.assertEqual((again.pending.files,again.pending.first),(f.pending.files,f.pending.first))
+        self.assertEqual(t,before)
+    def test_pending_rescans_do_not_double_count_and_unicode_paths_survive(self):
+        t={'/':[('documents',16)],'/documents':[('中文 空格.tns.pn34tmp.tns',0),('z',16),('a',16)],
+           '/documents/a':[('new.tns.pn34tmp.tns',0)],'/documents/z':[]}
+        before=copy.deepcopy(t);f=Fixture(t);self.assertEqual(f.execute_pending(self.lib),2)
+        self.assertEqual((f.pending.files,f.walk.orphans,f.walk.finished,f.open),(2,2,1,False))
+        self.assertEqual(f.pending.first,'/documents/中文 空格.tns.pn34tmp.tns'.encode())
+        self.assertEqual(t,before)
+    def test_pending_does_not_hide_later_read_or_close_errors(self):
+        for failure in ('next','close'):
+            with self.subTest(failure=failure):
+                t={'/':[('old.tns.pn34tmp.tns',0)]};f=Fixture(t,fault=(failure,'/'))
+                self.assertEqual(f.execute_pending(self.lib),-6002)
+                self.assertEqual((f.pending.files,f.walk.finished,f.walk.iterator_open),(1,0,1))
+                self.assertTrue(f.open)
+    def test_pending_does_not_hide_a_later_corrupt_journal(self):
+        t={'/':[('old.tns.pn34tmp.tns',0),('later',16)],'/later':[]}
+        f=Fixture(t,fault=('recover','/later'));self.assertEqual(f.execute_pending(self.lib),-6003)
+        self.assertEqual(f.pending.files,1);self.assertFalse(f.walk.finished)
+        self.assertEqual(f.events[-1],('recover','/later'))
+    def test_pending_does_not_admit_backups_intents_or_ambiguous_reserved_names(self):
+        for name in ('old.tns.pn34bak.tns','.pn34-save.intent','.pn34tmp.tns',
+                     '.pn34-save.intent.pn34tmp.tns','old.pn34bak.tns.pn34tmp.tns',
+                     'old.pn34tmp.tns.pn34tmp.tns'):
+            with self.subTest(name=name):
+                t={'/':[(name,0)]};f=Fixture(t);self.assertEqual(f.execute_pending(self.lib),-6006)
+                self.assertEqual(t['/'],[(name,0)]);self.assertFalse(f.walk.finished)
+    def test_pending_native_path_overflow_remains_explicit_failure(self):
+        name='x'*241+'.pn34tmp.tns';f=Fixture({'/':[(name,0)]})
+        self.assertEqual(f.execute_pending(self.lib),-6006);self.assertFalse(f.walk.finished)
+    def test_pending_opt_in_without_a_temporary_is_normal_success(self):
+        f=Fixture({'/':[('documents',16)],'/documents':[('ordinary.tns',0)]})
+        self.assertEqual(f.execute_pending(self.lib),0)
+        self.assertEqual((f.pending.files,f.pending.first,f.walk.finished,f.open),(0,b'',1,False))
     def test_alias_and_non_directory_dot_rejected(self):
         for name,attr in [('x/y',16),('x\\y',16),('A:x',0),('.',0),('..',0),('\x01bad',0)]:
             with self.subTest(name=name):

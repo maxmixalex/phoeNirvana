@@ -5,7 +5,8 @@
 
 #define PNNEST_REL31_ENUM_LIMIT 512u
 #define PNNEST_REL31_END ((int32_t)0xfffff430u)
-enum pnnest_rel31_operation { PNNEST_REL31_LIST=1, PNNEST_REL31_READ=2 };
+enum pnnest_rel31_operation { PNNEST_REL31_LIST=1, PNNEST_REL31_READ=2,
+                            PNNEST_REL31_JOURNALS=3 };
 struct pnnest_rel31_api {
     /* first/next must supply the actual lower status for this request scope.
      * Native -3024 alone is not EOF: the original wrappers collapse errors. */
@@ -52,6 +53,10 @@ int pnnest_rel31_bind(struct pnnest_rel31 *,const struct pnnest_rel31_api *,
  * One native file/cursor is opened and closed per request; none survives a
  * container commit/unmount. Current-session epoch, NOT durable object proof.
  * Stable source requires host writer exclusion for the entire transfer.
+ * JOURNALS accepts only an empty path and zero read fields. It enumerates
+ * canonical journal basenames in the captured launcher's parent directory,
+ * derived from queue_root without changing that bound root. It shares the
+ * ordinary monotonically increasing request sequence and cursor bound.
  */
 int pnnest_rel31_request(struct pnnest_rel31 *,struct pnnest_rel31_request *);
 /* Exact CM3.1 c4adaaf1 inventory ABI only. For foreign PN_STOCK31_SIGNATURE

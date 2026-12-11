@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 from elftools.elf.elffile import ELFFile
@@ -16,10 +17,10 @@ FRAME,FRAME_END,FRAME_BYTES=END,0x116fc000,153600
 ID='native-boot-display-cm24-v1'
 SOURCES=('src/boot_display/pn_boot_display_handoff.h','src/boot_display/pn_native_animation.c',
          'src/boot_display/pn_native_animation.S','src/boot_display/pn_native_animation.ld',
-         'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h')
-HOOKS=((0x10010348,0xea549028,'pnna_lcd_dispatch','native LCD dispatcher wrapper'),
-       (0x11534b48,0xe1a03001,'pnna_display_copy_hook','retain only verified native zero initialization copies; release before content copy'),
-       (0x114f9fec,0xe92d41f0,'pnna_log_io_hook','actual LOGFS backing I/O progress'))
+         'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h')
+HOOKS=((0x10010348,'pnna_lcd_dispatch','native LCD dispatcher wrapper'),
+       (0x11534b48,'pnna_display_copy_hook','retain only verified native zero initialization copies; release before content copy'),
+       (0x114f9fec,'pnna_log_io_hook','actual LOGFS backing I/O progress'))
 GUARDS=((0x11534000,0x11536600),(0x10006db8,0x10006de4),(0x10000ab0,0x10000b4c),
         (0x1001b1b0,0x1001b1c0),(0x114f9fec,0x114fa0e0),
         (0x10006a90,0x10006adc),(0x10006b9c,0x10006be4),(0x10006d08,0x10006d0c),
@@ -47,9 +48,12 @@ def elf_data(path):
 
 
 def patches(raw,symbols):
+    # The full input hash binds every original hook word. Read those words
+    # only from the caller's private firmware; never embed them in this export.
+    check(sha(raw)==RAW_SHA,'exact CM24 required for display hook preimages')
     rows=[]
-    for a,word,name,reason in HOOKS:
-        check(struct.unpack_from('<I',raw,a-BASE)[0]==word,'native display hook preimage differs')
+    for a,name,reason in HOOKS:
+        word=struct.unpack_from('<I',raw,a-BASE)[0]
         rows.append(dict(address=a,before=struct.pack('<I',word).hex(),
                          after=branch(a,symbols[name]).hex(),reason=reason))
     return rows
@@ -75,6 +79,12 @@ def load_module(path):
     for p in (m['original'],m['elf'],m['pages'],*m['sources']):check(pin(p['path'])==p,'display input changed')
     raw=Path(m['original']['path']).read_bytes();check(sha(raw)==RAW_SHA,'exact CM24 required')
     blob,symbols=elf_data(m['elf']['path'])
+    error_export='pnna_error' in symbols
+    check(m.get('startup_error_display',False)==error_export,'undeclared startup error display export')
+    if error_export:
+        check(START<=symbols['pnna_error']<symbols['__pnna_end'] and symbols['pnna_error']%4==0 and
+              m.get('error_display_contract')=='owned-frame-only-no-write-after-Home-v1',
+              'startup error display ARM export/ownership contract differs')
     check(blob==Path(m['pages']['path']).read_bytes() and symbols==m['symbols'],'display ELF/page binding')
     check(m['patches']==patches(raw,symbols),'display hooks differ')
     check(m['original_guards']==[dict(start=a,end=b,sha256=sha(raw[a-BASE:b-BASE]))for a,b in GUARDS],'display closure differs')
@@ -120,19 +130,29 @@ def main():
     a=p.parse_args();raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24 required')
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     cc=a.compiler.resolve(strict=True);elf=out/'boot-display.elf'
-    command=[str(cc),'-Os','-mcpu=arm926ej-s','-marm','-std=c11','-ffreestanding','-fno-builtin',
+    source=out/'source';captured=(*SOURCES,'tools/build_si34_boot_display.py')
+    source_inputs=[pin(ROOT/n)for n in captured]
+    for name in captured:
+        target=source/name;target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/name,target)
+    check(all(pin(source/n)['sha256']==p['sha256'] and pin(source/n)['bytes']==p['bytes']
+              for n,p in zip(captured,source_inputs)),'display source capture changed')
+    command=[str(cc),'-Os','-mcpu=arm926ej-s','-marm','-DPNBA_COMPACT=1','-std=c11','-ffreestanding','-fno-builtin',
              '-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fno-lto',
              '-fstack-usage','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
-             '-I'+str(ROOT/'src/boot_display'),'-Wl,-T,'+str(ROOT/SOURCES[3]),
-             str(ROOT/SOURCES[1]),str(ROOT/SOURCES[2]),str(ROOT/SOURCES[4]),'-o',str(elf)]
+             '-Wl,-z,max-page-size=4096',
+             '-Wl,-Map,'+str(out/'boot-display.map'),
+             '-I'+str(source/'src/boot_display'),'-Wl,-T,'+str(source/SOURCES[3]),
+             str(source/SOURCES[1]),str(source/SOURCES[2]),str(source/SOURCES[4]),'-o',str(elf)]
     r=subprocess.run(command,capture_output=True);(out/'COMPILE.txt').write_bytes(r.stdout+r.stderr);r.check_returncode()
     blob,symbols=elf_data(elf);pages=out/'boot-display.pages.bin';pages.write_bytes(blob)
     m=dict(schema='si34-native-boot-display-build/1',original=pin(a.raw),compiler=pin(cc),command=command,
-           sources=[pin(ROOT/n)for n in (*SOURCES,'tools/build_si34_boot_display.py')],elf=pin(elf),pages=pin(pages),
+           sources=[pin(source/n)for n in captured],source_inputs=source_inputs,elf=pin(elf),pages=pin(pages),
            symbols=symbols,patches=patches(raw,symbols),
            original_guards=[dict(start=x,end=y,sha256=sha(raw[x-BASE:y-BASE]))for x,y in GUARDS],
            module_start=START,module_bytes=END-START,used_bytes=symbols['__pnna_end']-START,
            temporary_frame=FRAME,temporary_frame_bytes=FRAME_BYTES,reserved_end=FRAME_END,
+           startup_error_display=True,error_display_contract='owned-frame-only-no-write-after-Home-v1',
            temporary_frame_policy='Verified decoder alone acquires A7 extent; native LCD queries retain it; actual native on entry stops its scan before native allocation; success copies into native allocated framebuffer; failure releases while off; explicit off stops and releases; same-frame native VCOMP ORR 0x3000 is accepted with exact timing; original full-frame copies always execute; only verified native zero backbuffer copies are redrawn; content or unknown copies end animation.',
            decoder_frame=0x11810000,entry=START,ABI=1,**SCOPE)
     (out/'BUILD.json').write_text(json.dumps(m,indent=2)+'\n');load_module(out/'BUILD.json')

@@ -25,4 +25,10 @@ struct pnnest_tree_ops {
  * retain source/staging, and no partial tree may be merged or published.
  * root must be an admitted top-level source leaf. No recursion or allocation. */
 int pnnest_tree_walk(struct pnnest_tree *,const struct pnnest_tree_ops *,void *,const char *,int);
+/* Current-lease cleanup only, after the caller has verified and durably
+ * published the COMPLETE destination tree. The same callbacks remove files
+ * and empty directories in postorder. The index remains on a deleted entry
+ * because following entries may shift. Every failure stops immediately;
+ * target and journal remain available for explicit recovery. */
+int pnnest_tree_prune(struct pnnest_tree *,const struct pnnest_tree_ops *,void *,const char *);
 #endif

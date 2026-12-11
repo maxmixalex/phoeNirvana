@@ -141,7 +141,11 @@ def module_layout(module, queue, temporary, *, layout_compiler=None):
     check('-mcpu=arm926ej-s' in command and '-marm' in command, 'unknown module ARM ABI flags')
     check(not any(arg.startswith(('-fpack-struct','-fshort-enums','-fshort-wchar','-mabi=')) for arg in command),
           'unreviewed module layout-altering flag')
-    check(pin(module['compiler']['path']) == module['compiler'], 'module compiler identity changed')
+    # A separately identified ABI probe validates frozen headers and every
+    # consumed constant. It does not execute or rebuild the historical module,
+    # and must not pretend that its original compiler chain is available.
+    if layout_compiler is None:
+        check(pin(module['compiler']['path']) == module['compiler'], 'module compiler identity changed')
     headers = [Path(s['path']) for s in module['sources'] if Path(s['path']).suffix == '.h']
     for spec in module['sources']:
         if Path(spec['path']).suffix == '.h':

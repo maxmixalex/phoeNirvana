@@ -10,27 +10,28 @@
 #define LCD 0xc0000000u
 #define TICKS 0x900d0024u
 #define STATE 0x115364c8u
+#define COMPACT __attribute__((target("thumb")))
 struct pnda_native_state pnna_state;
-static uint32_t lock(void) {
+static __attribute__((noinline)) uint32_t lock(void) {
     uint32_t old,masked;
     __asm__ volatile("mrs %0,cpsr":"=r"(old));masked=old|0xc0u;
     __asm__ volatile("msr cpsr_c,%0"::"r"(masked):"memory");return old;
 }
-static void unlock(uint32_t old) {__asm__ volatile("msr cpsr_c,%0"::"r"(old):"memory");}
+static __attribute__((noinline)) void unlock(uint32_t old) {__asm__ volatile("msr cpsr_c,%0"::"r"(old):"memory");}
 static void drain(void) {uint32_t zero=0;__asm__ volatile("mcr p15,0,%0,c7,c10,4"::"r"(zero):"memory");}
-static void clean(uint32_t address,uint32_t bytes) {
+static __attribute__((noinline)) void clean(uint32_t address,uint32_t bytes) {
     uint32_t end=(address+bytes+31u)&~31u;
     for(uint32_t p=address&~31u;p<end;p+=32u)
         __asm__ volatile("mcr p15,0,%0,c7,c10,1"::"r"(p):"memory");
     drain();
 }
-static int ram(uint32_t p,uint32_t n) {
+static COMPACT int ram(uint32_t p,uint32_t n) {
     return p>=0x10000000u && n<=0x02000000u && p-0x10000000u<=0x02000000u-n;
 }
-static int overlap(uint32_t a,uint32_t n,uint32_t b,uint32_t z) {
+static COMPACT int overlap(uint32_t a,uint32_t n,uint32_t b,uint32_t z) {
     return a<b?b-a<n:a-b<z;
 }
-static int screen(uint32_t frame,uint32_t control) {
+static COMPACT int screen(uint32_t frame,uint32_t control) {
     return !(frame&7u) && ram(frame,PNDA_FRAME_BYTES) &&
         R32(LCD+0x10u)==frame && R32(LCD+0x14u)==frame &&
         R32(LCD+0x18u)==control && (control&0xebfu)==0x82du &&
@@ -42,8 +43,8 @@ static int screen(uint32_t frame,uint32_t control) {
  * Accept only that one-way transition for the same native frame and exact
  * captured timing words. Pixel format, power, enable and all other bits stay
  * equal; temporary/decoder ownership never uses this exception. */
-static int native_context(void);
-static int native_screen(void) {
+static __attribute__((noinline)) int native_context(void);
+static COMPACT int native_screen(void) {
     uint32_t control=R32(LCD+0x18u),previous=pnna_state.control;
     if(pnna_state.phase!=PNDA_NATIVE || !native_context())return 0;
     for(uint32_t i=0;i<4u;i++)if(R32(LCD+4u*i)!=pnna_state.timing[i])return 0;
@@ -62,7 +63,7 @@ static void fatal(void) __attribute__((noreturn));
 static void fatal(void) {
     ((void (*)(void))(uintptr_t)0x11534cd8u)();__builtin_unreachable();
 }
-static int wait_ticks(uint32_t ticks) {
+static COMPACT int wait_ticks(uint32_t ticks) {
     uint32_t start=R32(TICKS)&65535u,last=start,stalled=0,budget=(ticks+1u)*4096u;
     while(budget--) {
         uint32_t now=R32(TICKS)&65535u;
@@ -72,7 +73,7 @@ static int wait_ticks(uint32_t ticks) {
     }
     return 0;
 }
-static void stop_temporary(void) {
+static __attribute__((noinline)) void stop_temporary(void) {
     /* This routine owns this exact powered frame, and is called before the
      * original LCD dispatcher can allocate or change display ownership. */
     if(!screen(PNDA_NATIVE_FRAME,pnna_state.control))fatal();
@@ -107,7 +108,7 @@ pnna_take(uint32_t source,uint32_t control,uint32_t abi) {
     pnna_state.phase=PNDA_TEMPORARY;return 1;
 }
 /* Tail-called from the exact native LCD service entry. */
-void pnna_lcd_dispatch(void *device,void *request) {
+static COMPACT __attribute__((noinline)) void lcd_dispatch(void *device,void *request) {
     uint32_t old=lock(),opcode=ram((uint32_t)(uintptr_t)request,12u)?
         R32((uint32_t)(uintptr_t)request):0u;
     int on=opcode==1u || opcode==101u || opcode==1001u;
@@ -158,6 +159,7 @@ void pnna_lcd_dispatch(void *device,void *request) {
     }
     clear_temporary();unlock(old);
 }
+void pnna_lcd_dispatch(void *device,void *request) {lcd_dispatch(device,request);}
 static void release_copy(uint32_t reason) {
     pnna_state.phase=PNDA_RELEASED;pnna_state.frame=0;
     pnna_state.release_count++;pnna_state.reason=reason;
@@ -166,7 +168,7 @@ static void release_copy(uint32_t reason) {
  * Its backbuffer and size fields are initialized at 10006a90 and passed to
  * the original software-copy wrapper at 10006b9c. No arbitrary zero source
  * is allowed to retain display ownership. */
-static int native_backbuffer(uint32_t destination,uint32_t source,uint32_t bytes) {
+static COMPACT int native_backbuffer(uint32_t destination,uint32_t source,uint32_t bytes) {
     return bytes==PNDA_FRAME_BYTES && destination==pnna_state.frame &&
         R32(0x113cc344u)==0x113cc348u && R32(0x113cc34cu)==source &&
         R32(0x113cc354u)==PNDA_FRAME_BYTES && !(source&3u) &&
@@ -178,11 +180,12 @@ static int native_backbuffer(uint32_t destination,uint32_t source,uint32_t bytes
 }
 /* Called with interrupts masked by pnna_copy. Scan is fixed at one frame;
  * the original copy always follows, including zero initialization frames. */
-int __attribute__((noinline))
+int COMPACT __attribute__((noinline))
 pnna_before_copy(void *destination,const void *source,uint32_t bytes) {
     uint32_t dst=(uint32_t)(uintptr_t)destination,src=(uint32_t)(uintptr_t)source;
     if(pnna_state.phase!=PNDA_NATIVE || !bytes ||
        !overlap(dst,bytes,pnna_state.frame,PNDA_FRAME_BYTES))return 0;
+    if(pnna_state.reason&0x80000000u){release_copy(6u);return 0;}
     if(!native_context() || !native_screen() || !native_backbuffer(dst,src,bytes)) {
         pnna_state.copy_refusals++;release_copy(4u);return 0;
     }
@@ -192,7 +195,7 @@ pnna_before_copy(void *destination,const void *source,uint32_t bytes) {
     pnna_state.blank_copies++;return 1;
 }
 extern int pnna_original_copy(void *,const void *,uint32_t);
-int pnna_copy(void *destination,const void *source,uint32_t bytes) {
+static COMPACT __attribute__((noinline)) int copy_frame(void *destination,const void *source,uint32_t bytes) {
     /* RELEASED is terminal for this boot. Keep the normal UI copy's original
      * interrupt state and avoid display/MMIO work after ownership ends. */
     if(pnna_state.phase==PNDA_RELEASED)
@@ -211,26 +214,49 @@ int pnna_copy(void *destination,const void *source,uint32_t bytes) {
             if(!pnba_begin(&render,(volatile uint16_t *)destination,76800u,320u,
                           (pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
                           PNBA_OWNER_RUNTIME,R32(TICKS)&65535u))fatal();
+            /* Native blank initialization copies must not restart the pulse. */
+            pnba_pulse((volatile uint16_t *)destination,PNBA_WIDTH,
+                       (pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
+                       pnna_state.updates);
             clean((uint32_t)(uintptr_t)destination,PNDA_FRAME_BYTES);
             pnna_state.blank_redraws++;
         } else release_copy(5u);
     }
     unlock(old);return result;
 }
-void pnna_tick(void) {
+int pnna_copy(void *destination,const void *source,uint32_t bytes) {return copy_frame(destination,source,bytes);}
+static COMPACT __attribute__((noinline)) void tick(void) {
     uint32_t old=lock();
+    if(pnna_state.reason&0x80000000u)goto done;
     if(pnna_state.phase!=PNDA_TEMPORARY && pnna_state.phase!=PNDA_NATIVE)goto done;
     if(!native_context() || (pnna_state.phase==PNDA_NATIVE ? !native_screen() :
         !screen(pnna_state.frame,pnna_state.control)))goto done;
     pnna_state.io_calls++;
     uint32_t tick=R32(TICKS)&65535u;
-    if(((pnna_state.last_tick-tick)&65535u)<1311u)goto done;
-    uint32_t x0=(pnna_state.updates&31u)*4u;
-    uint16_t color=(pnna_state.control&0x100u)?0x347fu:0xfc66u;
+    if(((pnna_state.last_tick-tick)&65535u)<PNBA_FRAME_TICKS)goto done;
     volatile uint16_t *pixels=(volatile uint16_t *)(uintptr_t)pnna_state.frame;
-    for(uint32_t y=120u;y<127u;y++)for(uint32_t x=0;x<160u;x++)
-        pixels[y*320u+79u+x]=(x>=x0 && x<x0+24u)?color:0x18c3u;
-    clean(pnna_state.frame+120u*640u,7u*640u);
+    pnba_pulse(pixels,PNBA_WIDTH,(pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
+                pnna_state.updates+1u);
+    clean(pnna_state.frame+PNBA_BAR_Y*PNBA_WIDTH*2u,PNBA_BAR_HEIGHT*PNBA_WIDTH*2u);
     pnna_state.last_tick=tick;pnna_state.updates++;
 done:unlock(old);
 }
+void pnna_tick(void) {tick();}
+static COMPACT __attribute__((noinline)) int error_frame(uint32_t error) {
+    uint32_t old=lock();int result=0;
+    if(!error || (pnna_state.phase!=PNDA_TEMPORARY && pnna_state.phase!=PNDA_NATIVE) ||
+       !native_context() || (pnna_state.phase==PNDA_NATIVE ? !native_screen() :
+       !screen(pnna_state.frame,pnna_state.control)))goto done;
+    struct pnba_state render;
+    render.pixels=(volatile uint16_t *)(uintptr_t)pnna_state.frame;
+    render.stride=PNBA_WIDTH;render.owner=PNBA_OWNER_RUNTIME;
+    render.format=(pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565;
+    render.active=1u;render.updates=0u;
+    result=pnba_error(&render,PNBA_OWNER_RUNTIME,error);
+    if(result) {
+        pnna_state.reason=0x80000000u;
+        clean(pnna_state.frame+PNBA_BAR_Y*PNBA_WIDTH*2u,(170u-PNBA_BAR_Y)*PNBA_WIDTH*2u);
+    }
+done:unlock(old);return result;
+}
+int pnna_error(uint32_t error) {return error_frame(error);}

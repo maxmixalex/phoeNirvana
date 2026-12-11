@@ -23,5 +23,6 @@ struct pnda_native_state {
  * The native dispatcher subsequently relinquishes it before native LCD work. */
 int pnna_take(uint32_t decoder_frame,uint32_t control,uint32_t abi);
 void pnna_tick(void);
+int pnna_error(uint32_t error);
 int pnna_before_copy(void *,const void *,uint32_t);
 #endif

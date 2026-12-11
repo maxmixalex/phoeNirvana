@@ -68,8 +68,10 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
     if nest:
         legacy=ROOT/'legacy/CM24/source/boot/compressed'
         sources += [ROOT/'src/nest'/name for name in ('pn_nest_path.c','pn_nest_rel31.c','pn_nest_stock31.c','pn_nest_capacity.c')]
+        if physical:sources += [ROOT/'src/nest/pn_nest_commit31.c',ROOT/'src/nest/pn_nest_journal31.c']
         sources += [legacy/'vendor/7zip/Sha256.c',legacy/'memory.c']
-        nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h','pn_nest_capacity.h')]
+        nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_utf8.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h','pn_nest_capacity.h')]
+        nest_headers += [ROOT/'src/nest/pn_nest_commit31.h',ROOT/'src/nest/pn_nest_journal31.h',ROOT/'src/nest/pn_nest_sha256.h']
         nest_headers += list((legacy/'vendor/7zip').glob('*.h'))+list((legacy/'freestanding').glob('*.h'))
 
     linker=ROOT/'src/resident/resident31.ld';elf_path=out/'resident31.elf'
@@ -99,8 +101,36 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         *(['-DPNR_PHYSICAL31=1','-DPNR_OUTER_SECTORS=59008'] if physical else []),
         *(['-include',str(generated)] if generated else []),
         *(['-include',str(platform_header)] if platform_header else []),*map(str,sources),'-o',str(elf_path)]
+    compile_commands=[];objects=[];build_log=[]
+    compact=bool(physical and nest)
+    if compact:
+        # Public replacement entries and the two original REL observers keep
+        # explicit ARM attributes. Only project C bodies use Thumb-1; original
+        # images, assembly veneers and the pinned 7-Zip source stay unchanged.
+        source_at=command.index(str(sources[0]))
+        common=[x for x in command[:source_at] if x!='-nostdlib' and not x.startswith('-Wl,-T,')]
+        common+=['-ffunction-sections','-fdata-sections']
+        for index,source in enumerate(sources):
+            obj=out/f'object-{index:02d}.o'
+            thumb=source.suffix=='.c' and source.is_relative_to(ROOT/'src')
+            cmd=common+(['-mthumb','-mthumb-interwork','-DPN_RESIDENT_COMPACT=1'] if thumb else [])
+            cmd+=['-c',str(source),'-o',str(obj)]
+            result=subprocess.run(cmd,capture_output=True,text=True,timeout=60)
+            compile_commands.append(cmd);build_log.append(result.stdout+result.stderr)
+            (out/'build.log').write_text(''.join(build_log))
+            if result.returncode:raise RuntimeError(result.stderr)
+            objects.append(pin(obj))
+        retained=set(PATCHES)|{'pnr_service_entry','pnr_initialize','pnr_runtime_reset','pnr_runtime_consistent','pnr_model_transport',
+            'pnr_lower_buffer','pnr_physical31_rebuild','pnr_physical31_complete',
+            'pnr_physical31_deny_format','pnnest_rel31_first_lower','pnnest_rel31_next_lower',
+            'pnr3_layout','pnr_nest_layout','pnnest_rel31_observer_bytes','pnnest_rel31_observer_protocol',
+            'pnr_nest_destination_queue','pnr_nest_commit_protocol','pnr_nest_journal_bytes','pnr_nest_session_bytes',
+            'pnr_nest_tree_peak_bytes',
+            'pnr_physical31_barrier_kind'}
+        command=command[:source_at]+['-Wl,--gc-sections']+['-Wl,--undefined='+n for n in sorted(retained)]+[
+            x['path'] for x in objects]+['-lgcc','-o',str(elf_path)]
     completed=subprocess.run(command,capture_output=True,text=True,timeout=60)
-    (out/'build.log').write_text(completed.stdout+completed.stderr)
+    build_log.append(completed.stdout+completed.stderr);(out/'build.log').write_text(''.join(build_log))
     if completed.returncode:raise RuntimeError(completed.stderr)
     elf=ELFFile(io.BytesIO(elf_path.read_bytes()))
     symbols={s.name:s['st_value'] for s in elf.get_section_by_name('.symtab').iter_symbols()}
@@ -134,6 +164,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         nest_observer_patches=observer_patches(bytes(raw),symbols)
     patches=[]
     for target,addresses in selected_patches.items():
+        if symbols[target]&3:raise ValueError('original replacement entry must remain ARM: '+target)
         for address in addresses:
             offset=address-BASE;before=bytes(raw[offset:offset+8]);after=struct.pack('<II',0xe51ff004,symbols[target])
             raw[offset:offset+8]=after
@@ -145,6 +176,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
     profile=out/'profile-image.bin';profile.write_bytes(raw)
     report=dict(schema='phoe-si3-resident-build/2',hardware=False,physical_execution_allowed=False,
         source=pin(raw_path),elf=pin(elf_path),profile_image=pin(profile),command=command,
+        compact_project_code=compact,compile_commands=compile_commands,objects=objects,
         compiler=compiler_identity,container_format=container_format,
         nest_gateway=bool(nest),native_root_authority='disabled until trusted preguest capture' if nest else None,
         physical_backend=physical,outer_sectors=59008 if physical else 32768,
@@ -185,12 +217,36 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
                     return list(struct.unpack('<'+str(count)+'I',segment.data()[offset:offset+count*4]))
             raise ValueError('Nest observer identity absent from resident ELF')
         observer_bytes=elf_words('pnnest_rel31_observer_bytes',1)[0]
+        if elf_words('pnr_nest_destination_queue',1)!=[1]:
+            raise ValueError('Nest destination must use the captured Launcher queue')
+        if physical:
+            if elf_words('pnr_nest_commit_protocol',1)!=[3]:
+                raise ValueError('Nest publication commit protocol differs')
+            report['nest_published_commit']=dict(protocol=3,
+                entry=symbols['pnnest_stock31_commit_file'],
+                receipt=symbols['pnr_nest_commit_receipt'],receipt_bytes=64,
+                journal=symbols['pnr_nest_journal'],journal_bytes=elf_words('pnr_nest_journal_bytes',1)[0],
+                session_bytes=elf_words('pnr_nest_session_bytes',1)[0],
+                tree_peak_heap_bytes=elf_words('pnr_nest_tree_peak_bytes',1)[0],
+                tree_heap_lifetime='allocated before intent; released after successful finish or benign cancellation',
+                recovery_volume_barrier=dict(entry=symbols['pnnest_commit31_volume'],
+                    original_helper=0x10399f98,commit_mask=0,
+                    original_context_lock_acquired_and_released=True,
+                    public_file_flush_still_requires_writer_flag4=True,
+                    grants_source_delete_authority=False,whole_system_qualified=False),
+                target_descriptor_retained_through_readback_and_commit=True,
+                same_volume_anchor='retained format3 container descriptor',
+                lower_completion='qualified REL volume commit then original controller/NAND completion',
+                source_delete_policy='uninterrupted exact namespace lease and all native journal barriers only',whole_system_qualified=False)
         observer_protocol=elf_words('pnnest_rel31_observer_protocol',4)
         if observer_bytes!=36 or observer_protocol!=[0x4f524e50,1,0x10396b4c,0x10396d90]:
             raise ValueError('Nest observer ABI mismatch')
-        report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3])+observer_bytes,
+        durability_bytes=(64+report['nest_published_commit']['journal_bytes']+
+                          report['nest_published_commit']['session_bytes']) if physical else 0
+        report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3])+observer_bytes+durability_bytes,
             observer_address=symbols['pnnest_rel31_observer'],observer_bytes=observer_bytes,
-            observer_protocol=observer_protocol,existing_shared_payload_bytes=8192,extra_threads=0)
+            observer_protocol=observer_protocol,existing_shared_payload_bytes=8192,extra_threads=0,
+            destination_root_policy='captured-launcher-sibling-nest')
     if platform_abi:
         report.update(platform='cx',platform_abi=platform_abi,generated_platform_header=pin(platform_header),
                       resident_execution_qualified=False,OS64_runtime_qualified=False)

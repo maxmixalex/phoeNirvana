@@ -5,7 +5,7 @@
 #include "pn_save_replace.h"
 
 enum pnbr_result {
-    PNBR_OK=0, PNBR_ENTRY=0, PNBR_END=1,
+    PNBR_OK=0, PNBR_ENTRY=0, PNBR_END=1, PNBR_PENDING_SAVE=2,
     PNBR_ARGUMENT=-6001, PNBR_DIRECTORY=-6002, PNBR_RECOVERY=-6003,
     PNBR_NAME=-6004, PNBR_LIMIT=-6005, PNBR_ORPHAN=-6006,
     PNBR_CONTEXT=-6007, PNBR_LEASE=-6008, PNBR_RELEASE=-6009
@@ -43,6 +43,11 @@ struct pnbr_walk {
     uint16_t lengths[PNBR_DEPTH];
     struct pnbr_entry entry;
 };
+/* A temporary with no remaining publication intent is not a committed save.
+ * This separate outcome authorizes neither publication nor removal. Its
+ * original name and bytes stay untouched, for explicit user recovery.
+ * The count is unique per visited directory, not per parent rescan. */
+struct pnbr_pending { uint32_t files; char first[PNSV_PATH_BYTES]; };
 /* Walks the writable A root, independently of the late Documents path global.
  * Parent directories are rescanned after each child, in unsigned-byte lexical
  * order. Only path lengths are stacked, so arbitrary legal path depth does not
@@ -51,4 +56,9 @@ struct pnbr_walk {
  * preserved and reported; no unowned file is automatically deleted.
  */
 int pnbr_walk_root(const struct pnbr_api *,void *,struct pnbr_walk *);
+/* Opt-in pending-save inspection. Every directory still completes exact
+ * journal recovery and enumeration; any unknown backup, leftover intent,
+ * malformed name, read/close error or limit remains fatal. PNBR_PENDING_SAVE
+ * is returned only after the entire walk ends with no live iterator. */
+int pnbr_walk_root_pending(const struct pnbr_api *,void *,struct pnbr_walk *,struct pnbr_pending *);
 #endif

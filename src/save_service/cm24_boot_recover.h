@@ -22,6 +22,8 @@ struct pnbr_cm24_receipt {
     uint32_t dstat[0x134/4];
     char pattern[256],journal[256];
     uint32_t watchdog_feed_calls,native_path_rejections;
+    struct pnbr_pending pending;
+    uint32_t pending_notice_armed,pending_notice_shown;
 };
 extern struct pnbr_cm24_receipt pnbr_cm24;
 int32_t pnbr_cm24_startup(uint32_t argument);

@@ -5,6 +5,14 @@
 #define PHOE_NEST_SHA256_H
 #include <stdint.h>
 struct sha {uint32_t h[8],bytes,used;uint8_t block[64];};
+#if defined(PN_NEST_SHA256_SHARED) && !defined(PN_NEST_SHA256_IMPLEMENTATION)
+void pnnest_sha256_start(struct sha *);
+void pnnest_sha256_update(struct sha *,const uint8_t *,uint32_t);
+void pnnest_sha256_finish(struct sha *,uint8_t *);
+#define start pnnest_sha256_start
+#define update pnnest_sha256_update
+#define finish pnnest_sha256_finish
+#else
 static uint32_t rr(uint32_t x,uint32_t n){return (x>>n)|(x<<(32-n));}
 static void transform(struct sha *s,const uint8_t *b) {
     static const uint32_t k[64]={
@@ -45,4 +53,5 @@ static void finish(struct sha *s,uint8_t *out) {
     for(uint32_t i=0;i<32;i++)out[i]=(uint8_t)(s->h[i/4]>>(24-8*(i%4)));
 }
 
+#endif
 #endif

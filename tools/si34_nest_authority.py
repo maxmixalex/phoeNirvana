@@ -56,7 +56,27 @@ def derive_authority(elf_pin, pages, image, epoch):
     require(ms['sh_flags'] & 2 and not (ms['sh_flags'] & 1) and
             0 <= off <= ms['sh_size'] - 20, 'Nest layout marker is not bounded readonly data')
     layout_bytes = ms.data()[off:off + 20]
-    require(struct.unpack('<5I', layout_bytes) == (528, 1892, 2672, 1324, 1324),
+    commit = [s for s in table.iter_symbols() if s.name == 'pnr_nest_commit_protocol']
+    expected_layout = (528, 1892, 2672, 1324, 1324)
+    if commit:
+        require(len(commit) == 1 and commit[0]['st_size'] == 4 and
+                commit[0]['st_info']['type'] == 'STT_OBJECT' and
+                commit[0]['st_info']['bind'] == 'STB_GLOBAL' and
+                type(commit[0]['st_shndx']) is int and not (commit[0]['st_value'] & 3),
+                'Nest commit protocol marker differs')
+        protocol = commit[0]
+        ps = elf.get_section(protocol['st_shndx'])
+        poff = protocol['st_value'] - ps['sh_addr']
+        require(ps['sh_type'] == 'SHT_PROGBITS' and ps['sh_flags'] & 2 and
+                not (ps['sh_flags'] & 1) and 0 <= poff <= ps['sh_size'] - 4,
+                'Nest commit protocol must be bounded readonly data')
+        version = struct.unpack('<I', ps.data()[poff:poff + 4])[0]
+        require(version in (2, 3), 'Nest commit protocol version differs')
+        # Protocol3's recovery word occupies the preceding ABI padding before
+        # CSha256; both compiled layouts are exactly2808 bytes, not an assumed
+        # addition to the previous sizeof. The protocol marker still differs.
+        expected_layout = (528, 1892, 2808, 1324, 1324)
+    require(struct.unpack('<5I', layout_bytes) == expected_layout,
             'Nest resident source/destination wire or context ABI differs')
     rows = [p for p in pages if p['va'] == va & ~4095]
     require(len(rows) == 1, 'Nest authority private page absent or duplicated')

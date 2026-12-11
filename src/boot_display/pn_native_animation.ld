@@ -3,7 +3,7 @@ OUTPUT_ARCH(arm)
 ENTRY(pnna_take)
 SECTIONS {
  . = 0x116d5000;
- .text : { KEEP(*(.text.entry)) KEEP(*(.text.hooks)) KEEP(*(.text.pnna_lcd_dispatch)) *(.text*) *(.rodata*) }
+ .text : { KEEP(*(.text.entry)) KEEP(*(.text.hooks)) KEEP(*(.text.pnna_lcd_dispatch)) KEEP(*(.text.pnna_error)) *(.text*) *(.rodata*) }
  . = ALIGN(8);
  .data : { *(.data*) }
  .bss : { *(.bss*) *(COMMON) }

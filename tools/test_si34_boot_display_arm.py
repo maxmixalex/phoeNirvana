@@ -64,14 +64,15 @@ class Fixture:
             self.copy_calls.append([self.uc.reg_read(r)for r in REGS[:3]])
             self.copy_cpsrs.append(self.uc.reg_read(UC_ARM_REG_CPSR)&0xff)
             self.original_return=self.uc.reg_read(UC_ARM_REG_LR)
-        if pc==self.original_return:
+        if self.original_return is not None and pc==(self.original_return&~1) and \
+                bool(self.uc.reg_read(UC_ARM_REG_CPSR)&0x20)==bool(self.original_return&1):
             destination,source,count=self.copy_calls[-1]
             self.copy_returns.append(dict(result=self.uc.reg_read(UC_ARM_REG_R0),
                 destination_zero=not any(self.uc.mem_read(destination,count))))
             self.original_return=None
             if self.post_copy_change:self.words(0xc0000018,[0x12c])
         if pc in (STOP,0x114f9ff0):self.uc.emu_stop();return
-        instruction=self.word(pc)
+        instruction=self.word(pc) if size==4 and not self.uc.reg_read(UC_ARM_REG_CPSR)&0x20 else 0
         if instruction&0xff100f10==0xee100f10:
             destination=(instruction>>12)&15;crn=(instruction>>16)&15
             assert crn in (1,2),hex(instruction)
@@ -201,12 +202,20 @@ def verify(build):
         if label=='native-context-change':f.control=0
         if label=='overlap':f.words(0x113cc34c,[NATIVE])
         if label=='post-copy-controller-change':f.post_copy_change=True
+        if label=='blank-then-content':
+            f.tick=(f.state()[3]-4096)&65535;f.call('pnna_tick')
+            assert f.state()[4]==1
+            pulse_before=b''.join(bytes(f.uc.mem_read(NATIVE+(y*320+79)*2,160*2))
+                                  for y in range(120,127))
         expected_result=0xffffffea if label=='null-source' else 0
         assert f.call('pnna_display_copy_hook',NATIVE,actual_source,count)==expected_result
         assert f.copy_calls==[[NATIVE,actual_source,count]] and f.copy_returns[-1]['result']==expected_result
         blank=f.word(symbols['pnna_state']+60);redraw=f.word(symbols['pnna_state']+64)
         if label=='blank-then-content':
             assert f.state()[0]==3 and blank==redraw==1 and f.copy_returns[-1]['destination_zero']
+            pulse_after=b''.join(bytes(f.uc.mem_read(NATIVE+(y*320+79)*2,160*2))
+                                 for y in range(120,127))
+            assert pulse_after==pulse_before and f.state()[4]==1
             assert any(f.uc.mem_read(NATIVE,FRAME_BYTES)) and not any(f.uc.mem_read(source,FRAME_BYTES))
             f.words(source+FRAME_BYTES-4,[0x12345678])
             assert f.call('pnna_display_copy_hook',NATIVE,source,FRAME_BYTES)==0
@@ -221,6 +230,7 @@ def verify(build):
             assert f.word(symbols['pnna_state']+68)==0
         record(dict(case=label,original_copy_executed_as_ARM=True,original_copy_returns=f.copy_returns,
                          blank_copies=blank,blank_redraws=redraw,phase=f.state()[0],
+                         pulse_phase_survives_blank_redraw=label=='blank-then-content',
                          no_source_modification=True,first_nonzero_last_word_detected=label=='blank-then-content'))
     for entry_control in (0x13,0x53,0x93,0xd3):
         f=Fixture(blob,symbols,original);assert f.call('pnna_take',DECODER,0x92d,1)==1
@@ -256,6 +266,52 @@ def verify(build):
     assert bytes(f.uc.mem_read(FRAME,FRAME_BYTES))==bytes([0xa7])*FRAME_BYTES
     assert f.calls==['native-panel-sleep','original-LCD-dispatch']
     record(dict(case='off-before-native-on',result='stops-and-releases-before-original-off'))
+    if m.get('startup_error_display'):
+        for owner in ('temporary','native'):
+            for control in (0x92d,0x82d):
+                f=Fixture(blob,symbols,original)
+                f.words(0xc0000018,[control]);assert f.call('pnna_take',DECODER,control,1)==1
+                f.control=1
+                if owner=='native':
+                    f.call('pnna_lcd_dispatch',BASE+0x2000,BASE+0x1000)
+                    # The explicit fixture controls the native LCD result;
+                    # both supported pixel formats retain the same owner.
+                    f.words(0xc0000018,[control]);f.words(symbols['pnna_state']+8,[control])
+                frame=f.state()[1];before=bytes(f.uc.mem_read(frame,FRAME_BYTES))
+                assert f.call('pnna_error',0xffffe88a)==1
+                after=bytes(f.uc.mem_read(frame,FRAME_BYTES));assert before!=after
+                assert f.state()[9]==0x80000000
+                permitted=set()
+                for y in (*range(120,127),*range(134,170)):
+                    for x in range(79,239):permitted.update(((y*320+x)*2,(y*320+x)*2+1))
+                assert all(i in permitted for i,(a,b) in enumerate(zip(before,after)) if a!=b)
+                assert any(after[(136*320+118)*2:(143*320+201)*2])
+                expected_red=0xb904 if control&0x100 else 0x2117
+                assert f.word(frame+(120*320+79)*2)==expected_red|(expected_red<<16)
+                f.tick=(f.state()[3]-8192)&65535;f.call('pnna_tick')
+                assert bytes(f.uc.mem_read(frame,FRAME_BYTES))==after
+                assert f.state()[4]==f.state()[5]==0
+                if owner=='native':
+                    source=0x11b40000;f.uc.mem_write(source,bytes([0x55])*FRAME_BYTES)
+                    assert f.call('pnna_display_copy_hook',frame,source,FRAME_BYTES)==0
+                    assert f.state()[0]==4 and f.state()[9]==6
+                    assert bytes(f.uc.mem_read(frame,FRAME_BYTES))==bytes([0x55])*FRAME_BYTES
+                    assert f.call('pnna_error',0xffffe88a)==0
+                    assert bytes(f.uc.mem_read(frame,FRAME_BYTES))==bytes([0x55])*FRAME_BYTES
+                record(dict(case='fatal-owned-'+owner+'-'+hex(control),error_code=0xffffe88a,
+                    region_only=True,normal_animation_stopped=True,no_new_buffer=True,
+                    original_UI_copy_can_relinquish_owner=owner=='native'))
+        for refusal in ('zero','no-native-context','unknown-frame','released'):
+            f=Fixture(blob,symbols,original);assert f.call('pnna_take',DECODER,0x92d,1)==1
+            f.control=1
+            if refusal=='no-native-context':f.control=0
+            if refusal=='unknown-frame':f.words(0xc0000010,[NATIVE,NATIVE])
+            if refusal=='released':f.words(symbols['pnna_state'],[4])
+            before=bytes(f.uc.mem_read(FRAME,FRAME_BYTES));state=bytes(f.uc.mem_read(symbols['pnna_state'],76))
+            assert f.call('pnna_error',0 if refusal=='zero' else 0xffffe88a)==0
+            assert bytes(f.uc.mem_read(FRAME,FRAME_BYTES))==before
+            assert bytes(f.uc.mem_read(symbols['pnna_state'],76))==state
+            record(dict(case='fatal-refused-'+refusal,frame_and_state_unchanged=True))
     f.close();Fixture.previous=None
     negative_guards=[]
     for patched in (False,True):
@@ -272,7 +328,9 @@ def verify(build):
                 tool=pin(__file__),cases=rows,peak_RSS_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 engine_disposed_between_cases=True,negative_original_guards=negative_guards,CP15_reads='explicit ownership-contract values at actual MRC instructions',
                 original_OS_and_panel_callbacks_executed=False,physical_display_qualified=False,
-                ownership_and_memory_loops_executed_as_ARM=True,original_copy_and_cache_clean_executed_as_ARM=True)
+                ownership_and_memory_loops_executed_as_ARM=True,
+                instruction_set='ARM native entries and original copy; ARM/Thumb-1 helpers',
+                original_copy_and_cache_clean_executed_as_ARM=True)
 
 
 if __name__=='__main__':

@@ -47,6 +47,14 @@ def load_frozen(path,expected):
         check(pin(m['nest_module']['path'])==m['nest_module'] and nm['save_module']==m['save_module'],
               'startup/Nest import pairing')
         shared.update(ns)
+    if m.get('boot_display_module'):
+        from build_si34_boot_display import load_module as load_display
+        dm,_,ds=load_display(m['boot_display_module']['path'])
+        check(pin(m['boot_display_module']['path'])==m['boot_display_module'] and
+              dm.get('startup_error_display') is True and m['native_error_UI_implemented'] is True,
+              'startup/error display import pairing')
+        inputs+=[m['boot_display_module'],dm['elf'],dm['pages'],*dm['sources']]
+        shared['pnna_error']=ds['pnna_error']
     check(all(shared[k]==v for k,v in m['imports'].items()),'startup shared import binding')
     elf=ELFFile(io.BytesIO(Path(m['elf']['path']).read_bytes()))
     check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','ARM32 LE ELF required')
@@ -62,7 +70,7 @@ def load_frozen(path,expected):
     check(bytes(blob)==Path(m['pages']['path']).read_bytes() and loads==m['loads'],'ELF/pages/loads differ')
     check(m['module_start']==0x116d2000 and m['reserved_end']==0x116d4000 and len(blob)==8192,'startup reservation')
     for name in ('boot_stat','boot_open','boot_read','boot_rename','boot_unlink'):
-        s=symbols[name];a=s['st_value'];check(s['st_size']>0 and any(x['flags']==5 and
+        s=symbols[name];a=s['st_value']&~1;check(s['st_size']>0 and any(x['flags']==5 and
             x['address']<=a<a+s['st_size']<=x['address']+x['bytes'] for x in loads),'wrapper outside RX')
     return m,bytes(blob),symbols,sm,save,inputs
 
@@ -73,6 +81,12 @@ def compile_layout(m,symbols,out):
           'sizeof(struct cm24_file_api)']
     expr+=['offsetof(struct cm24_file_api,'+n+')' for n in API_NAMES]
     expr+=['sizeof(struct cm24_nuc_stat)']
+    names=LAYOUT_NAMES
+    if m.get('pending_save_notice_implemented'):
+        names+=('pending_offset','pending_bytes','pending_notice_armed','pending_notice_shown')
+        expr+=['offsetof(struct pnbr_cm24_receipt,pending)','sizeof(((struct pnbr_cm24_receipt*)0)->pending)',
+               'offsetof(struct pnbr_cm24_receipt,pending_notice_armed)',
+               'offsetof(struct pnbr_cm24_receipt,pending_notice_shown)']
     source=out/'abi-layout.c';obj=out/'abi-layout.o'
     source.write_text('#include <stddef.h>\n#include "cm24_boot_recover.h"\n'
         'const unsigned pnbr_test_layout[]={\n'+',\n'.join(expr)+'\n};\n')
@@ -83,12 +97,17 @@ def compile_layout(m,symbols,out):
     r.check_returncode();elf=ELFFile(io.BytesIO(obj.read_bytes()))
     check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','layout must use ARM ABI')
     s=next(x for x in elf.get_section_by_name('.symtab').iter_symbols() if x.name=='pnbr_test_layout')
-    check(s['st_size']==4*len(LAYOUT_NAMES),'layout object size')
+    check(s['st_size']==4*len(names),'layout object size')
     data=elf.get_section(s['st_shndx']).data()[s['st_value']:s['st_value']+s['st_size']]
-    layout=dict(zip(LAYOUT_NAMES,struct.unpack('<'+'I'*len(LAYOUT_NAMES),data)))
+    layout=dict(zip(names,struct.unpack('<'+'I'*len(names),data)))
     check(layout['receipt_bytes']==symbols['pnbr_cm24']['st_size'],'compiled receipt size differs from linked object')
-    check(layout['watchdog_feed_calls']==layout['receipt_bytes']-8 and
-          layout['native_path_rejections']==layout['receipt_bytes']-4,'receipt counters are not the final two ARM words')
+    counter_end=layout['pending_offset']if m.get('pending_save_notice_implemented')else layout['receipt_bytes']
+    check(layout['watchdog_feed_calls']==counter_end-8 and
+          layout['native_path_rejections']==counter_end-4,'receipt counter boundary differs')
+    if m.get('pending_save_notice_implemented'):
+        check(layout['pending_bytes']==260 and layout['pending_notice_armed']==counter_end+260 and
+              layout['pending_notice_shown']==counter_end+264 and layout['receipt_bytes']==counter_end+268,
+              'pending-save suffix ABI differs')
     check(layout['file_api_bytes']==32 and all(layout[n]==4*i for i,n in enumerate(API_NAMES)),'file table ARM pointer ABI')
     result=dict(compiler=m['compiler'],command=cmd,source=pin(source),object=pin(obj),layout=layout,
         offsets_from_frozen_ARM_headers=True,linked_receipt_size=symbols['pnbr_cm24']['st_size'])
@@ -206,7 +225,8 @@ def exercise(m,blob,symbols,save_m,save,layout,case):
                 region['reads']+=1;region['max_read_offset']=max(region['max_read_offset'],address+n-a-1)
     def memory_write(cpu,access,address,n,value,ignored):
         check(SP-1024<=address<address+n<=SP or
-              state+size-8<=address<address+n<=state+size or
+              any(state+layout[field]<=address<address+n<=state+layout[field]+4
+                  for field in ('watchdog_feed_calls','native_path_rejections')) or
               case.get('reject') and not case.get('errno_null') and address==ERRNO and n==4 and value==0x26,
               'wrapper wrote outside its stack/counter/rejection-errno fields at '+hex(address))
         writes.append(dict(address=address,bytes=n))
@@ -230,7 +250,10 @@ def exercise(m,blob,symbols,save_m,save,layout,case):
     feed_count=word(state+layout['watchdog_feed_calls'])-INITIAL_FEEDS
     reject_count=word(state+layout['native_path_rejections'])-INITIAL_REJECTIONS
     check(feed_count==int(not case.get('table')) and reject_count==int(bool(case.get('reject'))),'receipt counter delta')
-    check(bytes(u.mem_read(state,size-8))==before_receipt[:-8],'unrelated receipt state changed')
+    after_receipt=bytearray(u.mem_read(state,size))
+    for field in ('watchdog_feed_calls','native_path_rejections'):
+        at=layout[field];after_receipt[at:at+4]=before_receipt[at:at+4]
+    check(bytes(after_receipt)==before_receipt,'unrelated receipt state changed')
     for region in input_regions:check(bytes(u.mem_read(region['address'],len(region['bytes'])))==region['bytes'],'input path modified')
     if case['name']=='rename-both-invalid':check(input_regions[1]['reads']==0,'second rename path read after first rejected')
     if op=='stat' and not case.get('reject'):check(bytes(u.mem_read(STAT,layout['native_stat_bytes']))==bytes(range(layout['native_stat_bytes'])),'stat output not propagated')

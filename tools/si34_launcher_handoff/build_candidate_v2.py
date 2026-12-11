@@ -18,7 +18,7 @@ from si34_launcher_manifest import (ROOT, check, read_json, pinned,
     normalized_identity, verify_runtime, verify_source_admission, file_pin, verify_payload)
 from collect_static_closure import RANGES
 from read_stock_vfs import RAW_SHA,BASE
-from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLE,runtime_binding
+from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES,runtime_binding
 
 
 def main():
@@ -46,7 +46,7 @@ def main():
           audit['physical_launch_allowed'] is False and audit['launcher_package_ready'] is False,
           'requires an explicitly unqualified offline audit')
     platform=verify_source_admission(audit)
-    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE) and
+    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES,*CM_NEST_TUPLES) and
         platform['storage_backend']=='original-physical' and platform['model_execution_authorized'] is False,
         'requires exact offline physical1792 tuple; no inferred execution grant')
     proof=read_json(a.ordinary_proof)
@@ -63,7 +63,7 @@ def main():
     check(len(nest_modules)<=1 and bool(nest_modules)==bool(a.nest)==(runtime['resident_reservation_kib']==1852),
           'Nest flag, exact module and1852 layout must be paired')
     power_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-cm-power-adapter-v1']
-    check(len(power_modules)<=1 and bool(power_modules)==(platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,CM_NEST_TUPLE)),
+    check(len(power_modules)<=1 and bool(power_modules)==(platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,*CM_NEST_TUPLES)),
           'power handoff requires its explicitly selected runtime/platform tuple')
     power_handoff=None;nest_handoff=None
     check(runtime['stock_raw']==platform['input_files']['cm24_raw'] and
@@ -111,7 +111,7 @@ def main():
         'src/launcher_v2/live_enter.c','src/launcher_v2/container_validate.c',
         'src/launcher_v2/boot_animation.inc',
         'src/launcher_v2/boot_animation_memory.inc',
-        'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h',
+        'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h',
         'src/boot_display/pn_launcher_animation.c','src/boot_display/pn_launcher_animation.h',
         'src/launcher/pn_launcher_preflight.h','src/launcher/read_only_syscalls.S',
         'src/stock_container/pnsc_transaction.c','src/stock_container/pnsc_transaction.h',
@@ -324,7 +324,7 @@ def main():
         boot_animation=dict(scope='ordinary preflight plus decoder/native display ownership' if decoder_display else 'ordinary Launcher only, before live-enter/quiesce',
             framebuffer='current powered original CLCD buffer; checked on every rendered frame',
             optional_backup_bytes=153600,backup_freed_before_live_enter=True,
-            frame_interval_32khz_ticks=1311,
+            frame_interval_32khz_ticks=1638,indeterminate_frames=44,
             ownership_released_before_live_enter=True,decoder_framebuffer_access=decoder_display,
             original_frame_restored_before_live_enter=True,
             decoder_progress='actual 64KiB hash/CRC and 256KiB output decode boundaries' if decoder_display else 'existing stage record only; panel remains off',

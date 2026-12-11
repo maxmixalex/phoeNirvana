@@ -28,7 +28,16 @@ static int directory_kind(const struct pnnest_cm24_source *guard,
     int result=read_kind(owner,path,&kind);rc=guard->lease(guard->owner);if(rc)return rc;
     return result?result:kind==PNNEST_DIRECTORY?0:PNNEST_CONFLICT;
 }
-int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char *docs,char queue[256],
+int pnnest_cm24_queue_path(const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES]) {
+    uint32_t n;
+    if(!queue||!directory(docs,&n))return PNNEST_INVALID;
+    if(n+(n!=1)+4>CM24_CANONICAL_PATH_MAX_BYTES||n+(n!=1)+5>PNNEST_CM24_QUEUE_BYTES)return PNNEST_LIMIT;
+    copy(queue,docs,n);
+    if(n!=1)queue[n++]='/';
+    copy(queue+n,"nest",5);
+    return 0;
+}
+int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES],
     int (*read_kind)(void *,const char *,uint32_t *),
     int (*make_directory)(void *,const char *),int (*native_sync)(void *),
     void *owner,uint32_t *created) {
@@ -36,15 +45,13 @@ int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char 
        !make_directory||!native_sync||!created||!queue||
        !directory(docs,&n))return PNNEST_INVALID;
     *created=0;
-    if(n+(n!=1)+16>CM24_CANONICAL_PATH_MAX_BYTES)return PNNEST_LIMIT;
+    if(n+(n!=1)+4>CM24_CANONICAL_PATH_MAX_BYTES||n+(n!=1)+5>PNNEST_CM24_QUEUE_BYTES)return PNNEST_LIMIT;
     copy(queue,docs,n);queue[n]=0;
     int rc=directory_kind(guard,read_kind,owner,queue);if(rc)return rc==PNNEST_ABSENT?PNNEST_IO:rc;
-    static const char *const parts[]={"phoeNirvana","nest"};
-    for(uint32_t i=0;i<2;i++) {
-        if(n!=1)queue[n++]='/';
-        uint32_t m=length(parts[i]);copy(queue+n,parts[i],m+1);n+=m;
-        rc=directory_kind(guard,read_kind,owner,queue);
-        if(rc!=PNNEST_ABSENT){if(rc)return rc;continue;}
+    rc=pnnest_cm24_queue_path(docs,queue);if(rc)return rc;
+    rc=directory_kind(guard,read_kind,owner,queue);
+    if(rc!=PNNEST_ABSENT){if(rc)return rc;}
+    else {
         rc=guard->poll(guard->owner);if(rc)return rc;
         rc=guard->lease(guard->owner);if(rc)return rc;
         rc=make_directory(owner,queue);
@@ -78,12 +85,13 @@ static int close_owned(struct pnnest_cm24_copy *c,const struct cm24_file_api *ap
     if(native||rc){c->faulted=1;return rc?rc:PNNEST_IO;}c->descriptor=-1;return 0;
 }
 static int observe(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
-    const struct pnnest_cm24_source *source,const char *path,uint32_t bytes) {
+    const struct pnnest_cm24_source *source,const char *path,uint32_t bytes,int comparing) {
     struct cm24_nuc_stat before,after;struct sha sha;uint8_t digest[32];
     int rc=source->lease(source->owner);if(rc)return rc;
     int32_t native=api->stat(path,&before);
     rc=source->lease(source->owner);if(rc)return rc;
-    if(native||(before.mode&0xf000u)!=0x8000u||before.bytes!=bytes)return PNNEST_IO;
+    if(native)return PNNEST_IO;
+    if((before.mode&0xf000u)!=0x8000u||before.bytes!=bytes)return comparing?PNNEST_CONFLICT:PNNEST_IO;
     c->descriptor=api->open(path,0x01u,0);
     rc=source->lease(source->owner);if(rc)return rc;
     if(c->descriptor<0)return PNNEST_IO;
@@ -91,7 +99,7 @@ static int observe(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     while(!rc&&done<bytes) {
         rc=source->poll(source->owner);if(rc)break;
         rc=source->lease(source->owner);if(rc)break;
-        uint32_t n=bytes-done;if(n>sizeof(c->buffer))n=sizeof(c->buffer);
+        uint32_t n=bytes-done;if(n>PNNEST_BUFFER_BYTES)n=PNNEST_BUFFER_BYTES;
         native=api->read(c->descriptor,c->buffer,n);
         rc=source->lease(source->owner);if(rc)break;
         if(native!=(int32_t)n){rc=PNNEST_IO;break;}
@@ -104,9 +112,12 @@ static int observe(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     int closed=close_owned(c,api,source);if(closed)return closed;
     if(rc)return rc;
     native=api->stat(path,&after);rc=source->lease(source->owner);if(rc)return rc;
-    if(native||before.dev!=after.dev||before.ino!=after.ino||before.mode!=after.mode||
-       before.bytes!=after.bytes||before.mtime!=after.mtime||before.ctime!=after.ctime)return PNNEST_IO;
-    finish(&sha,digest);return equal(digest,c->digest,32)?0:PNNEST_IO;
+    if(native)return PNNEST_IO;
+    if(before.dev!=after.dev||before.ino!=after.ino||before.mode!=after.mode||
+       before.bytes!=after.bytes||before.mtime!=after.mtime||before.ctime!=after.ctime)return comparing?PNNEST_CONFLICT:PNNEST_IO;
+    finish(&sha,digest);
+    if(comparing==2){copy(c->digest,digest,32);return 0;}
+    return equal(digest,c->digest,32)?0:comparing?PNNEST_CONFLICT:PNNEST_IO;
 }
 static int copy_file(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     const struct pnnest_cm24_source *source,const char *name,uint32_t bytes,
@@ -132,7 +143,7 @@ static int copy_file(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     }
     c->stage=2;start(&sha);
     while(c->copied<bytes) {
-        uint32_t n=bytes-c->copied;if(n>sizeof(c->buffer))n=sizeof(c->buffer);
+        uint32_t n=bytes-c->copied;if(n>PNNEST_BUFFER_BYTES)n=PNNEST_BUFFER_BYTES;
         rc=source->lease(source->owner);if(rc)break;
         rc=source->poll(source->owner);if(rc)break;
         rc=source->read(source->owner,name,c->copied,c->buffer,n,&got);if(rc)break;
@@ -151,7 +162,8 @@ static int copy_file(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     int closed=close_owned(c,api,source);if(closed)return closed;
     if(rc)return rc;
     finish(&sha,c->digest);c->stage=3;
-    rc=observe(c,api,source,c->temporary,bytes);if(rc)return rc;
+    rc=observe(c,api,source,c->temporary,bytes,0);if(rc)return rc;
+    if(source->phase){rc=source->phase(source->owner,PNNEST_READY,c->digest);if(rc)return rc;}
     rc=source->lease(source->owner);if(rc)return rc;
     rc=source->poll(source->owner);if(rc)return rc;
     rc=source->target_absent(source->owner,c->target);if(rc)return rc;
@@ -161,12 +173,13 @@ static int copy_file(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     rc=source->lease(source->owner);if(rc)return rc;
     if(native)return PNNEST_IO;
     c->stage=5;
-    rc=observe(c,api,source,c->target,bytes);if(rc)return rc;
+    rc=observe(c,api,source,c->target,bytes,0);if(rc)return rc;
     rc=source->poll(source->owner);if(rc)return rc;
     rc=source->lease(source->owner);if(rc)return rc;
     rc=native_sync(sync_owner);if(rc)return rc<0?rc:PNNEST_IO;
     rc=source->lease(source->owner);if(rc)return rc;
-    c->stage=6;return PNNEST_PENDING_DURABILITY;
+    c->stage=6;
+    return source->phase?source->phase(source->owner,PNNEST_PUBLISHED,c->digest):PNNEST_PENDING_DURABILITY;
 }
 int pnnest_cm24_copy_inbound(struct pnnest_cm24_copy *c,const struct cm24_file_api *api,
     const struct pnnest_cm24_source *source,const char *docs,const char *name,
@@ -187,6 +200,45 @@ int pnnest_cm24_copy_inbound(struct pnnest_cm24_copy *c,const struct cm24_file_a
     copy(c->target,c->documents,root);if(root!=1)c->target[root++]='/';
     copy(c->target+root,name,n+1);
     int rc=copy_file(c,api,source,name,bytes,native_sync,sync_owner);
-    if(rc<0&&rc!=PNNEST_CONFLICT&&c->stage)c->faulted=1;
+    if(rc<0&&rc!=PNNEST_CONFLICT&&rc!=PNNEST_LOW_BATTERY&&rc!=PNNEST_CANCELLED&&
+       rc!=PNNEST_NO_SPACE&&rc!=PNNEST_NO_MEMORY&&rc!=PNNEST_LIMIT&&c->stage)c->faulted=1;
     c->result=rc;c->busy=0;return rc;
+}
+static int source_hash(struct pnnest_cm24_copy*c,const struct pnnest_cm24_source*source,const char*name,uint32_t bytes){
+    c->copied=0;struct sha hash;start(&hash);int rc=0;uint32_t got;
+    while(!rc&&c->copied<bytes){
+        rc=source->lease(source->owner);if(rc)break;
+        rc=source->poll(source->owner);if(rc)break;
+        uint32_t count=bytes-c->copied;if(count>PNNEST_BUFFER_BYTES)count=PNNEST_BUFFER_BYTES;
+        rc=source->read(source->owner,name,c->copied,c->buffer,count,&got);if(rc)break;
+        rc=source->lease(source->owner);if(rc)break;
+        if(got!=count){rc=PNNEST_CONFLICT;break;}update(&hash,c->buffer,count);c->copied+=count;
+    }
+    if(!rc){rc=source->lease(source->owner);if(!rc)rc=source->read(source->owner,name,bytes,c->buffer,1,&got);
+        if(!rc)rc=source->lease(source->owner);
+        if(!rc&&got)rc=PNNEST_CONFLICT;}
+    if(!rc)finish(&hash,c->digest);
+    return rc;
+}
+int pnnest_cm24_read_digest(struct pnnest_cm24_copy*c,const struct cm24_file_api*api,
+    const struct pnnest_cm24_source*source,const char*path,uint32_t bytes){
+    if(!c||!source||!source->poll||!source->lease||!path||bytes>PNNEST_MAX_FILE_BYTES||c->busy||c->faulted)return PNNEST_INVALID;
+    if(api){if(path[0]!='/'||!pnnest_path_valid(path+1)||length(path)>CM24_CANONICAL_PATH_MAX_BYTES)return PNNEST_INVALID;}
+    else if(!source->read||!pnnest_path_valid(path))return PNNEST_INVALID;
+    c->busy=1;c->descriptor=-1;
+    int rc=api?observe(c,api,source,path,bytes,2):source_hash(c,source,path,bytes);
+    if(rc==PNNEST_IO||rc==PNNEST_CORRUPT||rc==PNNEST_BUSY)c->faulted=1;
+    c->busy=0;c->result=rc;return rc;
+}
+int pnnest_cm24_compare_inbound(struct pnnest_cm24_copy*c,const struct cm24_file_api*api,
+    const struct pnnest_cm24_source*source,const char*docs,const char*name,uint32_t bytes){
+    uint32_t root,n=length(name);
+    if(!c||!api||!source||!source->read||!source->poll||!source->lease||!directory(docs,&root)||
+       !pnnest_path_valid(name)||bytes>PNNEST_MAX_FILE_BYTES||root+1+n>CM24_CANONICAL_PATH_MAX_BYTES||c->busy||c->faulted)return PNNEST_INVALID;
+    for(uint32_t i=0;i<n;i++)if(name[i]=='/')return PNNEST_INVALID;
+    copy(c->target,docs,root);if(root!=1)c->target[root++]='/';copy(c->target+root,name,n+1);
+    c->busy=1;c->descriptor=-1;int rc=source_hash(c,source,name,bytes);
+    if(!rc)rc=observe(c,api,source,c->target,bytes,1);
+    if(rc==PNNEST_IO||rc==PNNEST_CORRUPT||rc==PNNEST_BUSY)c->faulted=1;
+    c->busy=0;c->result=rc;return rc;
 }

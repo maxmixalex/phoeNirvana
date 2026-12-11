@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from si34_launcher_manifest import (ROOT, check, read_json, pinned, file_pin,
     normalized_chunks, normalized_identity, compressed_module, verify_payload,
     verify_runtime, verify_source_admission, INPUT_BASE, INPUT_END)
-from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,runtime_binding
+from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES,runtime_binding
 
 
 def inspect_source(audit_path):
@@ -38,7 +38,7 @@ def inspect_source(audit_path):
           audit['launcher_package_ready'] is False,
           'requires the explicit offline physical candidate audit')
     platform = verify_source_admission(audit)
-    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES) and
+    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES,*CM_NEST_TUPLES) and
           platform['storage_backend'] == 'original-physical' and
           platform['model_execution_authorized'] is False,
           'unsupported source tuple or execution scope')

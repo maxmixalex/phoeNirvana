@@ -228,7 +228,11 @@ acquire:
 #ifdef PNFT_TEMP_OWNER
             if(pnft_cm24_disarm(&pnsp_cm24.lease)){pnsp_cm24.result=PNSP_TEMP;pnsp_cm24_terminal();}
 #endif
-            release_and_resume();return failed(PNSP_TEMP,1);
+            /* The exclusive open made no mutation and retained no fd. Keep
+             * the existing temporary and original target intact; a later
+             * explicit Save As to a different name is still admissible.
+             * Unknown open/close/release results remain terminal below. */
+            release_and_resume();return failed(PNSP_TEMP,0);
         }
         pnsp_cm24.result=PNSP_TEMP;pnsp_cm24_terminal();
     }

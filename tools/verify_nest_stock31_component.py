@@ -33,7 +33,7 @@ patches=observer_patches(raw.read_bytes(),symbols)
 for row in patches:
  assert bytes(m.u.mem_read(row['address'],4)).hex()==row['before']
  m.u.mem_write(row['address'],bytes.fromhex(row['after']))
-source_pins=[pin(p)for p in sources+[linker,Path(__file__),S/'tools/nest_rel31_observer_patch.py',S/'src/nest/pn_nest_capacity.h',S/'src/nest/pn_nest_stock31.h',S/'src/nest/pn_nest_stock31_protocol.h',S/'src/nest/pn_nest_rel31.h',S/'src/nest/pn_nest.h']]
+source_pins=[pin(p)for p in sources+[linker,Path(__file__),S/'tools/nest_rel31_observer_patch.py',S/'src/nest/pn_nest_capacity.h',S/'src/nest/pn_nest_stock31.h',S/'src/nest/pn_nest_stock31_protocol.h',S/'src/nest/pn_nest_rel31.h',S/'src/nest/pn_nest.h',S/'src/nest/pn_nest_utf8.h']]
 r={'schema':'phoe-nest-stock31-component/2','model_only':True,'hardware':False,'source_deletion_allowed':False,'lower_barrier_qualified':False,'raw':pin(raw),'component':pin(component),'source_files':source_pins,'derived_observer_patches':patches,'command':command};seq=0;qaddr=0x1100b000
 observed=[]
 fault={'lower':None,'opens':0,'mkdirs':0}

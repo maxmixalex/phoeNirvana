@@ -34,7 +34,7 @@ static int make(void *unused,const char *path) {
 }
 static int sync(void *unused){(void)unused;++setup_sync_calls;return 0;}
 int setup_probe(const char *documents,uint32_t low_power) {
-    const struct pnnest_cm24_source guard={0,poll,lease,0,0};
+    const struct pnnest_cm24_source guard={0,poll,lease,0,0,0};
     low=low_power;setup_mkdir_calls=setup_sync_calls=setup_poll_calls=0;
     return pnnest_cm24_prepare_queue(&guard,documents,setup_path,kind,make,sync,0,&setup_created);
 }

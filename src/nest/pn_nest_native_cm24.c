@@ -8,6 +8,7 @@
 #include "pn_nest_handoff.h"
 #include "pn_nest_retained.h"
 #include "pn_nest_tree.h"
+#include "pn_nest_sha256.h"
 #include "pn_nest_rel31.h"
 #include "pn_nest_stock31_protocol.h"
 #include "pn_nest_capacity.h"
@@ -16,25 +17,50 @@
 #include "../si3_runtime/gateway.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define BUDGET 128u
+#define NATIVE_ARM __attribute__((target("arm")))
 extern int pnsg_nest_exchange(uint32_t,void *,uint32_t);
 extern volatile uint32_t pnsi_sectors;
 struct pnnest_native_report pnnest_native_cm24;
+struct pnnest_stage_report pnnest_stage_cm24;
 const uint32_t pnnest_retained_layout[3]={PNNEST_RETAINED_ADDRESS,PNNEST_RETAINED_BYTES,PNNEST_RETAINED_EPOCH};
 static struct pnnest_cm24_copy inbound;
-static struct pnnest_rel31_request input;
-static struct pnns_request output;
+/* Source and destination gateways are strictly synchronous and mutually
+ * exclusive under active_lease. Preserve needed reply fields in caller locals
+ * before the next exchange; the one existing wire buffer serves both ABIs. */
+static union {struct pnnest_rel31_request source;struct pnns_request destination;} wire;
+#define input (wire.source)
+#define output (wire.destination)
 static struct pnfs_cm24_receipt sync_receipt;
 static struct pnns_cm24_lease *active_lease;
-static uint32_t guest_cursor[0x134/4];
-static char guest_root[256],guest_pattern[256],guest_path[256],leaf[256];
+/* Enumeration closes its original cursor before any file callback. Reuse
+ * those inactive path bytes, the walker's leaf, and the synchronous wire's
+ * payload rather than keeping additional permanent buffers. */
+#define guest_cursor inbound.directory_cursor
+#define guest_path inbound.temporary
+#define leaf tree.name
+static char guest_root[PNNEST_CM24_QUEUE_BYTES],guest_pattern[256];
 static uint32_t source_bytes;
 static struct pnnest_tree tree;
-static char tree_top[256],tree_stage[256],tree_target[256],source_name[256];
-static uint32_t tree_direction,tree_serial;
+static char tree_top[256],tree_stage[256],tree_target[256];
+static const char *source_name;
+static uint32_t tree_direction,tree_serial,tree_recovery;
+static uint32_t recovery_request;
+static void (*home_notice)(void);
+static uint32_t status_visible;
 static int tree_transfer(uint32_t,const char *);
 static int guest_mkdir(const char *);
 static int setup_kind(void *,const char *,uint32_t *);
 static int capacity_gate(uint32_t,uint32_t,uint32_t,uint32_t);
+static int destination(uint32_t);
+static int joined(const char *,const char *,char *,uint32_t);
+static int poll(void *);
+static void zero(void *,uint32_t);
+static void copy(void *,const void *,uint32_t);
+static int host_phase(void *unused,uint32_t phase,const uint8_t digest[32]){
+    int rc=poll(0);if(rc)return rc;
+    zero(&output,sizeof(output));copy(output.data,digest,32);
+    return destination(phase==PNNEST_READY?(unused?PNNS_IN_RESTART_READY:PNNS_IN_READY):PNNS_IN_PUBLISHED);
+}
 static const struct pnnest_handoff *handoff(void) {
     return &((const struct pnnest_retained *)(uintptr_t)PNNEST_RETAINED_ADDRESS)->handoff;
 }
@@ -78,7 +104,7 @@ static int host_read(void *unused,const char *name,uint32_t offset,void *data,ui
     (void)unused;if(pnnest_native_cm24.source_sequence==UINT32_MAX)return PNNEST_LIMIT;
     input.operation=PNNEST_REL31_READ;input.sequence=++pnnest_native_cm24.source_sequence;
     input.cursor=0;input.offset=offset;input.bytes=n;input.expected_size=source_bytes;
-    const char *path=source_name[0]?source_name:name;
+    const char *path=source_name?source_name:name;
     copy(input.path,path,length(path)+1);
     int rc=held(0);if(rc)return rc;
     rc=pnsg_nest_exchange(7,&input,sizeof(input));if(rc)return rc;
@@ -88,7 +114,7 @@ static int host_read(void *unused,const char *name,uint32_t offset,void *data,ui
     copy(data,input.data,input.returned);*got=input.returned;return 0;
 }
 static int inbound_run(void) {
-    struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent};uint32_t cursor=0;
+    struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent,host_phase};uint32_t cursor=0;
     const char *documents=pnnest_cm24_documents();
     if(!documents||length(documents)==256)return PNNEST_UNSUPPORTED;
     for(uint32_t count=0;count<BUDGET;count++) {
@@ -109,25 +135,78 @@ static int inbound_run(void) {
             copy(leaf,input.path,length(input.path)+1);rc=tree_transfer(PNNEST_INBOUND,leaf);
             if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
             if(rc==PNNEST_UNSUPPORTED){++pnnest_native_cm24.skipped;continue;}
+            if(!rc){++pnnest_native_cm24.copied;--cursor;continue;}
             if(rc!=PNNEST_PENDING_DURABILITY)return rc;
-            ++pnnest_native_cm24.copied;++pnnest_native_cm24.pending;continue;
+            if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
+            else ++pnnest_native_cm24.copied;
+            ++pnnest_native_cm24.pending;continue;
         }
         if(input.kind!=PNNEST_REGULAR||!admitted_leaf(input.path)) {
             ++pnnest_native_cm24.skipped;continue;
         }
         if(length(handoff()->launcher_queue)+length(input.path)>=256){++pnnest_native_cm24.skipped;continue;}
-        copy(leaf,input.path,length(input.path)+1);source_bytes=input.size;source_name[0]=0;
-        rc=capacity_gate(PNNEST_INBOUND,source_bytes,1,0);if(rc)return rc;
-        rc=pnnest_cm24_copy_inbound(&inbound,&cm24_native_file_api,&source,documents,
-            leaf,source_bytes,sync_guest,0);
+        copy(leaf,input.path,length(input.path)+1);source_bytes=input.size;source_name=0;
+        rc=capacity_gate(PNNEST_INBOUND,recovery_request?0:source_bytes,recovery_request?0:1,0);if(rc)return rc;
+        zero(&output,sizeof(output));copy(output.name,leaf,length(leaf)+1);output.total=source_bytes;
+        rc=destination(PNNS_IN_PROBE);
+        uint32_t journal_phase=output.verified;
+        int recovering=rc==PNNEST_PENDING_DURABILITY&&recovery_request==PNNEST_INBOUND;
+        if(rc==PNNEST_PENDING_DURABILITY&&!recovering){++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;continue;}
+        if(recovering){++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;}
         if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
-        if(rc!=PNNEST_PENDING_DURABILITY)return rc;
-        ++pnnest_native_cm24.copied;++pnnest_native_cm24.pending;
+        if(rc&&!recovering)return rc;
+        rc=joined(documents,leaf,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+        int recopy=0;
+        if(recovering){
+            uint32_t kind=0;rc=setup_kind(0,guest_path,&kind);
+            if(rc==PNNEST_ABSENT&&journal_phase>=1&&journal_phase<=2){
+                rc=capacity_gate(PNNEST_INBOUND,source_bytes,1,0);recopy=!rc;
+            }else if(rc==PNNEST_ABSENT||(!rc&&kind!=PNNEST_REGULAR))rc=PNNEST_CONFLICT;
+        }
+        else rc=guest_absent(0,guest_path);
+        if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
+        if(rc)return rc;
+        rc=poll(0);if(rc)return rc;
+        zero(&output,sizeof(output));copy(output.name,leaf,length(leaf)+1);output.total=source_bytes;
+        output.offset=(uint32_t)recopy;
+        rc=destination(recovering?PNNS_IN_REOPEN:PNNS_IN_BEGIN);
+        if(rc==PNNEST_PENDING_DURABILITY){if(!recovering){++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;}continue;}
+        if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
+        if(rc)return rc;
+        source.owner=(void *)(uintptr_t)recopy;
+        if(recovering&&!recopy){
+            rc=pnnest_cm24_compare_inbound(&inbound,&cm24_native_file_api,&source,documents,leaf,source_bytes);
+            if(!rc)rc=sync_guest(0);
+            if(!rc)rc=poll(0);
+            if(!rc){zero(&output,sizeof(output));copy(output.data,inbound.digest,32);rc=destination(PNNS_IN_ADOPT);}
+        }else{
+            for(uint32_t attempt=0;attempt<16;attempt++){
+                rc=pnnest_cm24_copy_inbound(&inbound,&cm24_native_file_api,&source,documents,
+                    leaf,source_bytes,sync_guest,0);
+                if(!recopy||rc!=PNNEST_CONFLICT||inbound.stage!=1)break;
+            }
+        }
+        if(!rc)rc=poll(0);
+        if(!rc){zero(&output,sizeof(output));copy(output.data,inbound.digest,32);rc=destination(PNNS_IN_REMOVE);}
+        if(!rc){
+            if(recovering){--pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;}
+            ++pnnest_native_cm24.copied;++pnnest_native_cm24.moved;--cursor;continue;
+        }
+        if(rc==PNNEST_CONFLICT||rc==PNNEST_LOW_BATTERY||rc==PNNEST_CANCELLED){
+            zero(&output,sizeof(output));int cancel=destination(PNNS_IN_CANCEL);
+            if(cancel!=PNNEST_PENDING_DURABILITY)return cancel?cancel:PNNEST_CORRUPT;
+            if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
+        }
+        return rc;
     }
     return PNNEST_LIMIT;
 }
-void pnnest_cm24_directory_event(uint32_t kind,int32_t status) {
-    if(!pnnest_native_cm24.active||pnnest_native_cm24.direction!=PNNEST_OUTBOUND)return;
+NATIVE_ARM void pnnest_cm24_directory_event(uint32_t kind,int32_t status) {
+    /* Pending inbound recovery must enumerate the complete published guest
+     * tree as well. The same original lower observer is authoritative for
+     * this readonly scan; a wrapper's -3024 alone is never EOF. */
+    if(!pnnest_native_cm24.active||
+       (pnnest_native_cm24.direction!=PNNEST_OUTBOUND&&tree_recovery!=3))return;
     if(held(0))return;
     ++pnnest_native_cm24.lower_calls;
     pnnest_native_cm24.lower_status=kind==pnnest_native_cm24.lower_expected?status:PNNEST_CORRUPT;
@@ -181,7 +260,10 @@ static int destination(uint32_t operation) {
     int rc=held(0);if(rc)return rc;
     rc=pnsg_nest_exchange(8,&output,sizeof(output));if(rc)return rc;
     rc=held(0);if(rc)return rc;
-    if(output.source_delete_allowed)return PNNEST_CORRUPT;
+    if(output.source_delete_allowed&&
+       (output.source_delete_allowed!=1||output.state!=PNNS_COMPLETE||output.status||
+        (operation!=PNNS_VERIFY&&operation!=PNNS_TREE_PUBLISH&&operation!=PNNS_TREE_ADOPT&&operation!=PNNS_STATUS)))return PNNEST_CORRUPT;
+    if(output.status==PNNEST_NO_SPACE||output.status==PNNEST_NO_MEMORY)pnnest_native_cm24.admission_refused=1;
     return output.status;
 }
 static int cancel_destination(uint32_t operation) {
@@ -236,7 +318,7 @@ static int export_file(uint32_t bytes,const char *target_name,int in_tree) {
     int rc=poll(0);if(rc)return rc;
     /* Drain existing guest dirty cache before the resident destination guard
      * forbids container mutations. This is not a durability upgrade. */
-    if(!in_tree){rc=capacity_gate(PNNEST_OUTBOUND,bytes,1,0);if(rc)return rc;
+    if(!in_tree){rc=capacity_gate(PNNEST_OUTBOUND,recovery_request?0:bytes,recovery_request?0:1,0);if(rc)return rc;
         rc=sync_guest(0);if(rc)return rc;rc=held(0);if(rc)return rc;}
     int32_t native=api->stat(guest_path,&before);rc=held(0);if(rc)return rc;
     if(native)return PNNEST_IO;
@@ -244,7 +326,14 @@ static int export_file(uint32_t bytes,const char *target_name,int in_tree) {
     int32_t fd=api->open(guest_path,0x01u,0);rc=held(0);if(rc)return rc;
     if(fd<0)return PNNEST_IO;
     zero(&output,sizeof(output));copy(output.name,target_name,length(target_name)+1);output.total=bytes;
-    rc=destination(PNNS_BEGIN);uint32_t opened=!rc,done=0;
+    rc=destination(PNNS_BEGIN);uint32_t recovering=!rc&&output.state==PNNS_COMPARING;
+    int pending_recovery=rc==PNNEST_PENDING_DURABILITY&&recovery_request==PNNEST_OUTBOUND&&!in_tree;
+    if(rc==PNNEST_PENDING_DURABILITY&&recovery_request==PNNEST_OUTBOUND&&!in_tree){
+        ++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;
+        output.offset=output.bytes=0;output.total=bytes;copy(output.name,target_name,length(target_name)+1);
+        rc=destination(PNNS_REOPEN);recovering=!rc&&output.state==PNNS_COMPARING;
+    }
+    uint32_t opened=!rc,done=0;
     int refused_before_open=!opened&&(rc==PNNEST_NO_SPACE||rc==PNNEST_NO_MEMORY);
     while(!rc&&done<bytes) {
         rc=poll(0);if(rc)break;
@@ -278,23 +367,43 @@ static int export_file(uint32_t bytes,const char *target_name,int in_tree) {
     }
     output.offset=output.bytes=output.total=0;
     do {rc=poll(0);if(rc)break;rc=destination(PNNS_VERIFY);}while(!rc&&output.state==PNNS_VERIFYING);
-    if(!rc&&output.state!=PNNS_SEALED)rc=PNNEST_CORRUPT;
-    if(!rc)rc=destination(PNNS_PUBLISH);
+    if(!rc&&output.state!=(recovering?PNNS_COMPLETE:PNNS_SEALED))rc=PNNEST_CORRUPT;
+    if(!rc&&!recovering)rc=destination(PNNS_PUBLISH);
     while(!rc&&output.state==PNNS_PUBLISHED_VERIFY){rc=poll(0);if(rc)break;rc=destination(PNNS_VERIFY);}
-    if(output.source_delete_allowed)return PNNEST_CORRUPT;
-    if(rc==PNNEST_CANCELLED||rc==PNNEST_LOW_BATTERY) {
+    if(!rc&&output.source_delete_allowed&&!in_tree) {
+        /* The descriptor was read under this SAME uninterrupted namespace
+         * lease. No task/USB writer has run between its original identity,
+         * complete source read, host readback/barrier and this comparison.
+         * This is not a fingerprint-only deletion after a new boot. */
+        rc=sync_guest(0);if(rc)return rc;
+        rc=poll(0);if(rc)goto retained;
+        native=api->stat(guest_path,&after);rc=held(0);if(rc)return rc;
+        if(native||before.dev!=after.dev||before.ino!=after.ino||before.mode!=after.mode||
+           before.bytes!=after.bytes||before.mtime!=after.mtime||before.ctime!=after.ctime)
+            {rc=PNNEST_CONFLICT;goto retained;}
+        rc=poll(0);if(rc)goto retained;
+        native=api->unlink(guest_path);rc=held(0);if(rc)return rc;
+        if(native)return PNNEST_IO;
+        uint32_t kind=0;int absent=setup_kind(0,guest_path,&kind);
+        if(absent!=PNNEST_ABSENT)return absent?absent:PNNEST_CORRUPT;
+        rc=sync_guest(0);if(rc)return rc;
+        ++pnnest_native_cm24.moved;
+        rc=poll(0);if(rc)goto retained;
+        zero(&output,sizeof(output));rc=destination(PNNS_FINISH);
+        if(!rc&&pending_recovery){--pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;}
+        return rc;
+    }
+retained:
+    if(rc==PNNEST_CANCELLED||rc==PNNEST_LOW_BATTERY||rc==PNNEST_CONFLICT) {
         int cancel=cancel_destination(PNNS_CANCEL);if(cancel)return cancel;
     }
     return rc;
 }
 static int outbound_run(void) {
-    const char *docs=pnnest_cm24_documents();uint32_t d=length(docs);
-    if(!d||d==256||docs[0]!='/')return PNNEST_UNSUPPORTED;
-    while(d>1&&docs[d-1]=='/')--d;
-    if(d+20>=256)return PNNEST_LIMIT;
-    copy(guest_root,docs,d);copy(guest_root+d,"/phoeNirvana/nest",18);
+    int rc=pnnest_cm24_queue_path(pnnest_cm24_documents(),guest_root);
+    if(rc)return rc;
     uint32_t n=length(guest_root);
-    uint32_t queue_kind;int rc=setup_kind(0,guest_root,&queue_kind);if(rc)return rc;
+    uint32_t queue_kind;rc=setup_kind(0,guest_root,&queue_kind);if(rc)return rc;
     if(queue_kind!=PNNEST_DIRECTORY)return PNNEST_CONFLICT;
     /* The original current-drive getter and acquired lease pin mounted drive0.
      * This is the same native path conversion proven by boot recovery. */
@@ -303,12 +412,17 @@ static int outbound_run(void) {
     guest_pattern[0]='A';guest_pattern[1]=':';
     for(uint32_t i=0;i<n;i++)guest_pattern[i+2]=guest_root[i]=='/'?'\\':guest_root[i];
     copy(guest_pattern+n+2,"\\*.*",5);
-    for(uint32_t i=0;i<BUDGET;i++) {
+    for(uint32_t count=0,i=0;count<BUDGET;count++) {
         if(pnnest_native_cm24.visited>=BUDGET)return PNNEST_LIMIT;
+        /* Native capacity, attribute and sync operations reuse the bounded
+         * path buffer. Rebuild the actual queue pattern for every scan. */
+        guest_pattern[0]='A';guest_pattern[1]=':';
+        for(uint32_t k=0;k<n;k++)guest_pattern[k+2]=guest_root[k]=='/'?'\\':guest_root[k];
+        copy(guest_pattern+n+2,"\\*.*",5);
         uint32_t bytes=0,kind=0;int rc=guest_next(i,&bytes,&kind);
         if(rc==PNNEST_ABSENT)return pnnest_native_cm24.pending?PNNEST_PENDING_DURABILITY:0;
         if(rc)return rc;
-        if(dot_entry(leaf))continue;
+        if(dot_entry(leaf)){++i;continue;}
         ++pnnest_native_cm24.visited;
         /* Both original filesystems have component evidence for strict UTF-8
          * and interior spaces. Tree transactions require separate ownership. */
@@ -318,21 +432,27 @@ static int outbound_run(void) {
             guest_pattern[0]='A';guest_pattern[1]=':';
             for(uint32_t k=0;k<n;k++)guest_pattern[k+2]=guest_root[k]=='/'?'\\':guest_root[k];
             copy(guest_pattern+n+2,"\\*.*",5);
-            if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
-            if(rc==PNNEST_UNSUPPORTED){++pnnest_native_cm24.skipped;continue;}
+            if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
+            if(rc==PNNEST_UNSUPPORTED){++pnnest_native_cm24.skipped;++i;continue;}
+            if(!rc){++pnnest_native_cm24.copied;continue;}
             if(rc!=PNNEST_PENDING_DURABILITY)return rc;
-            ++pnnest_native_cm24.copied;++pnnest_native_cm24.pending;continue;
+            if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
+            else ++pnnest_native_cm24.copied;
+            ++pnnest_native_cm24.pending;++i;continue;
         }
         if(kind!=PNNEST_REGULAR||!admitted_leaf(leaf)||bytes>PNNEST_MAX_FILE_BYTES) {
-            ++pnnest_native_cm24.skipped;continue;
+            ++pnnest_native_cm24.skipped;++i;continue;
         }
         uint32_t m=length(leaf);
         if(n+1+m>CM24_CANONICAL_PATH_MAX_BYTES)return PNNEST_LIMIT;
         copy(guest_path,guest_root,n);guest_path[n]='/';copy(guest_path+n+1,leaf,m+1);
         rc=export_file(bytes,leaf,0);
-        if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
+        if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
+        if(!rc){++pnnest_native_cm24.copied;continue;}
         if(rc!=PNNEST_PENDING_DURABILITY)return rc;
-        ++pnnest_native_cm24.copied;++pnnest_native_cm24.pending;
+        if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
+        else ++pnnest_native_cm24.copied;
+        ++pnnest_native_cm24.pending;++i;
     }
     return PNNEST_LIMIT;
 }
@@ -345,7 +465,7 @@ static int joined(const char *root,const char *relative,char *out,uint32_t limit
 static int tree_poll(void *unused){(void)unused;int rc=held(0);if(!rc)FN(void (*)(void),0x10338ee4u)();return rc;}
 static int tree_next(void *unused,const char *directory,uint32_t index,char *name,uint32_t *kind,uint32_t *bytes) {
     (void)unused;int rc=held(0);if(rc)return rc;
-    if(tree_direction==PNNEST_INBOUND) {
+    if((tree_direction==PNNEST_INBOUND)!=(tree_recovery==3)) {
         if(pnnest_native_cm24.source_sequence==UINT32_MAX)return PNNEST_LIMIT;
         zero(&input,sizeof(input));input.operation=PNNEST_REL31_LIST;
         input.sequence=++pnnest_native_cm24.source_sequence;input.cursor=index;
@@ -357,7 +477,7 @@ static int tree_next(void *unused,const char *directory,uint32_t index,char *nam
         for(uint32_t k=0;k<n;k++)if(input.path[k]!=directory[k])return PNNEST_CORRUPT;
         copy(name,input.path+n+1,m-n);*kind=input.kind;*bytes=input.size;return 0;
     }
-    rc=joined(guest_root,directory,guest_path,CM24_CANONICAL_PATH_MAX_BYTES-5);if(rc)return rc;
+    rc=joined(tree_recovery==3?pnnest_cm24_documents():guest_root,directory,guest_path,CM24_CANONICAL_PATH_MAX_BYTES-5);if(rc)return rc;
     uint32_t n=length(guest_path);guest_pattern[0]='A';guest_pattern[1]=':';
     for(uint32_t i=0;i<n;i++)guest_pattern[i+2]=guest_path[i]=='/'?'\\':guest_path[i];
     copy(guest_pattern+n+2,"\\*.*",5);
@@ -368,7 +488,7 @@ static int tree_admit(void *unused,const char *path,uint32_t kind,uint32_t bytes
     (void)unused;(void)bytes;uint32_t n=length(path),root=length(tree_top);
     if(n<=root||path[root]!='/')return PNNEST_INVALID;
     if(tree_direction==PNNEST_OUTBOUND) {
-        uint32_t host=length(handoff()->host_documents),relative=n-root-1;
+        uint32_t host=length(handoff()->launcher_queue),relative=n-root-1;
         if(host==256||host+n>=256||host+30+relative>=256)return PNNEST_LIMIT;
         if(kind==PNNEST_REGULAR) {
             uint32_t parent=relative;const char *child=tree_relative(path);
@@ -395,7 +515,7 @@ static int guest_mkdir(const char *path) {
 }
 static uint32_t setup_admitted;
 static int setup_mkdir(void *unused,const char *path){
-    (void)unused;if(!setup_admitted){int rc=capacity_gate(PNNEST_INBOUND,0,0,2);if(rc)return rc;setup_admitted=1;}
+    (void)unused;if(!setup_admitted){int rc=capacity_gate(PNNEST_INBOUND,0,0,1);if(rc)return rc;setup_admitted=1;}
     return guest_mkdir(path);
 }
 static int setup_kind(void *unused,const char *path,uint32_t *kind) {
@@ -410,7 +530,7 @@ static int setup_kind(void *unused,const char *path,uint32_t *kind) {
     return 0;
 }
 static int prepare_guest_queue(void) {
-    const struct pnnest_cm24_source guard={0,poll,held,0,0};uint32_t created=0;
+    const struct pnnest_cm24_source guard={0,poll,held,0,0,0};uint32_t created=0;
     setup_admitted=0;
     int rc=pnnest_cm24_prepare_queue(&guard,pnnest_cm24_documents(),
         guest_root,setup_kind,setup_mkdir,sync_guest,0,&created);
@@ -422,8 +542,13 @@ static int prepare_guest_queue(void) {
 static int tree_directory(void *unused,const char *path) {
     (void)unused;int rc;
     if(tree_direction==PNNEST_INBOUND) {
+        rc=poll(0);if(rc)return rc;
+        zero(&output,sizeof(output));copy(output.name,path,length(path)+1);
+        rc=destination(PNNS_IN_TREE_DIR);if(rc)return rc;
         rc=joined(tree_stage,tree_relative(path),guest_path,CM24_CANONICAL_PATH_MAX_BYTES);
-        return rc?rc:guest_mkdir(guest_path);
+        if(rc)return rc;
+        if(tree_recovery==1){uint32_t kind;rc=setup_kind(0,guest_path,&kind);return rc==PNNEST_ABSENT?PNNEST_CONFLICT:rc?rc:kind==PNNEST_DIRECTORY?0:PNNEST_CONFLICT;}
+        return guest_mkdir(guest_path);
     }
     rc=poll(0);if(rc)return rc;
     zero(&output,sizeof(output));copy(output.name,tree_relative(path),length(tree_relative(path))+1);
@@ -435,69 +560,267 @@ static int tree_file(void *unused,const char *path,uint32_t bytes) {
         rc=joined(guest_root,path,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
         rc=export_file(bytes,tree_relative(path),1);
     } else {
+        rc=poll(0);if(rc)return rc;
+        zero(&output,sizeof(output));copy(output.name,path,length(path)+1);output.total=bytes;
+        rc=destination(PNNS_IN_TREE_FILE);if(rc)return rc;
         rc=joined(tree_stage,tree_relative(path),guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+        if(tree_recovery==1){uint32_t kind;rc=setup_kind(0,guest_path,&kind);
+            if(rc)return rc==PNNEST_ABSENT?PNNEST_CONFLICT:rc;
+            if(kind!=PNNEST_REGULAR)return PNNEST_CONFLICT;}
         uint32_t n=length(guest_path),slash=n;while(slash&&guest_path[slash-1]!='/')--slash;
         if(!slash)return PNNEST_INVALID;
         copy(leaf,guest_path+slash,n-slash+1);guest_path[slash-1]=0;
-        copy(source_name,path,length(path)+1);source_bytes=bytes;
-        struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent};
-        rc=pnnest_cm24_copy_inbound(&inbound,&cm24_native_file_api,&source,
-            guest_path,leaf,bytes,sync_guest,0);
+        source_name=path;source_bytes=bytes;
+        struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent,0};
+        rc=tree_recovery==1?pnnest_cm24_compare_inbound(&inbound,&cm24_native_file_api,&source,guest_path,leaf,bytes):
+            pnnest_cm24_copy_inbound(&inbound,&cm24_native_file_api,&source,guest_path,leaf,bytes,sync_guest,0);
+        if(rc==PNNEST_PENDING_DURABILITY||(tree_recovery==1&&!rc)){
+            rc=poll(0);if(rc)return rc;
+            zero(&output,sizeof(output));copy(output.data,inbound.digest,32);
+            rc=destination(PNNS_IN_TREE_FILE_END);
+        }
     }
     return rc==PNNEST_PENDING_DURABILITY?0:rc;
 }
+static int guest_prune(const char *relative,uint32_t kind,uint32_t bytes){
+    int rc=poll(0);if(rc)return rc;
+    rc=joined(guest_root,relative,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+    uint32_t found;rc=setup_kind(0,guest_path,&found);if(rc)return rc;
+    if(found!=kind)return PNNEST_CONFLICT;
+    struct cm24_nuc_stat st;int32_t native=cm24_native_file_api.stat(guest_path,&st);
+    rc=held(0);if(rc)return rc;
+    if(native||(st.mode&0xf000)!=(kind==PNNEST_DIRECTORY?0x4000u:0x8000u)||
+       (kind==PNNEST_REGULAR&&st.bytes!=bytes))return PNNEST_CONFLICT;
+    rc=poll(0);if(rc)return rc;
+    if(kind==PNNEST_DIRECTORY){
+        if(word(0x114cc29cu+16u*4u)!=0x104cc1a4u)return PNNEST_UNSUPPORTED;
+        rc=guest_native_path(guest_path);if(rc)return rc;
+        native=FN(int32_t (*)(const char*),0x104cc1a4u)(guest_pattern);
+    }else native=cm24_native_file_api.unlink(guest_path);
+    rc=held(0);if(rc)return rc;if(native)return PNNEST_IO;
+    rc=setup_kind(0,guest_path,&found);if(rc!=PNNEST_ABSENT)return rc?rc:PNNEST_CORRUPT;
+    return sync_guest(0);
+}
+static int guest_prune_file(void*o,const char*p,uint32_t n){(void)o;return guest_prune(p,PNNEST_REGULAR,n);}
+static int guest_prune_directory(void*o,const char*p){(void)o;return guest_prune(p,PNNEST_DIRECTORY,0);}
+static int host_prune(const char*path,uint32_t kind,uint32_t bytes){
+    int rc=poll(0);if(rc)return rc;
+    zero(&output,sizeof(output));copy(output.name,path,length(path)+1);output.offset=kind;output.total=bytes;
+    return destination(PNNS_IN_TREE_DELETE);
+}
+static int host_prune_file(void*o,const char*p,uint32_t n){(void)o;return host_prune(p,1,n);}
+static int host_prune_directory(void*o,const char*p){(void)o;return host_prune(p,2,0);}
+static int tree_hash_item(void*owner,const char*path,uint32_t kind,uint32_t bytes){
+    int rc=poll(0);if(rc)return rc;
+    if(kind==PNNEST_REGULAR){
+        struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent,0};
+        if(tree_direction==PNNEST_INBOUND){
+            rc=joined(pnnest_cm24_documents(),path,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);
+            if(!rc)rc=pnnest_cm24_read_digest(&inbound,&cm24_native_file_api,&source,guest_path,bytes);
+        }else{
+            source_name=path;source_bytes=bytes;
+            rc=pnnest_cm24_read_digest(&inbound,0,&source,path,bytes);
+        }
+        if(rc)return rc;
+    }
+    uint8_t marker=(uint8_t)kind;const char*relative=tree_direction==PNNEST_INBOUND?path:tree_relative(path);
+    update(owner,&marker,1);update(owner,(const uint8_t*)relative,length(relative)+1);
+    if(kind==PNNEST_REGULAR)update(owner,inbound.digest,32);
+    return 0;
+}
+static int tree_hash_file(void*o,const char*p,uint32_t n){return tree_hash_item(o,p,1,n);}
+static int tree_hash_directory(void*o,const char*p){return tree_hash_item(o,p,2,0);}
+static int tree_verify_target(uint32_t direction,uint32_t entries,uint32_t bytes,const uint8_t expected[32]){
+    static const struct pnnest_tree_ops target={tree_next,poll,tree_admit,tree_hash_directory,tree_hash_file};
+    tree_direction=direction;
+    if(direction==PNNEST_INBOUND){
+        int rc=joined(pnnest_cm24_documents(),tree_top,tree_target,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+        uint32_t kind;rc=setup_kind(0,tree_target,&kind);
+        if(rc)return rc==PNNEST_ABSENT?PNNEST_CONFLICT:rc;
+        if(kind!=PNNEST_DIRECTORY)return PNNEST_CONFLICT;
+        copy(tree_stage,tree_target,length(tree_target)+1);
+    }
+    struct sha hash;start(&hash);tree_recovery=3;
+    int rc=pnnest_tree_walk(&tree,&target,&hash,tree_top,1);tree_recovery=1;
+    uint8_t actual[32];if(!rc)finish(&hash,actual);
+    if(!rc&&(tree.entries!=entries||tree.bytes!=bytes))rc=PNNEST_CONFLICT;
+    if(!rc)for(uint32_t i=0;i<32;i++)if(actual[i]!=expected[i]){rc=PNNEST_CONFLICT;break;}
+    return rc;
+}
 static int tree_transfer(uint32_t direction,const char *name) {
     static const struct pnnest_tree_ops ops={tree_next,tree_poll,tree_admit,tree_directory,tree_file};
+    static const struct pnnest_tree_ops prune={tree_next,poll,tree_admit,guest_prune_directory,guest_prune_file};
+    static const struct pnnest_tree_ops host_prune_ops={tree_next,poll,tree_admit,host_prune_directory,host_prune_file};
     if(!admitted_leaf(name)||tree_serial==UINT32_MAX)return PNNEST_LIMIT;
-    copy(tree_top,name,length(name)+1);tree_direction=direction;source_name[0]=0;
-    if(direction==PNNEST_INBOUND) {
-        const char *docs=pnnest_cm24_documents();int rc=joined(docs,tree_top,tree_target,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
-        char temporary[25]=".pnnest-dir-00000000.tmp";static const char hex[]="0123456789abcdef";
-        ++tree_serial;for(uint32_t i=0;i<8;i++)temporary[12+i]=hex[(tree_serial>>(28-4*i))&15];
-        rc=joined(docs,temporary,tree_stage,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+    copy(tree_top,name,length(name)+1);tree_direction=direction;tree_recovery=0;source_name=0;
+    struct cm24_nuc_stat source_before,source_after;
+    if(direction==PNNEST_OUTBOUND){
+        int rc=joined(guest_root,tree_top,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+        int32_t native=cm24_native_file_api.stat(guest_path,&source_before);rc=held(0);if(rc)return rc;
+        if(native||(source_before.mode&0xf000u)!=0x4000u)return PNNEST_CONFLICT;
+    }else{
+        int rc=joined(pnnest_cm24_documents(),tree_top,tree_target,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+        copy(tree_stage,tree_target,length(tree_target)+1);
     }
     int rc=pnnest_tree_walk(&tree,&ops,0,tree_top,0);if(rc)return rc;
     if(pnnest_native_cm24.visited>BUDGET||tree.entries-1>BUDGET-pnnest_native_cm24.visited)return PNNEST_LIMIT;
     pnnest_native_cm24.visited+=tree.entries-1;
-    uint8_t inventory[32];copy(inventory,tree.inventory,32);uint32_t entries=tree.entries;
+    uint8_t inventory[32],published_digest[32];copy(inventory,tree.inventory,32);
+    uint32_t entries=tree.entries,bytes=tree.bytes,files=tree.files,dirs=tree.directories,published=0;
     rc=poll(0);if(rc)return rc;
-    rc=capacity_gate(direction,tree.bytes,tree.files,tree.directories);if(rc)return rc;
-    if(direction==PNNEST_INBOUND) {
-        rc=guest_absent(0,tree_target);if(rc)return rc;
-        rc=guest_mkdir(tree_stage);if(rc)return rc;
-    } else {
+    zero(&output,sizeof(output));copy(output.name,tree_top,length(tree_top)+1);output.offset=direction;
+    rc=destination(PNNS_TREE_INSPECT);
+    int recovering=rc==PNNEST_PENDING_DURABILITY;
+    if(recovering){
+        if(recovery_request!=direction)return rc;
+        ++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;
+        uint32_t phase=output.verified,oldbytes=output.total,oldentries=output.bytes,kind=output.completed;
+        copy(published_digest,output.data,32);
+        if(direction==PNNEST_INBOUND){rc=setup_kind(0,tree_target,&kind);if(rc==PNNEST_ABSENT){rc=0;kind=0;}}
+        else rc=0;
+        if(rc)return rc;
+        if(kind==PNNEST_DIRECTORY&&phase>=2){
+            /* Full destination inventory and bytes must match the immutable
+             * intent. A remaining source subset alone cannot prove this. */
+            rc=tree_verify_target(direction,oldentries,oldbytes,published_digest);
+            if(rc)return rc;
+        }else if(!kind&&phase>=1&&phase<=2&&entries==oldentries&&bytes==oldbytes)tree_recovery=2;
+        else return PNNEST_CONFLICT;
+    }else if(rc)return rc;
+    rc=capacity_gate(direction,tree_recovery==1?0:bytes,tree_recovery==1?0:files,tree_recovery==1?0:dirs);if(rc)return rc;
+    if(direction==PNNEST_INBOUND){
+        if(tree_recovery!=1){
+            rc=guest_absent(0,tree_target);if(rc)return rc;
+        }
+        zero(&output,sizeof(output));copy(output.name,tree_top,length(tree_top)+1);
+        output.total=bytes;output.offset=entries;output.bytes=tree_recovery==2;
+        rc=destination(recovering?PNNS_IN_TREE_REOPEN:PNNS_IN_TREE_BEGIN);if(rc)return rc;
+        if(tree_recovery!=1){
+            for(uint32_t attempt=0;;attempt++){
+                char temporary[25]=".pnnest-dir-00000000.tmp";static const char hex[]="0123456789abcdef";
+                if(tree_serial==UINT32_MAX)return PNNEST_LIMIT;
+                ++tree_serial;for(uint32_t i=0;i<8;i++)temporary[12+i]=hex[(tree_serial>>(28-4*i))&15];
+                rc=joined(pnnest_cm24_documents(),temporary,tree_stage,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+                rc=guest_mkdir(tree_stage);if(!rc)break;
+                if(rc!=PNNEST_CONFLICT||!recovering||attempt==15)return rc;
+            }
+        }
+    }else{
         rc=sync_guest(0);if(rc)return rc;rc=held(0);if(rc)return rc;
         zero(&output,sizeof(output));copy(output.name,tree_top,length(tree_top)+1);
-        output.total=entries-1;output.offset=tree.bytes;output.bytes=tree.files;
-        rc=destination(PNNS_TREE_BEGIN);if(rc)return admission_result(rc);
+        output.total=entries-1;output.offset=bytes;output.bytes=files;
+        rc=destination(recovering?PNNS_TREE_REOPEN:PNNS_TREE_BEGIN);if(rc)return admission_result(rc);
     }
     rc=pnnest_tree_walk(&tree,&ops,0,tree_top,1);
     if(!rc)for(uint32_t i=0;i<32;i++)if(inventory[i]!=tree.inventory[i]){rc=PNNEST_CONFLICT;break;}
     if(!rc&&entries!=tree.entries)rc=PNNEST_CONFLICT;
     if(!rc)rc=poll(0);
-    if(direction==PNNEST_OUTBOUND) {
-        zero(&output,sizeof(output));
-        if(rc) {
-            if(rc==PNNEST_CANCELLED||rc==PNNEST_LOW_BATTERY||rc==PNNEST_CONFLICT||rc==PNNEST_UNSUPPORTED||rc==PNNEST_LIMIT||
-               (pnnest_native_cm24.admission_refused&&(rc==PNNEST_NO_SPACE||rc==PNNEST_NO_MEMORY))) {
-                int cancelled=cancel_destination(PNNS_TREE_CANCEL);
-                if(cancelled)return cancelled;
-            }
-            return rc;
+    if(rc)goto retained_tree;
+    zero(&output,sizeof(output));
+    if(tree_recovery==1)copy(output.data,published_digest,32);
+    if(direction==PNNEST_OUTBOUND){
+        rc=destination(tree_recovery==1?PNNS_TREE_ADOPT:PNNS_TREE_PUBLISH);
+        published=output.state==PNNS_COMPLETE;
+        if(!rc&&!output.source_delete_allowed)rc=PNNEST_PENDING_DURABILITY;
+    }else{
+        rc=destination(PNNS_IN_TREE_READY);
+        if(!rc&&tree_recovery!=1){
+            copy(published_digest,output.data,32);rc=poll(0);
+            if(!rc)rc=guest_absent(0,tree_target);
+            if(!rc){int32_t native=cm24_native_file_api.rename(tree_stage,tree_target);rc=held(0);
+                if(!rc&&native){int32_t*error=cm24_native_file_api.errno_addr();rc=error&&*error==17?PNNEST_CONFLICT:PNNEST_IO;}}
+            if(!rc)rc=sync_guest(0);
+            if(!rc)rc=poll(0);
+            if(!rc){zero(&output,sizeof(output));copy(output.data,published_digest,32);rc=destination(PNNS_IN_TREE_PUBLISHED);}
         }
-        rc=destination(PNNS_TREE_PUBLISH);
-        if(rc==PNNEST_CONFLICT) {
-            zero(&output,sizeof(output));int cancelled=cancel_destination(PNNS_TREE_CANCEL);
-            if(cancelled)return cancelled;
-        }
-        return rc;
     }
-    if(rc)return rc;
-    int32_t native=cm24_native_file_api.rename(tree_stage,tree_target);
-    rc=held(0);if(rc)return rc;
-    if(native){int32_t *error=cm24_native_file_api.errno_addr();return error&&*error==17?PNNEST_CONFLICT:PNNEST_IO;}
+    if(rc)goto retained_tree;
     rc=sync_guest(0);if(rc)return rc;
-    rc=held(0);return rc?rc:PNNEST_PENDING_DURABILITY;
+    rc=pnnest_tree_walk(&tree,&ops,0,tree_top,0);
+    if(!rc&&tree.entries!=entries)rc=PNNEST_CONFLICT;
+    if(!rc)for(uint32_t i=0;i<32;i++)if(inventory[i]!=tree.inventory[i]){rc=PNNEST_CONFLICT;break;}
+    if(!rc&&direction==PNNEST_OUTBOUND){
+        rc=joined(guest_root,tree_top,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);
+        if(!rc){int32_t native=cm24_native_file_api.stat(guest_path,&source_after);rc=held(0);
+            if(!rc&&(native||source_before.dev!=source_after.dev||source_before.ino!=source_after.ino||
+               source_before.mode!=source_after.mode||source_before.mtime!=source_after.mtime||source_before.ctime!=source_after.ctime))rc=PNNEST_CONFLICT;}
+    }
+    if(!rc)rc=pnnest_tree_prune(&tree,direction==PNNEST_INBOUND?&host_prune_ops:&prune,0,tree_top);
+    if(!rc){zero(&output,sizeof(output));rc=poll(0);if(!rc)rc=destination(direction==PNNEST_INBOUND?PNNS_IN_TREE_FINISH:PNNS_FINISH);}
+    if(!rc){
+        ++pnnest_native_cm24.moved;
+        if(recovering){--pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;}
+        return 0;
+    }
+retained_tree:
+    if(rc==PNNEST_LOW_BATTERY||rc==PNNEST_CANCELLED||rc==PNNEST_CONFLICT||rc==PNNEST_UNSUPPORTED||rc==PNNEST_LIMIT||
+       (pnnest_native_cm24.admission_refused&&(rc==PNNEST_NO_SPACE||rc==PNNEST_NO_MEMORY))){
+        zero(&output,sizeof(output));
+        int cancelled=direction==PNNEST_INBOUND?destination(PNNS_IN_CANCEL):
+            cancel_destination(published?PNNS_CANCEL:PNNS_TREE_CANCEL);
+        if(direction==PNNEST_INBOUND&&cancelled==PNNEST_PENDING_DURABILITY)cancelled=0;
+        if(cancelled)return cancelled;
+    }
+    return rc;
+}
+static int pending_cleanup(uint32_t direction){
+    /* Source enumeration cannot discover an interrupted cleanup after its
+     * final source entry was removed. Inspect only private, strictly named
+     * records in the captured Launcher parent, using the same live lease. */
+    uint32_t cursor=0;
+    for(uint32_t count=0;count<PNNEST_REL31_ENUM_LIMIT;count++){
+        if(pnnest_native_cm24.source_sequence==UINT32_MAX)return PNNEST_LIMIT;
+        zero(&input,sizeof(input));input.operation=PNNEST_REL31_JOURNALS;
+        input.sequence=++pnnest_native_cm24.source_sequence;input.cursor=cursor;
+        int rc=poll(0);if(rc)return rc;
+        rc=pnsg_nest_exchange(7,&input,sizeof(input));if(rc)return rc;
+        rc=held(0);if(rc)return rc;
+        if(input.status==PNNEST_ABSENT)return pnnest_native_cm24.pending?PNNEST_PENDING_DURABILITY:0;
+        if(input.status)return input.status;
+        if(input.next_cursor<=cursor)return PNNEST_CORRUPT;
+        cursor=input.next_cursor;
+        if(length(input.path)!=80)return PNNEST_CORRUPT;
+        if(input.kind!=PNNEST_REGULAR||input.path[8]!=(char)('0'+direction)||
+           (input.path[75]!='0'&&input.path[75]!='3'))continue;
+        copy(leaf,input.path,length(input.path)+1);
+        zero(&output,sizeof(output));copy(output.name,leaf,length(leaf)+1);output.offset=direction;
+        rc=destination(PNNS_PENDING_INSPECT);
+        if(!rc||rc==PNNEST_ABSENT)continue;
+        if(rc!=PNNEST_PENDING_DURABILITY){if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++pnnest_native_cm24.pending;continue;}return rc;}
+        uint32_t kind=output.offset,bytes=output.total,entries=output.bytes,phase=output.verified;
+        if(!admitted_leaf(output.name))return PNNEST_CORRUPT;
+        uint8_t digest[32];copy(digest,output.data,32);copy(tree_top,output.name,length(output.name)+1);
+        if(direction==PNNEST_OUTBOUND){
+            rc=joined(guest_root,tree_top,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);if(rc)return rc;
+            uint32_t found;rc=setup_kind(0,guest_path,&found);
+            if(!rc)continue;
+            if(rc!=PNNEST_ABSENT)return rc;
+        }
+        ++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;pnnest_native_cm24.notice_pending=1;
+        if(recovery_request!=direction)continue;
+        if(phase<3){++pnnest_native_cm24.conflicts;continue;}
+        if(kind==PNNEST_DIRECTORY)rc=tree_verify_target(direction,entries,bytes,digest);
+        else if(kind==PNNEST_REGULAR){
+            struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent,0};
+            source_name=tree_top;source_bytes=bytes;
+            if(direction==PNNEST_INBOUND){
+                rc=joined(pnnest_cm24_documents(),tree_top,guest_path,CM24_CANONICAL_PATH_MAX_BYTES);
+                uint32_t found;if(!rc)rc=setup_kind(0,guest_path,&found);
+                if(rc==PNNEST_ABSENT||(!rc&&found!=PNNEST_REGULAR))rc=PNNEST_CONFLICT;
+                if(!rc)rc=pnnest_cm24_read_digest(&inbound,&cm24_native_file_api,&source,guest_path,bytes);
+            }else rc=pnnest_cm24_read_digest(&inbound,0,&source,tree_top,bytes);
+            if(!rc)for(uint32_t i=0;i<32;i++)if(digest[i]!=inbound.digest[i]){rc=PNNEST_CONFLICT;break;}
+        }else rc=PNNEST_CORRUPT;
+        if(!rc)rc=poll(0);
+        if(!rc){
+            zero(&output,sizeof(output));copy(output.name,tree_top,length(tree_top)+1);
+            output.offset=direction;copy(output.data,digest,32);rc=destination(PNNS_PENDING_FINISH);
+        }
+        if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
+        if(rc)return rc;
+        --pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;cursor=0;
+    }
+    return PNNEST_LIMIT;
 }
 static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
     if(pnnest_native_cm24.active)return PNNEST_BUSY;
@@ -505,29 +828,45 @@ static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
                              pnsg_config.epoch))
         return PNNEST_UNSUPPORTED;
     active_lease=lease;if(held(0)){active_lease=0;return PNNEST_BUSY;}
+#ifdef PN_NEST_SHARED_BUFFER
+    inbound.buffer=input.data;
+#endif
     pnnest_native_cm24.active=1;pnnest_native_cm24.direction=direction;
     pnnest_native_cm24.visited=pnnest_native_cm24.copied=pnnest_native_cm24.conflicts=0;
     pnnest_native_cm24.skipped=pnnest_native_cm24.pending=0;
+    pnnest_native_cm24.moved=pnnest_native_cm24.recovery_pending=0;
     pnnest_native_cm24.admission_refused=0;
     int rc=prepare_guest_queue();
     if(!rc)rc=direction==PNNEST_INBOUND?inbound_run():outbound_run();
+    if(direction==PNNEST_INBOUND&&rc&&soft_result(rc)) {
+        /* A benign stop may occur after starting a directory intent but
+         * before its first file. Drop only this lease's live pin/scope; the
+         * durable journal and every unremoved source remain for recovery. */
+        zero(&output,sizeof(output));int cancel=destination(PNNS_IN_CANCEL);
+        if(cancel!=PNNEST_PENDING_DURABILITY)rc=cancel?cancel:PNNEST_CORRUPT;
+    }
+    if(!rc||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_CONFLICT)rc=pending_cleanup(direction);
     pnnest_native_cm24.result=rc;
     if(pnnest_native_cm24.visited||(rc&&rc!=PNNEST_ABSENT))pnnest_native_cm24.notice_pending=1;
     pnnest_native_cm24.active=0;active_lease=0;return rc;
 }
-int pnnest_cm24_after_mount(struct pnns_cm24_lease *lease){return run(lease,PNNEST_INBOUND);}
-int pnnest_cm24_startup_result(int result) {
+NATIVE_ARM int pnnest_cm24_after_mount(struct pnns_cm24_lease *lease){return run(lease,PNNEST_INBOUND);}
+NATIVE_ARM int pnnest_cm24_startup_result(int result) {
     return !pnnest_native_cm24.active&&!active_lease&&
         pnnest_native_cm24.direction==PNNEST_INBOUND&&pnnest_native_cm24.result==result&&soft_result(result);
 }
-int pnnest_cm24_before_return(struct pnns_cm24_lease *lease) {
+NATIVE_ARM int pnnest_cm24_before_return(struct pnns_cm24_lease *lease) {
     active_lease=lease;int rc=held(0);active_lease=0;
     if(rc||!pnnest_native_cm24.return_ready)return PNNEST_BUSY;
     pnnest_native_cm24.return_ready=0;return 0;
 }
-static void append(uint16_t *out,uint32_t *at,const uint16_t *text) {
-    while(*text&&*at<191)out[(*at)++]=*text++;
+static void append(uint16_t*out,uint32_t*at,const uint16_t*wide,const char*ascii){
+    uint16_t c;
+    while((c=wide?*wide++:(uint8_t)*ascii++)&&*at<191)out[(*at)++]=c;
     out[*at]=0;
+}
+const uint16_t*pnnest_cm24_english(uint16_t out[192],const char*ascii){
+    uint32_t at=0;append(out,&at,0,ascii);return out;
 }
 static void number(uint16_t *out,uint32_t *at,uint32_t n) {
     uint16_t reverse[10];uint32_t count=0;
@@ -536,34 +875,143 @@ static void number(uint16_t *out,uint32_t *at,uint32_t n) {
     out[*at]=0;
 }
 static void show_status(void *parent) {
-    if(pnnest_native_cm24.active||active_lease||!pnnest_native_cm24.notice_pending)return;
+    if(pnnest_native_cm24.active||active_lease||status_visible||!pnnest_native_cm24.notice_pending)return;
     const char *language=FN(const char *(*)(void),0x10061c3cu)();
     int zh=language&&language[0]=='z'&&language[1]=='h';uint16_t body[192];uint32_t at=0;body[0]=0;
-    append(body,&at,zh?u"Nest：已复制 ":u"Nest: copied ");number(body,&at,pnnest_native_cm24.copied);
-    append(body,&at,zh?u"，冲突 ":u", conflicts ");number(body,&at,pnnest_native_cm24.conflicts);
-    append(body,&at,zh?u"，跳过 ":u", skipped ");number(body,&at,pnnest_native_cm24.skipped);
+    /* Count only completed moves; pending entries can have a durable target
+     * and a partially retained source tree. Never promise all entries remain
+     * after an explicitly recorded cleanup interruption. */
+    append(body,&at,zh?u"已移交 ":0,"Moved ");number(body,&at,pnnest_native_cm24.moved);
+    append(body,&at,zh?u"，待处理 ":0,", pending ");number(body,&at,pnnest_native_cm24.pending);
+    append(body,&at,zh?u"，冲突 ":0,", conflicts ");number(body,&at,pnnest_native_cm24.conflicts);
+    append(body,&at,zh?u"，跳过 ":0,", skipped ");number(body,&at,pnnest_native_cm24.skipped);
     if(pnnest_native_cm24.result==PNNEST_LOW_BATTERY)
-        append(body,&at,zh?u"。电量偏低或状态未知，已暂停。":u". Paused: battery is low or unverified.");
+        append(body,&at,zh?u"。电量偏低或未知，已暂停。":0,". Paused: low or unknown battery.");
     if(pnnest_native_cm24.result==PNNEST_NO_SPACE)
-        append(body,&at,zh?u"。可用空间不足，尚未开始下一项复制。":u". Insufficient space to begin the next copy.");
+        append(body,&at,zh?u"。空间不足，下一项尚未开始。":0,". Not enough space for the next item.");
     if(pnnest_native_cm24.result==PNNEST_NO_MEMORY)
-        append(body,&at,zh?u"。内存不足，尚未开始下一项复制。":u". Insufficient memory to begin the next copy.");
+        append(body,&at,zh?u"。内存不足，下一项尚未开始。":0,". Not enough memory for the next item.");
     if(pnnest_native_cm24.setup_result==PNNEST_CONFLICT)
-        append(body,&at,zh?u"。Nest 文件夹名称被其他类型项目占用。":u". A Nest folder name is occupied by another item type.");
+        append(body,&at,zh?u"。nest 名称已被非文件夹项目占用。":0,". The nest name is occupied by a non-folder item.");
+    else if(pnnest_native_cm24.result==PNNEST_IO)
+        append(body,&at,zh?u"。读写错误，已停止。":0,". Read/write error; transfer stopped.");
+    else if(pnnest_native_cm24.result==PNNEST_CORRUPT)
+        append(body,&at,zh?u"。内容校验失败，已停止。":0,". Content verification failed; transfer stopped.");
+    else if(pnnest_native_cm24.result==PNNEST_LIMIT)
+        append(body,&at,zh?u"。项目或路径超出限制。":0,". Queue or path limit reached.");
     else if(pnnest_native_cm24.result<0&&pnnest_native_cm24.result!=PNNEST_CONFLICT&&pnnest_native_cm24.result!=PNNEST_LIMIT)
-        append(body,&at,zh?u"。传输未完成。":u". Transfer stopped.");
-    append(body,&at,zh?u" 所有源文件均保留。复制尚未证明断电持久性。":u" All source files are kept. Power-loss durability is unverified.");
+        append(body,&at,zh?u"。传输未完成。":0,". Transfer stopped.");
+    if(pnnest_native_cm24.pending)
+        append(body,&at,zh?u" 剩余源项目和已发布副本已保留。请在设置中查看待处理文件。":0," Remaining sources and published copies are kept. Review pending files in Settings.");
     static const char id[]="DLG PHOE - Nest status";
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
+    /* Native modal dispatch is reentrant. Consume once before entering it,
+     * otherwise a nested menu rebuild can show the same notice again. */
+    pnnest_native_cm24.notice_pending=0;
+    status_visible=1;
     FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
         (parent,zh?u"Nest 传输状态":u"Nest transfer status",body,config);
-    pnnest_native_cm24.notice_pending=0;
+    status_visible=0;
+}
+/* Exact original main-loop first-UI callback.  The original initializer must
+ * finish its document/Home selection and redraw before the pending startup
+ * notice enters the modal dispatcher.  This is not called from the storage
+ * recovery hook and never retries or mutates the queue.  The builder admits
+ * only the one original callsite after the loop has set its first-UI flag. */
+NATIVE_ARM void pnnest_cm24_home_ready(void) {
+    FN(void (*)(void),0x1002e0a0u)();
+    if(!pnnest_native_cm24.active&&!active_lease&&home_notice){
+        void (*notice)(void)=home_notice;home_notice=0;notice();
+    }
+    show_status(0);
+}
+NATIVE_ARM int pnnest_cm24_set_home_notice(void (*notice)(void)){
+    uint32_t address=(uint32_t)(uintptr_t)notice;
+    if((address&3u)||address<0x116d2000u||address>=0x116d3000u||home_notice||
+       pnnest_native_cm24.active||active_lease)return PNNEST_INVALID;
+    home_notice=notice;return 0;
 }
 __attribute__((noreturn)) static void storage_stop(int result) {
     pnnest_native_cm24.result=result;
     /* An uncertain lease/storage failure cannot resume writable UI. Retain
      * receipts and the original interrupt state for the explicit stop path. */
     for(;;)FN(void (*)(void),0x10338ee4u)();
+}
+__attribute__((noinline)) static int stage_selection(const char *relative,uint32_t kind,uint32_t bytes) {
+    if(pnnest_native_cm24.active||active_lease||
+       FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
+    if(!pnnest_path_valid(relative)||(kind!=PNNEST_REGULAR&&kind!=PNNEST_DIRECTORY))
+        return PNNEST_INVALID;
+    if(!pnnest_retained_valid((const struct pnnest_retained *)(uintptr_t)PNNEST_RETAINED_ADDRESS,
+                             pnsg_config.epoch))return PNNEST_UNSUPPORTED;
+    /* Move only the selected entry, within this mounted volume. The strict
+     * relative path admission excludes nest and every descendant, so neither
+     * the queue nor one of its ancestors can become its own child. */
+    const char *name=relative;
+    for(uint32_t i=0;relative[i];i++)if(relative[i]=='/')name=relative+i+1;
+    int rc=joined(pnnest_cm24_documents(),relative,tree_stage,CM24_CANONICAL_PATH_MAX_BYTES);
+    if(!rc)rc=pnnest_cm24_queue_path(pnnest_cm24_documents(),guest_root);
+    if(!rc)rc=joined(guest_root,name,tree_target,CM24_CANONICAL_PATH_MAX_BYTES);
+    if(rc)return rc;
+    struct pnlog_cm24_receipt logger={0};struct pnns_cm24_lease lease={0};
+    rc=pnlog_cm24_pause(&logger);if(rc)storage_stop(rc);
+    rc=pnns_cm24_acquire(&lease);if(rc)storage_stop(rc);
+    active_lease=&lease;pnnest_native_cm24.active=1;
+    pnnest_native_cm24.admission_refused=0;
+    ++pnnest_stage_cm24.attempts;pnnest_stage_cm24.renamed=0;
+    pnnest_stage_cm24.kind=kind;pnnest_stage_cm24.bytes=bytes;
+    const struct cm24_file_api *api=&cm24_native_file_api;
+    struct cm24_nuc_stat before,after;uint32_t found=0;
+    rc=poll(0);
+    if(!rc)rc=setup_kind(0,tree_stage,&found);
+    if(rc==PNNEST_ABSENT||(!rc&&found!=kind))rc=PNNEST_CONFLICT;
+    if(!rc) {
+        int32_t native=api->stat(tree_stage,&before);rc=held(0);
+        if(!rc&&native)rc=PNNEST_IO;
+        if(!rc&&((before.mode&0xf000u)!=(kind==PNNEST_DIRECTORY?0x4000u:0x8000u)||
+           (kind==PNNEST_REGULAR&&before.bytes!=bytes)))rc=PNNEST_CONFLICT;
+    }
+    /* Metadata admission retains the same reserve used for directory setup.
+     * This does not allocate a second payload or alter the stock clipboard. */
+    if(!rc)rc=capacity_gate(PNNEST_INBOUND,0,1,1);
+    if(!rc)rc=prepare_guest_queue();
+    if(!rc)rc=guest_absent(0,tree_target);
+    if(!rc)rc=sync_guest(0);
+    if(!rc)rc=poll(0);
+    if(!rc) {
+        /* Exact original rename is no-replace. The preflight is an error
+         * distinction, not a substitute for its collision protection. */
+        int32_t native=api->rename(tree_stage,tree_target);rc=held(0);
+        if(!rc&&native) {
+            int32_t *error=api->errno_addr();
+            rc=error&&*error==17?PNNEST_CONFLICT:PNNEST_IO;
+        }
+        if(!rc)pnnest_stage_cm24.renamed=1;
+    }
+    if(!rc)rc=sync_guest(0);
+    if(!rc)rc=setup_kind(0,tree_target,&found);
+    if(!rc&&found!=kind)rc=PNNEST_CORRUPT;
+    if(!rc) {
+        int32_t native=api->stat(tree_target,&after);rc=held(0);
+        if(!rc&&(native||before.dev!=after.dev||before.mode!=after.mode||
+           (kind==PNNEST_REGULAR&&before.bytes!=after.bytes)))rc=PNNEST_CORRUPT;
+    }
+    if(!rc) {
+        int absent=setup_kind(0,tree_stage,&found);
+        rc=absent==PNNEST_ABSENT?0:absent?absent:PNNEST_CORRUPT;
+    }
+    pnnest_stage_cm24.result=rc;
+    if(pnnest_stage_cm24.renamed&&rc)storage_stop(rc);
+    if(!soft_result(rc))storage_stop(rc);
+    pnnest_native_cm24.active=0;active_lease=0;
+    int release=pnns_cm24_release(&lease);if(release)storage_stop(release);
+    release=pnlog_cm24_resume(&logger);if(release)storage_stop(release);
+    /* An acknowledged original-service move is not electrical durability
+     * qualification and grants no permission to remove cross-volume sources. */
+    return rc;
+}
+NATIVE_ARM int pnnest_cm24_stage_selection(const char*relative,uint32_t kind,uint32_t bytes){
+    return stage_selection(relative,kind,bytes);
 }
 static int confirm_return_without_transfer(void *parent) {
     if(pnnest_native_cm24.active||active_lease)return 0;
@@ -573,12 +1021,11 @@ static int confirm_return_without_transfer(void *parent) {
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
     uint16_t body[192];uint32_t at=0;body[0]=0;
     if(pnnest_native_cm24.result==PNNEST_LOW_BATTERY)
-        append(body,&at,zh?u"电量偏低或状态未知。":u"Battery is low or unverified. ");
+        append(body,&at,zh?u"电量偏低或状态未知。":0,"Battery is low or unverified. ");
     else if(pnnest_native_cm24.result==PNNEST_NO_SPACE)
-        append(body,&at,zh?u"可用空间不足。":u"Insufficient storage space. ");
-    else append(body,&at,zh?u"可用内存不足。":u"Insufficient memory. ");
-    append(body,&at,zh?u"确定：保留 Nest 队列并继续返回原厂系统。取消：留在当前系统。所有源文件均保留。":
-        u"OK: keep the Nest queue and return to the original system. Cancel: stay in this system. All sources are kept.");
+        append(body,&at,zh?u"可用空间不足。":0,"Insufficient storage space. ");
+    else append(body,&at,zh?u"可用内存不足。":0,"Insufficient memory. ");
+    append(body,&at,zh?u"确定：保留 Nest 队列并继续返回原厂系统。取消：留在当前系统。所有源文件均保留。":0,"OK: keep the Nest queue and return to the original system. Cancel: stay in this system. All sources are kept.");
     int rc=FN(int32_t (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041044u)
         (parent,zh?u"Nest 传输已暂停":u"Nest transfer paused",body,config);
     pnnest_native_cm24.return_choice=rc;pnnest_native_cm24.notice_pending=0;
@@ -610,8 +1057,30 @@ static int paused_transfer(uint32_t direction) {
     release=pnlog_cm24_resume(&logger);if(release)storage_stop(release);
     return rc;
 }
-int pnnest_cm24_startup_transfer(void){return paused_transfer(PNNEST_INBOUND);}
-static int return_transfer(void *parent) {
+NATIVE_ARM int pnnest_cm24_startup_transfer(void){return paused_transfer(PNNEST_INBOUND);}
+__attribute__((noinline)) static void review_pending(void *parent){
+    if(status_visible)return;
+    if(pnnest_native_cm24.recovery_pending&&!pnnest_native_cm24.active&&!active_lease&&
+       !FN(uint32_t (*)(void),0x1004b704u)()){
+        const char*language=FN(const char*(*)(void),0x10061c3cu)();
+        int zh=language&&language[0]=='z'&&language[1]=='h';
+        static const char id[]="DLG PHOE - Resume Nest files";
+        const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
+        uint16_t english[192];
+        int choice=FN(int32_t(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),0x10041044u)
+            (parent,zh?u"继续待处理队列":u"Resume pending queues",
+             zh?u"确定：完整核对目标及当前源文件或文件夹。未发布的副本将重复制；确认持久化后移交当前源。取消：保留队列。":
+                pnnest_cm24_english(english,"OK: fully verify the target and current source files or folders. Restart unpublished copies; move the current source only after durable verification. Cancel: keep the queue."),config);
+        if(choice==0x13ef){
+            recovery_request=pnnest_native_cm24.direction;
+            (void)paused_transfer(recovery_request);recovery_request=0;
+        }
+    }
+    /* Opening Settings must not recreate an acknowledged transfer notice.
+     * A new transfer/setup result owns the flag; pending consent stays above. */
+    show_status(parent);
+}
+__attribute__((noinline)) static int return_transfer(void *parent) {
     pnnest_native_cm24.return_ready=0;
     /* The caller has completed the original unsaved-document pipeline. */
     if(FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
@@ -628,11 +1097,13 @@ static int return_transfer(void *parent) {
 }
 /* Fixed entry lets the existing small lifecycle modules import one exact
  * reviewed ABI while this module owns its separately bounded code/data. */
-__attribute__((used,section(".text.pnnest_native_entry")))
-int pnnest_native_entry(void *context,uint32_t direction) {
+__attribute__((noinline)) static int native_entry(void *context,uint32_t direction) {
     if(direction==PNNEST_INBOUND)return pnnest_cm24_after_mount(context);
     if(direction==PNNEST_OUTBOUND)return pnnest_cm24_before_return(context);
     if(direction==3)return return_transfer(context);
-    if(direction==4){retry_queue_setup();show_status(context);return 0;}
+    if(direction==4){retry_queue_setup();review_pending(context);return 0;}
     return PNNEST_INVALID;
 }
+
+__attribute__((used,section(".text.pnnest_native_entry")))
+NATIVE_ARM int pnnest_native_entry(void*context,uint32_t direction){return native_entry(context,direction);}

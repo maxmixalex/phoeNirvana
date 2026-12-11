@@ -4,7 +4,8 @@
 Three exact normal-call hooks: successful POSIX startup boundary and two REL
 directory status observers. This never changes authentication or installation.
 An uncertain recovery outcome stops before publishing filesystem readiness;
-native error UI and whole-system crash qualification are explicitly pending.
+An optional exactly paired display module can show an owned-frame error;
+whole-system crash qualification remains explicitly pending.
 """
 import argparse,io,json,shutil,struct,subprocess
 from pathlib import Path
@@ -32,6 +33,7 @@ DOCUMENTS_SITE=(0x1002f6f0,0x1002e1bc,'pnbr_cm24_nest_before_ui')
 DOCUMENTS_GUARDS=((0x1002eb70,0x1002ec3c),(0x1030218c,0x103021a4),
                   (0x10022c1c,0x10022c4c),(0x10022244,0x100222dc),
                   (0x100adb9c,0x100adcd8),(0x1002e1bc,0x1002e1ec))
+PENDING_NOTICE_GUARDS=((0x10041648,0x10041680),(0x10061c3c,0x10061c64))
 
 def elf_data(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -48,6 +50,7 @@ def elf_data(path):
     check(elf['e_entry']==symbols['pnbr_cm24_startup'],'startup entry differs')
     hooks=['pnbr_cm24_startup','pnbr_cm24_find_first_lower','pnbr_cm24_find_next_lower','pnbr_cm24_terminal']
     if 'pnbr_cm24_nest_before_ui'in symbols:hooks.append('pnbr_cm24_nest_before_ui')
+    if 'pnbr_cm24_pending_notice'in symbols:hooks.append('pnbr_cm24_pending_notice')
     for name in hooks:
         a=symbols[name];check(a%4==0 and any(x['flags']==5 and x['address']<=a<x['address']+x['bytes']for x in loads),'startup hook outside RX')
     return bytes(blob),symbols,loads
@@ -74,11 +77,20 @@ def load_module(path):
     m=json.loads(Path(path).read_text())
     check(m['schema']=='si34-native-boot-recovery-build/1' and m['experimental']is True and
           m['physical_execution_allowed']is False and m['whole_system_qualified']is False and
-          m['native_error_UI_implemented']is False,'startup experimental scope')
+          m['native_error_UI_implemented']is bool(m.get('boot_display_module')),'startup experimental scope')
     for spec in (m['elf'],m['pages'],m['original'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'changed startup input')
     sm,_,ss=load_save(m['save_module']['path'])
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires actual native queue/temp-owner save module')
     blob,symbols,loads=elf_data(m['elf']['path']);raw=Path(m['original']['path']).read_bytes()
+    pending='pnbr_cm24_pending_notice'in symbols
+    check(pending==bool(m.get('pending_save_notice_implemented')),'undeclared pending-save notice')
+    if pending:
+        check(m.get('pending_save_strategy')=='preserve-unpublished-temporary-and-notify-v1' and
+              m.get('adapter_instruction_set')=='ARM native hooks; Thumb-1 internal helpers' and
+              m.get('pending_save_automatically_published')is False and
+              m.get('pending_save_automatically_deleted')is False and
+              blob[symbols['pnbr_pending_save_mode']-START:symbols['pnbr_pending_save_mode']-START+4]==struct.pack('<I',1),
+              'pending-save preservation contract differs')
     if m.get('nest_post_documents'):
         check(m.get('walker_instruction_set')=='Thumb-1 ARM926 interworking' and
               symbols['pnbr_walk_root']&1 and 'pnbr_cm24_nest_before_ui'in symbols,
@@ -93,6 +105,9 @@ def load_module(path):
     check(sha(raw)==RAW_SHA and blob==Path(m['pages']['path']).read_bytes(),'startup original or ELF differs')
     check(m['symbols']==symbols and m['loads']==loads and m['patches']==patches(raw,symbols),'startup metadata differs')
     imports={n:ss[n]for n in IMPORTS}
+    if m.get('boot_display_module'):
+        check(pin(m['boot_display_module']['path'])==m['boot_display_module'],'startup error display pin changed')
+        imports.update(display_import(m['boot_display_module']['path']))
     if m.get('nest_module'):
         from build_si34_nest import load_module as load_nest
         check(pin(m['nest_module']['path'])==m['nest_module'],'startup Nest pin changed')
@@ -108,9 +123,29 @@ def load_module(path):
             check(nm.get('startup_uses_logger_pause')is True,'startup requires acknowledged logger pause')
             imports['pnnest_cm24_startup_transfer']=ns['pnnest_cm24_startup_transfer']
         if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
+        if pending:
+            address=ns.get('pnnest_cm24_set_home_notice',0)
+            check(address%4==0 and any(x['flags']==5 and x['address']<=address<x['address']+x['bytes'] for x in nm['loads']),
+                  'pending-save callback setter is outside exact Nest ARM RX')
+            imports['pnnest_cm24_set_home_notice']=address
     check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
     check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
     return m,blob,symbols
+
+def display_import(path):
+    from build_si34_boot_display import load_module as load_display
+    dm,_,ds=load_display(path)
+    check(dm.get('startup_error_display') is True and
+          dm.get('error_display_contract')=='owned-frame-only-no-write-after-Home-v1' and
+          dm['original']['sha256']==RAW_SHA and ds['pnna_error']%4==0,
+          'exact native error display contract required')
+    return {'pnna_error':ds['pnna_error']}
+
+def display_binding(image,m):
+    if not m.get('boot_display_module'):return
+    from build_si34_boot_display import load_module as load_display
+    dm,blob,_=load_display(m['boot_display_module']['path']);off=dm['module_start']-BASE
+    check(image[off:off+len(blob)]==blob,'startup error display actual module bytes differ')
 
 def shared_binding(image,save_path):
     sm,blob,ss=load_save(save_path);a=sm['module_start']-BASE
@@ -127,6 +162,8 @@ def apply_module(image,original,path,used_end,reserved_end,save_path):
     for lo,hi in GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'startup prerequisite code differs')
     if m.get('nest_post_documents'):
         for lo,hi in DOCUMENTS_GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'Documents initializer code differs')
+    if m.get('pending_save_notice_implemented'):
+        for lo,hi in PENDING_NOTICE_GUARDS:check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],'pending-save native UI entry differs')
     for p in m['patches']:
         a=p['address']-BASE;before=bytes.fromhex(p['before']);check(image[a:a+len(before)]==before,'startup hook occupied')
     for p in m['patches']:
@@ -134,14 +171,16 @@ def apply_module(image,original,path,used_end,reserved_end,save_path):
     image[START-BASE:end-BASE]=blob
     return dict(id='native-boot-recovery-cm24-v1',physical_start=START,bytes=len(blob),manifest=pin(path),
         pages=m['pages'],symbols=symbols,patches=m['patches'],mapping='native-common-TTBR-identity',
-        private_mapping=False,whole_system_qualified=False,native_error_UI_implemented=False)
+        private_mapping=False,whole_system_qualified=False,native_error_UI_implemented=m['native_error_UI_implemented'])
 
 def verify_module(row,image,used_end,reserved_end,save_path):
     check(row['id']=='native-boot-recovery-cm24-v1' and row['physical_start']==START and
           row['mapping']=='native-common-TTBR-identity' and row['private_mapping']is False and
-          row['whole_system_qualified']is False and row['native_error_UI_implemented']is False,'startup runtime scope')
+          row['whole_system_qualified']is False,'startup runtime scope')
     check(pin(row['manifest']['path'])==row['manifest'],'startup manifest changed')
     m,blob,symbols=load_module(row['manifest']['path']);end=START+len(blob)
+    check(row['native_error_UI_implemented'] is m['native_error_UI_implemented'],'startup error display declaration differs')
+    display_binding(image,m)
     check(m['save_module']==pin(save_path) and row['pages']==m['pages'] and row['symbols']==symbols and row['patches']==m['patches'],'startup runtime binding')
     shared_binding(image,save_path)
     check(row['bytes']==len(blob) and used_end<=START<end<=reserved_end and
@@ -155,6 +194,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('raw','save-module','output'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--nest-module',type=Path,help='exact source-retaining Nest module; requires matched 0x700 launcher context')
+    p.add_argument('--boot-display-module',type=Path,help='exact owned-frame fatal-error display; no automatic return or storage writes')
     p.add_argument('--compiler',type=Path,default=Path('arm-none-eabi-gcc'));a=p.parse_args()
     sm,_,ss=load_save(a.save_module);raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24')
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires native queue and temp owner')
@@ -171,6 +211,7 @@ def main():
         check((original['bytes'],original['sha256'])==(current['bytes'],current['sha256']),'shared struct ABI header differs: '+n)
     compiler=Path(shutil.which(str(a.compiler))or a.compiler).resolve(strict=True);elf=out/'boot-recovery.elf'
     imports={n:ss[n]for n in IMPORTS}
+    if a.boot_display_module:imports.update(display_import(a.boot_display_module))
     if a.nest_module:
         from build_si34_nest import load_module as load_nest
         nm,_,ns=load_nest(a.nest_module)
@@ -179,19 +220,25 @@ def main():
         check(nm.get('startup_uses_logger_pause')is True,'new startup requires acknowledged logger pause')
         imports['pnnest_cm24_startup_transfer']=ns['pnnest_cm24_startup_transfer']
         if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
-    cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
+        address=ns.get('pnnest_cm24_set_home_notice',0)
+        check(address%4==0 and any(x['flags']==5 and x['address']<=address<x['address']+x['bytes'] for x in nm['loads']),
+              'Nest lacks the exact ARM one-shot Home notice setter')
+        imports['pnnest_cm24_set_home_notice']=address
+    cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-mthumb'if a.nest_module else'-marm','-mthumb-interwork','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
          '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
          '-I'+str(saved/'src/save_service'),'-I'+str(saved/'src/lifecycle'),
          '-Wl,-T,'+str(saved/'src/save_service/cm24_boot_recover.ld')]
     if a.nest_module:cmd+=['-DPN_NEST_RUNTIME','-I'+str(saved/'src/nest')]
+    if a.boot_display_module:cmd+=['-DPN_BOOT_ERROR_DISPLAY']
     if a.nest_module and nm.get('native_capacity_preflight'):cmd+=['-DPN_NEST_CAPACITY']
     cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
     walker=None;walk_command=None
     if a.nest_module:
-        # Only the portable project traversal uses Thumb-1. Native OS call
-        # wrappers stay ARM; the linker provides AAPCS interworking. This
-        # preserves the exact one-page RX/two-page module and retained slot.
+        # Portable traversal and internal adapters use Thumb-1. Exact original
+        # hook entries and the Home callback are explicitly ARM in their C
+        # definitions; the linker supplies ARM926 AAPCS interworking. Keep
+        # the same one-page RX/two-page module and retained slot.
         walker=out/'boot-walk-thumb.o'
         walk_command=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-mthumb','-mthumb-interwork',
             '-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto',
@@ -210,12 +257,18 @@ def main():
         single_native_directory_iterator=True,exact_lower_EOF_required=True,documents_global_required=False,
         explicit_A_paths=True,native_path_max_canonical_bytes=253,
         original_native_watchdog_feed=True,watchdog_CONTROL_modified=False,
-        uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,native_error_UI_implemented=False)
+        uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,
+        native_error_UI_implemented=bool(a.boot_display_module))
+    if a.boot_display_module:report['boot_display_module']=pin(a.boot_display_module)
     if a.nest_module:
         report['nest_module']=pin(a.nest_module)
         report.update(nest_post_documents=True,walker_instruction_set='Thumb-1 ARM926 interworking',
                       walker_object=pin(walker),walker_command=walk_command,
-                      nest_after_logger_start=True,recovery_before_ready_bit2=True)
+                      nest_after_logger_start=True,recovery_before_ready_bit2=True,
+                      adapter_instruction_set='ARM native hooks; Thumb-1 internal helpers',
+                      pending_save_notice_implemented=True,
+                      pending_save_strategy='preserve-unpublished-temporary-and-notify-v1',
+                      pending_save_automatically_published=False,pending_save_automatically_deleted=False)
         check(nm.get('retained_handoff'),'new Boot build requires retained Nest ABI')
         report['retained_handoff']=retained_slot(elf)
     manifest=out/'boot-recovery.json';manifest.write_text(json.dumps(report,indent=2)+'\n')

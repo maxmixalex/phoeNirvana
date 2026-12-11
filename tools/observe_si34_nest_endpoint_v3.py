@@ -200,12 +200,18 @@ def inspect_memory(data,runtime_path):
         'api lease owner epoch busy state last_sequence serial total written verified fd native_status close_attempted'.split(),('fd','native_status'))
     source_root=m.resident(ri.object('pnr_nest_source',1892)+36,256)
     destination_root=m.resident(ri.object('pnr_nest_destination',2672)+56,256)
+    queue_policy=ri.elf.get_section_by_name('.symtab').get_symbol_by_name('pnr_nest_destination_queue')or[]
+    if queue_policy:
+        require(struct.unpack('<I',m.resident(ri.object('pnr_nest_destination_queue',4),4))[0]==1,
+                'unknown resident destination root policy')
+    expected_destination=raw[16:272]if queue_policy else raw[272:528]
     header_valid=header==(0x414e4e50,1,authority['epoch'],528)
     host=dict(authority_header_valid=header_valid,roots_legal=roots_legal,
         source_enabled=bool(header_valid and roots_legal and source['api']==ri.object('api.0',32)and
             source['epoch']==authority['epoch']and source_root==raw[16:272]),
         destination_enabled=bool(header_valid and roots_legal and destination['api']==ri.object('api.0',48)and
-            destination['epoch']==authority['epoch']and destination_root==raw[272:528]),
+            destination['epoch']==authority['epoch']and destination_root==expected_destination),
+        destination_root_policy='launcher_queue'if queue_policy else 'historical_host_documents',
         queue_path=queue if roots_legal else None,
         source={k:v for k,v in source.items()if k not in('api','lease','owner')},
         destination={k:v for k,v in destination.items()if k not in('api','lease','owner')})
@@ -224,7 +230,7 @@ def inspect_memory(data,runtime_path):
     # Setup can stop after the Documents root or first directory. Retrying
     # writes a shorter NUL-terminated prefix without clearing its old suffix.
     guest_queue=fixed_string(m.read(ni.object('guest_root',256),256),zero_tail=False)
-    own_queue=guest_queue.startswith('/')and guest_queue.endswith(('/phoeNirvana','/phoeNirvana/nest'))
+    own_queue=guest_queue.startswith('/')and guest_queue.endswith(('/nest','/phoeNirvana'))
     if own_queue:
         require(all(p and p not in ('.','..')and not any(ord(c)<32 or c in '\\:'for c in p)
                     for p in guest_queue[1:].split('/')),'unexpected project queue path')

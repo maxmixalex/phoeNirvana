@@ -2,6 +2,11 @@
 #define PHOE_RESIDENT31_H
 #include <stdint.h>
 #include "stock_container.h"
+#if defined(PN_RESIDENT_COMPACT)
+#define PNR_ARM_ENTRY __attribute__((target("arm")))
+#else
+#define PNR_ARM_ENTRY
+#endif
 #if defined(PN_RESIDENT_FORMAT3)
 #include "resident_format3.h"
 #endif
@@ -11,7 +16,13 @@
  * is supplied by this logical-media research implementation. */
 #define PNR_MAGIC 0x33524e50u
 #define PNR_VERSION 1u
+#if defined(PN_RESIDENT_NEST) && defined(PNR_PHYSICAL31)
+/* One page of this resident-only arena backs the completed-cleanup code.
+ * The fixed388-page capsule and1852KiB total reservation do not grow. */
+#define PNR_HEAP_BYTES (764u * 1024u)
+#else
 #define PNR_HEAP_BYTES (768u * 1024u)
+#endif
 #define PNR_LOCKS 128u
 #define PNR_SEMAPHORE_MAX 128u
 #define PNR_SHARED_LO 0x11538000u
@@ -65,30 +76,30 @@ extern struct pnsc_context pnr_container;
 #endif
 extern uint8_t pnr_lower_buffer[PNSC_BUFFER_BYTES];
 
-int32_t pnr_service_entry(struct pnr_request *);
-int32_t pnr_initialize(void);
+PNR_ARM_ENTRY int32_t pnr_service_entry(struct pnr_request *);
+PNR_ARM_ENTRY int32_t pnr_initialize(void);
 /* Initialization/testing entry. A loaded capsule has one lifecycle only;
  * reset is rejected after initialization or while allocations/locks are live. */
-int32_t pnr_runtime_reset(void);
+PNR_ARM_ENTRY int32_t pnr_runtime_reset(void);
 /* Read-only full bounded heap and lock-accounting consistency check.
  * A cache semaphore token can remain owned until its native VBF destructor.
  * This does not prove quiescence or reset a loaded capsule. */
-int pnr_runtime_consistent(void);
-void *pnr_allocate(uint32_t);
-void pnr_free(void *);
-int32_t pnr_os_allocate(uint32_t, void **, uint32_t);
-int32_t pnr_lock_create(void *, const char *, uint32_t);
-int32_t pnr_lock_destroy(void *);
-int32_t pnr_lock_acquire(void *);
-int32_t pnr_lock_release(void *);
-int32_t pnr_diagnostic(const char *);
-int32_t pnr_deny(void);
-uint32_t pnr_lower_read(uint32_t, uint32_t, uint32_t, void *);
-uint32_t pnr_lower_write(uint32_t, uint32_t, uint32_t, const void *);
-int32_t pnr_lower_discard(uint32_t, uint32_t, uint32_t);
-int32_t pnr_lower_sync(void *);
+PNR_ARM_ENTRY int pnr_runtime_consistent(void);
+PNR_ARM_ENTRY void *pnr_allocate(uint32_t);
+PNR_ARM_ENTRY void pnr_free(void *);
+PNR_ARM_ENTRY int32_t pnr_os_allocate(uint32_t, void **, uint32_t);
+PNR_ARM_ENTRY int32_t pnr_lock_create(void *, const char *, uint32_t);
+PNR_ARM_ENTRY int32_t pnr_lock_destroy(void *);
+PNR_ARM_ENTRY int32_t pnr_lock_acquire(void *);
+PNR_ARM_ENTRY int32_t pnr_lock_release(void *);
+PNR_ARM_ENTRY int32_t pnr_diagnostic(const char *);
+PNR_ARM_ENTRY int32_t pnr_deny(void);
+PNR_ARM_ENTRY uint32_t pnr_lower_read(uint32_t, uint32_t, uint32_t, void *);
+PNR_ARM_ENTRY uint32_t pnr_lower_write(uint32_t, uint32_t, uint32_t, const void *);
+PNR_ARM_ENTRY int32_t pnr_lower_discard(uint32_t, uint32_t, uint32_t);
+PNR_ARM_ENTRY int32_t pnr_lower_sync(void *);
 /* Explicit model transport boundary, never an ARM file/heap/lock emulator.
  * r0 operation(1read/2write/3sync), r1 LBA, r2 count<=4, r3 exact bounce.
  * Return 0 only after the whole bounded operation completes. */
-int32_t pnr_model_transport(uint32_t, uint32_t, uint32_t, void *);
+PNR_ARM_ENTRY int32_t pnr_model_transport(uint32_t, uint32_t, uint32_t, void *);
 #endif

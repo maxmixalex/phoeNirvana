@@ -10,18 +10,30 @@ import subprocess
 from elftools.elf.elffile import ELFFile
 from si34_cm24_return import pin, check, sha, RAW_SHA
 from build_si34_save_publish import load_module as load_save
+from si34_cm24_save_guard import branch
 
 ROOT=Path(__file__).resolve().parents[1]
 BASE,START,END=0x10000000,0x116fe000,0x11706000
 RESERVED_END=0x1170b000
 ID='native-nest-cm24-v1'
+HOME_SITE,HOME_CALLEE=0x10300920,0x1002e0a0
+HOME_GUARDS=((0x10300780,0x10300940),(0x1002e0a0,0x1002e13c))
+MENU_SITE,MENU_CALLEE=0x105fc6d0,0x105fc460
+MENU_GUARDS=((0x105fc460,0x105fc6f4),)
+# Only portable project code uses Thumb-1. Exact native callbacks, entry and
+# original-service veneers stay ARM, inside the unchanged 32 KiB reservation.
+LEGACY_THUMB_SOURCES={'src/nest/'+n for n in (
+ 'pn_nest_path.c','pn_nest_handoff.c','pn_nest_retained.c','pn_nest_tree.c','pn_nest_capacity.c',
+ 'pn_nest_cm24.c')}
+THUMB_SOURCES=LEGACY_THUMB_SOURCES|{'src/nest/pn_nest_native_cm24.c','src/nest/pn_nest_ui_cm24.c',
+    'src/nest/pn_nest_sha256.c','legacy/CM24/source/boot/compressed/memory.c','src/power/cm24_native_battery.c'}
 IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
          'pnns_cm24_acquire','pnns_cm24_release','pnlog_cm24_pause','pnlog_cm24_resume')
-SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h',
+SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h','pn_nest_sha256.c','pn_nest_utf8.h',
  'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_retained.c','pn_nest_retained.h','pn_nest_cm24.c','pn_nest_cm24.h',
  'pn_nest_tree.c','pn_nest_tree.h',
  'pn_nest_capacity.c','pn_nest_capacity.h',
- 'pn_nest_native_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
+ 'pn_nest_native_cm24.c','pn_nest_ui_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
  'pn_nest_rel31.h','pn_nest_stock31_protocol.h')]+[
  'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
  'src/save_service/cm24_namespace.h','src/lifecycle/cm24_fs_sync.h','src/lifecycle/cm24_log_pause.h',
@@ -73,9 +85,26 @@ def elf_data(path):
     check(elf['e_entry']==symbols['pnnest_native_entry']==START and START<symbols['__pnnest_end']<=END,'Nest entry/limit')
     lifecycle=['pnnest_cm24_after_mount','pnnest_cm24_before_return','pnnest_cm24_directory_event','pnnest_tree_walk']
     if 'pnnest_cm24_startup_transfer'in symbols:lifecycle.append('pnnest_cm24_startup_transfer')
+    if 'pnnest_cm24_home_ready'in symbols:lifecycle.append('pnnest_cm24_home_ready')
+    if 'pnnest_cm24_context_menu'in symbols:lifecycle+=['pnnest_cm24_context_menu','pnnest_cm24_move_activate','pnnest_cm24_stage_selection']
     for name in lifecycle:
         a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
     return bytes(data),symbols,loads
+
+def home_notice_patch(symbols):
+    if 'pnnest_cm24_home_ready' not in symbols:return None
+    check(not(symbols['pnnest_cm24_home_ready']&3),'Nest native Home wrapper must be ARM')
+    return dict(address=HOME_SITE,before=branch(HOME_SITE,HOME_CALLEE,True).hex(),
+                after=branch(HOME_SITE,symbols['pnnest_cm24_home_ready'],True).hex(),
+                reason='original-first-UI-initializer-then-one-shot-Nest-notice')
+
+def browser_move_patch(symbols):
+    if 'pnnest_cm24_context_menu' not in symbols:return None
+    for name in ('pnnest_cm24_context_menu','pnnest_cm24_move_activate','pnnest_cm24_stage_selection'):
+        check(not(symbols[name]&3),'Nest native browser entry must be ARM')
+    return dict(address=MENU_SITE,before=branch(MENU_SITE,MENU_CALLEE,True).hex(),
+                after=branch(MENU_SITE,symbols['pnnest_cm24_context_menu'],True).hex(),
+                reason='original-browser-menu-then-same-volume-Move-to-Nest')
 
 def retained_layout(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -93,14 +122,34 @@ def load_module(path):
     check(type(capacity) is bool,'Nest capacity declaration differs')
     check(type(m.get('native_battery_adapter')) is bool and m['battery_reader_qualified'] is False and
           m['unknown_battery_refuses_queue'] is True,'Nest battery qualification/scope differs')
+    session=m.get('session_durability_consumer',False)
+    recopy=m.get('pending_recopy_files_implemented',False)
+    check(type(recopy)is bool and type(session)is bool and (not recopy or session) and
+          m.get('required_resident_nest_commit_protocol',2 if session else 0)==
+          (3 if recopy else 2 if session else 0),
+          'Nest session durability binding differs')
     check(m['schema']=='si34-native-nest-build/1' and m['physical_execution_allowed'] is False and
-          m['source_delete_allowed'] is False and m['lower_barrier'] is False and
+          m['source_delete_allowed'] is session and m['lower_barrier'] is False and
           m['native_crash_recovery_implemented'] is False and m['boot_context_bytes']==0x700 and
           m['native_tree_support'] is True and m['tree_entries']==128 and m['tree_depth']==8,
           'Nest scope/ABI differs')
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
     data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
+    check(m.get('home_notice_patch')==home_notice_patch(symbols),
+          'Nest first-UI notice hook declaration differs')
+    check(m.get('browser_move_patch')==browser_move_patch(symbols),
+          'Nest browser move hook declaration differs')
+    if m.get('instruction_sets'):
+        declared={str(Path(x['path']).relative_to(Path(m['elf']['path']).parent/'source'))
+                  for x in m['sources'] if x['path'].endswith('.c')}
+        selected_thumb=(THUMB_SOURCES if m.get('shared_sha256') else
+                        LEGACY_THUMB_SOURCES|{'src/nest/pn_nest_native_cm24.c'}) if session else LEGACY_THUMB_SOURCES
+        check(m['instruction_sets']=={n:'thumb1' if n in selected_thumb else 'arm' for n in declared},
+              'Nest bounded instruction set declaration differs')
+        for obj in m['objects']:check(pin(obj['path'])==obj,'Nest compile object changed')
+        check(symbols['pnnest_tree_walk']&1 and not(symbols['pnnest_native_entry']&3),
+              'Nest ARM/Thumb entry interworking differs')
     check(('pnnest_cm24_startup_transfer'in symbols)==bool(m.get('startup_uses_logger_pause')),
           'Nest startup logger-pause code/manifest declaration differs')
     check(('pnnest_retained_layout'in symbols)==bool(m.get('retained_handoff')),
@@ -139,13 +188,33 @@ def apply_module(image,original,path,used_end,reserved_end):
     check(used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,'Nest requires exact power1852 layout with separate capsule tail bank')
     check(image[START-BASE:END-BASE]==bytes([0xa7])*(END-START),'Nest overlaps existing data')
     m,data,symbols=load_module(path);check_gateway_image(image,m)
+    if m.get('home_notice_patch'):
+        for lo,hi in HOME_GUARDS:
+            check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
+                  'Nest first-UI initializer or loop code differs')
+        p=m['home_notice_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'Nest first-UI callsite occupied')
+        image[a:a+4]=bytes.fromhex(p['after'])
+    if m.get('browser_move_patch'):
+        for lo,hi in MENU_GUARDS:
+            check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
+                  'Nest original browser menu code differs')
+        p=m['browser_move_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'Nest browser menu callsite occupied')
+        image[a:a+4]=bytes.fromhex(p['after'])
     image[START-BASE:END-BASE]=data
-    return dict(id=ID,physical_start=START,bytes=END-START,entry=START,
+    row=dict(id=ID,physical_start=START,bytes=END-START,entry=START,
         manifest=pin(path),pages=m['pages'],symbols=symbols,boot_context_bytes=0x700,
         used_bytes=m['used_bytes'],bss_bytes=m['bss_bytes'],stack_usage=m['stack_usage'],
         preceding_canary=dict(start=used_end,end=START,value=0xa7),
         mapping='native-common-TTBR-identity',private_mapping=False,
-        source_delete_allowed=False,lower_barrier=False,whole_system_qualified=False)
+        source_delete_allowed=m['source_delete_allowed'],lower_barrier=False,whole_system_qualified=False)
+    if m.get('session_durability_consumer'):
+        row.update(session_durability_consumer=True,
+                   required_resident_nest_commit_protocol=m['required_resident_nest_commit_protocol'])
+    if m.get('home_notice_patch'):row['home_notice_patch']=m['home_notice_patch']
+    if m.get('browser_move_patch'):row['browser_move_patch']=m['browser_move_patch']
+    return row
 
 
 def verify_module(row,image,used_end,reserved_end):
@@ -155,11 +224,22 @@ def verify_module(row,image,used_end,reserved_end):
     m,data,s=load_module(row['manifest']['path'])
     check(pin(row['manifest']['path'])==row['manifest'] and row['pages']==m['pages'] and row['symbols']==s and
           row['used_bytes']==m['used_bytes'] and row['bss_bytes']==m['bss_bytes'] and row['stack_usage']==m['stack_usage'] and
-          row['boot_context_bytes']==0x700 and row['source_delete_allowed'] is False and row['lower_barrier'] is False and
+          row['boot_context_bytes']==0x700 and row['source_delete_allowed'] is m['source_delete_allowed'] and row['lower_barrier'] is False and
           row['whole_system_qualified'] is False and row['mapping']=='native-common-TTBR-identity' and
           row['private_mapping'] is False and row['preceding_canary']==dict(start=START,end=START,value=0xa7),
           'Nest runtime identity/scope differs')
+    check(row.get('session_durability_consumer',False)==m.get('session_durability_consumer',False) and
+          row.get('required_resident_nest_commit_protocol',0)==m.get('required_resident_nest_commit_protocol',0),
+          'Nest runtime resident commit requirement differs')
     check_gateway_image(image,m)
+    check(row.get('home_notice_patch')==m.get('home_notice_patch'),'Nest runtime notice binding differs')
+    if m.get('home_notice_patch'):
+        p=m['home_notice_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'Nest first-UI callsite differs')
+    check(row.get('browser_move_patch')==m.get('browser_move_patch'),'Nest runtime browser binding differs')
+    if m.get('browser_move_patch'):
+        p=m['browser_move_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'Nest browser menu callsite differs')
     check(image[START-BASE:END-BASE]==data,'Nest runtime bytes differ')
     return END
 
@@ -178,19 +258,35 @@ def main():
         dest=saved/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest);sources.append(pin(dest))
     shutil.copyfile(__file__,saved/Path(__file__).name);sources.append(pin(saved/Path(__file__).name))
     compiler=Path(shutil.which(str(a.compiler)) or a.compiler).resolve(strict=True);elf=out/'nest.elf'
-    cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
+    common=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-mthumb-interwork','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-ffunction-sections','-fdata-sections',
          '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
-         '-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
+         '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
+    if a.native_battery:common+=['-DPN_NEST_POWER_ADAPTER']
+    common+=['-DPN_NEST_SHA256_SHARED','-DPN_NEST_SHARED_BUFFER']
+    commands=[];objects=[];instruction_sets={};stdout=[];stderr=[]
+    for n in build_sources:
+        if not n.endswith('.c'):continue
+        obj=out/(Path(n).stem+'.o');thumb=n in THUMB_SOURCES
+        cmd=common+['-mthumb' if thumb else '-marm','-c',str(saved/n),'-o',str(obj)]
+        result=subprocess.run(cmd,cwd=out,capture_output=True,text=True)
+        stdout.append(result.stdout);stderr.append(result.stderr)
+        (out/'build.stdout').write_text(''.join(stdout));(out/'build.stderr').write_text(''.join(stderr))
+        check(result.returncode==0,'Nest compilation failed; see '+str(out/'build.stderr'))
+        commands.append(cmd);objects.append(pin(obj));instruction_sets[n]='thumb1' if thumb else 'arm'
+    cmd=common+['-marm','-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
          '-Wl,--undefined=pnnest_cm24_startup_result',
          '-Wl,--undefined=pnnest_cm24_startup_transfer',
+         '-Wl,--undefined=pnnest_cm24_home_ready',
+         '-Wl,--undefined=pnnest_cm24_set_home_notice',
+         '-Wl,--undefined=pnnest_cm24_context_menu',
          '-Wl,--undefined=pnnest_retained_layout',
-         '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld'),
-         '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
-    if a.native_battery:cmd+=['-DPN_NEST_POWER_ADAPTER']
+         '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld')]
     cmd+=['-Wl,--defsym='+n+'='+hex(v) for n,v in imports.items()]
-    cmd += [str(saved/n) for n in build_sources if n.endswith('.c')]+['-lgcc','-o',str(elf)]
-    result=subprocess.run(cmd,cwd=out,capture_output=True,text=True);(out/'build.stdout').write_text(result.stdout);(out/'build.stderr').write_text(result.stderr)
+    cmd += [x['path'] for x in objects]+['-lgcc','-o',str(elf)]
+    result=subprocess.run(cmd,cwd=out,capture_output=True,text=True)
+    stdout.append(result.stdout);stderr.append(result.stderr)
+    (out/'build.stdout').write_text(''.join(stdout));(out/'build.stderr').write_text(''.join(stderr))
     check(result.returncode==0,'Nest compilation failed; see '+str(out/'build.stderr'))
     data,s,loads=elf_data(elf);pages=out/'nest.pages.bin';pages.write_bytes(data)
     stack=[]
@@ -203,14 +299,23 @@ def main():
     check(stack,'Nest retained compiler frames absent')
     m=dict(schema='si34-native-nest-build/1',elf=pin(elf),pages=pin(pages),gateway_elf=pin(a.gateway_elf),save_module=pin(a.save_module),
         sources=sources,imports=imports,gateway_binding=g,symbols=s,loads=loads,command=cmd,
+        compile_commands=commands,objects=objects,instruction_sets=instruction_sets,
         module_start=START,module_bytes=END-START,reserved_end=END,used_bytes=s['__pnnest_end']-START,
         bss_bytes=s['__pnnest_bss_end']-s['__pnnest_bss_start'],stack_usage=stack,
         stack_note='Per-function compiler frames for retained ELF symbols only; native/imported call chains still require matched ARM execution/stack-canary measurement.',
-        boot_context_bytes=0x700,source_delete_allowed=False,lower_barrier=False,
+        boot_context_bytes=0x700,source_delete_allowed=True,lower_barrier=False,
+        session_durability_consumer=True,required_resident_nest_commit_protocol=3,
+        pending_recopy_files_implemented=True,
+        explicit_pending_file_recovery=True,explicit_pending_tree_recovery=True,
+        recovery_requires_new_confirmation=True,
+        shared_sha256=True,home_notice_callback_range=[0x116d2000,0x116d3000],
+        source_delete_policy='current uninterrupted native lease plus exact destination journal receipt only',
         native_crash_recovery_implemented=False,physical_execution_allowed=False,
         native_tree_support=True,tree_entries=128,tree_depth=8,
         native_capacity_preflight=True,
         startup_uses_logger_pause=True,
+        home_notice_patch=home_notice_patch(s),
+        browser_move_patch=browser_move_patch(s),
         retained_handoff=retained_layout(elf),
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)

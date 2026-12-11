@@ -1,5 +1,6 @@
 """Explicit verified offline Standard fixtures; never a runtime permit."""
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import struct
@@ -20,6 +21,8 @@ CM_POWER_EVIDENCE = {
 }
 CM_POWER_TUPLES = tuple(CM_POWER_EVIDENCE)
 CM_NEST_TUPLE = 'cm-cas-si34-standard8192-power1852-nest-offline-r1'
+CM_NEST_PROTOCOL3_TUPLE = 'cm-cas-si34-standard8192-power1852-nest-protocol3-offline-r1'
+CM_NEST_TUPLES = (CM_NEST_TUPLE, CM_NEST_PROTOCOL3_TUPLE)
 FIXED_SECTORS = (8192, 16384, 24576, 32768)
 STANDARD8192 = dict(format=3, transaction_protocol=1, sector_bytes=2048,
     sectors=8192, file_bytes=16799744, outer_sectors=59008,
@@ -53,6 +56,51 @@ def checked(record):
     require(isinstance(record,dict) and set(record)=={'path','bytes','sha256'} and
             pin(record['path'])==record, 'storage input changed')
     return Path(record['path'])
+
+
+def verified_source_copy(record, local_path):
+    """Keep a historical source pin while admitting an identical local copy.
+
+    Both files remain independently checked. The old receipt is never rewritten
+    to imply that a new path produced its original ARM evidence.
+    """
+    original = checked(record)
+    local = pin(local_path)
+    require(original.name == Path(local['path']).name and
+            all(record[key] == local[key] for key in ('bytes', 'sha256')),
+            'historical source and local copy differ')
+    return dict(original=record, local=local)
+
+
+def source_from_proof(rows, relative_path):
+    """Select one exact source role, rejecting duplicate or ambiguous rows."""
+    relative = Path(relative_path)
+    require(not relative.is_absolute() and '..' not in relative.parts and
+            isinstance(rows, list), 'exact relative proof source role required')
+    matches = [row for row in rows if isinstance(row, dict) and
+               isinstance(row.get('path'), str) and
+               Path(row['path']).parts[-len(relative.parts):] == relative.parts]
+    require(len(matches) == 1, 'unique historical proof source required')
+    verified_source_copy(matches[0], ROOT / relative)
+    return matches[0]
+
+
+def proven_source_module(record, local_path):
+    """Run the unchanged pinned verifier in its original receipt context.
+
+    Seed and oracle proofs include the producer's own source paths. Calling
+    their checked original implementation preserves those checks without
+    changing ROOT, rewriting old proofs, or treating path aliases as evidence.
+    """
+    verified_source_copy(record, local_path)
+    spec = importlib.util.spec_from_file_location(
+        '_phoe_proven_source_' + record['sha256'], record['path'])
+    require(spec is not None and spec.loader is not None,
+            'historical verifier loader unavailable')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    verified_source_copy(record, local_path)
+    return module
 
 
 def verify_binding(path, *, source_relocation=None):
@@ -184,7 +232,9 @@ def _capacity_inputs(inputs, *, source_relocation=None):
             proof['historical_reference_results_reused'] is False,
             'fresh original ARM formatting/import/reopen proof required')
     originals=proof['original_inputs'];derived=proof['derived_files']
-    builder=pin(ROOT/('tools/rebuild_si34_python_library_volume.py' if library_profile else 'tools/rebuild_si2_resource_volume.py'))
+    builder_role=('tools/rebuild_si34_python_library_volume.py' if library_profile else
+                  'tools/rebuild_si2_resource_volume.py')
+    builder=source_from_proof(originals,builder_role) if source_relocation is None else pin(ROOT/builder_role)
     if source_relocation is not None:
         source_relocation.bind(proof, inputs['logical_proof'], ROOT)
         builder=source_relocation.original_builder
@@ -209,19 +259,20 @@ def _capacity_inputs(inputs, *, source_relocation=None):
     else:
         for row in originals+derived: check_source(row)
     if library_profile:
-        require(pin(ROOT/'tools/lean/python_library_profiles.py') in originals and
-                pin(ROOT/'tools/lean/python_library_import.py') in originals and
-                pin(ROOT/'tools/si34_inner_capacity.py') in originals and
+        require(source_from_proof(originals,'tools/lean/python_library_profiles.py') in originals and
+                source_from_proof(originals,'tools/lean/python_library_import.py') in originals and
+                source_from_proof(originals,'tools/si34_inner_capacity.py') in originals and
                 proof['python_libraries']==profile['python_libraries'] and
                 proof['native_directories_and_all_five_documents_verified'] is True and
                 proof['ordinary_import_qualified'] is False,
                 'complete new library importer closure required')
         if profile['schema'] == SAMPLES_OFF_SCHEMA:
-            from lean.runtime_oracles import check_proof
-            require(pin(ROOT/'tools/lean/python_samples_off_profiles.py') in originals,
+            require(source_from_proof(originals,'tools/lean/python_samples_off_profiles.py') in originals,
                     'combined profile helper closure required')
             oracle = proof['runtime_oracle_proof']
-            check_proof(oracle)
+            oracle_source=source_from_proof(oracle['sources'],'tools/lean/runtime_oracles.py')
+            oracle_module=proven_source_module(oracle_source,ROOT/'tools/lean/runtime_oracles.py')
+            oracle_module.check_proof(oracle)
             require(oracle['experimental_empty_copy_list'] is True and
                     oracle['profile_contract'] == profile['base_resource_contract_sha256'] and
                     profile['base_profile'] in oracle['protected_inputs'], 'combined base oracle closure differs')
@@ -294,8 +345,14 @@ def _seeded_inputs(inputs, *, source_relocation=None):
                 'Python library profile does not admit historical source relocation')
     sys.path.insert(0,str(ROOT/'tools'))
     from phoedisk import VirtualDisk
-    from si34_log_seed import verify_application
     from si34_manage import inspect
+    if source_relocation is None:
+        application_header=json.loads(paths['seed_application'].read_text())
+        seed_proof=json.loads(checked(application_header['seed_proof']).read_text())
+        seed_manager=seed_proof['inputs']['manager']
+        verify_application=proven_source_module(seed_manager,ROOT/'tools/si34_log_seed.py').verify_application
+    else:
+        from si34_log_seed import verify_application
     application,source=(verify_application(paths['seed_application'], source_relocation=source_relocation)
                         if source_relocation is not None else verify_application(paths['seed_application']))
     require(application['logical_volume']==inputs['logical_volume'] and
@@ -340,14 +397,14 @@ def runtime_binding(platform, runtime):
     if platform['qualified_tuple_id']==LEGACY_TUPLE:
         require('storage_binding' not in runtime,'legacy tuple cannot silently acquire new storage')
         return None
-    expected_storage=(PYTHON_SAMPLES_OFF8192 if platform['qualified_tuple_id'] in (CM_POWER_WAKE_TUPLE,CM_NEST_TUPLE)
+    expected_storage=(PYTHON_SAMPLES_OFF8192 if platform['qualified_tuple_id'] in (CM_POWER_WAKE_TUPLE,*CM_NEST_TUPLES)
                       else STANDARD8192)
-    require(platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE) and
+    require(platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,*CM_NEST_TUPLES) and
             platform['requested']['storage']==expected_storage,'unsupported storage tuple')
-    if platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,CM_NEST_TUPLE):
+    if platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,*CM_NEST_TUPLES):
         # A structurally valid earlier adapter cannot borrow a later adapter's
         # component evidence. The catalog has already checked these exact bytes.
-        generation = CM_POWER_EVIDENCE[CM_POWER_WAKE_TUPLE if platform['qualified_tuple_id']==CM_NEST_TUPLE
+        generation = CM_POWER_EVIDENCE[CM_POWER_WAKE_TUPLE if platform['qualified_tuple_id'] in CM_NEST_TUPLES
                                        else platform['qualified_tuple_id']]
         evidence_path=ROOT/f'evidence/si34-cm-power-functional/{generation}/MODULE.json'
         evidence=[p for p in platform.get('evidence_files',[]) if Path(p['path'])==evidence_path]
@@ -357,11 +414,23 @@ def runtime_binding(platform, runtime):
         actual=pin(checked(modules[0]['manifest']))
         require(all(actual[k]==evidence[0][k] for k in ('bytes','sha256')),
                 'CM power runtime differs from the catalog component evidence')
-    if platform['qualified_tuple_id']==CM_NEST_TUPLE:
+    if platform['qualified_tuple_id'] in CM_NEST_TUPLES:
         require(runtime.get('resident_reservation_kib')==1852 and
                 runtime.get('nest_gateway') is True and 'nest_authority' in runtime and
                 sum(m.get('id')=='native-nest-cm24-v1' for m in runtime.get('native_modules',[]))==1,
                 'Nest tuple requires the complete explicit source-retaining runtime variant')
+        compact=platform['qualified_tuple_id']==CM_NEST_PROTOCOL3_TUPLE
+        heap_bytes=(764 if compact else 768)*1024
+        require(runtime.get('heap',{}).get('bytes')==heap_bytes and
+                platform['layout']['resident_heap_capacity_bytes']==heap_bytes,
+                'Nest tuple and actual resident heap profile differ')
+        if compact:
+            from si34_resident_state import check_compact_runtime_allocation
+            check_compact_runtime_allocation(runtime)
+            nest=next(m for m in runtime['native_modules'] if m.get('id')=='native-nest-cm24-v1')
+            module=json.loads(checked(nest['manifest']).read_text())
+            require(module.get('required_resident_nest_commit_protocol')==3,
+                    'protocol3 tuple requires its exact Nest consumer')
     binding=verify_binding(checked(runtime['storage_binding']))
     require(binding['storage']==platform['requested']['storage'],'runtime storage/request differs')
     return binding

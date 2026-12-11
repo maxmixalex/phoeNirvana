@@ -121,6 +121,8 @@ def main():
     for lo,hi in CODE_RANGES:selected.update(range(lo,hi,4096))
     selected.update(x['address']&~4095 for x in b['patches'])
     elf=ELFFile(io.BytesIO(elf_path.read_bytes()));initial={};permissions={};segment_records=[]
+    from si34_resident_state import allocation_layout_from_elf
+    allocation_layout=allocation_layout_from_elf(elf)
     storage=None
     if 'storage_binding' in b:
         sys.path.insert(0,str(ROOT/'host'))
@@ -187,8 +189,7 @@ def main():
         physical_flush_stats=s.get('pnr_physical31_flush_stats'),physical_flush_stats_bytes=16 if barrier_value==2 else 0,
         physical_flush_file=s.get('pnr_physical31_flush_file'),
         physical_barrier_strategy='qualified-public-file-flush-and-completion' if barrier_value==2 else 'close-unmount-and-completion',
-        heap=dict(va=s['heap'],bytes=768*1024,block_header_bytes=16,block_magic=0x314b4c42,alignment=16),
-        locks=dict(va=s['locks'],entries=128,entry_bytes=12),
+        heap=allocation_layout['heap'],locks=allocation_layout['locks'],
         retained_code_ranges=CODE_RANGES,observed_pages={k:sorted(v) for k,v in observed.items()},
         observed_device_pages=sorted(devices),complete_static_closure=False,
         profile_records=records,additional_logical_dependencies=legacy,elf_segments=segment_records,

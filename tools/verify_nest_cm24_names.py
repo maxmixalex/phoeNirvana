@@ -177,16 +177,15 @@ def exercise(u, call, state):
         setup_rows=state['queue_setup_cases']=[]
         assert mkdir('/Setup Documents')==0
         rc,counts=setup('/Setup Documents')
-        assert rc==0 and counts['setup_created']==2 and counts['setup_mkdir_calls']==2 and counts['setup_sync_calls']==1
-        made=listing('/Setup Documents/phoeNirvana')
+        assert rc==0 and counts['setup_created']==1 and counts['setup_mkdir_calls']==1 and counts['setup_sync_calls']==1
+        made=listing('/Setup Documents')
         assert len(made)==1 and made[0]['name']=='nest' and made[0]['attributes']&16
         rc,counts=setup('/Setup Documents',low=1,readonly=True)
         assert rc==0 and not counts['setup_created'] and not counts['setup_poll_calls']
-        setup_rows.append(dict(name='first install and empty repeated launch',created=2,repeat_writes=0))
-        for root,nested in (('/Setup Parent Type',False),('/Setup Leaf Type',True)):
+        setup_rows.append(dict(name='first install and empty repeated launch',created=1,repeat_writes=0))
+        for root in ('/Setup Leaf Type',):
             assert mkdir(root)==0
-            if nested:assert mkdir(root+'/phoeNirvana')==0
-            conflict=root+'/phoeNirvana'+('/nest' if nested else '')
+            conflict=root+'/nest'
             create(conflict,b'UNCHANGED TYPE CONFLICT')
             rc,counts=setup(root,readonly=True)
             assert rc==-6104 and not counts['setup_created']
@@ -197,8 +196,8 @@ def exercise(u, call, state):
         assert rc==4 and not counts['setup_created']
         assert not listing('/Setup Low')
         rc,counts=setup('/Setup Low')
-        assert rc==0 and counts['setup_created']==2
-        setup_rows.append(dict(name='low power then safe retry',refusal_writes=0,retry_created=2))
+        assert rc==0 and counts['setup_created']==1
+        setup_rows.append(dict(name='low power then safe retry',refusal_writes=0,retry_created=1))
         rc,counts=setup('/Missing Documents',readonly=True)
         assert rc==-6102 and not counts['setup_created']
         setup_rows.append(dict(name='missing Documents root',refused=True,writes=0))

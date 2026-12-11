@@ -22,6 +22,11 @@ struct pnns_api {
  int32_t (*find_close)(void *);
  int32_t (*attributes)(uint8_t *,const char *);
  int (*capacity)(const char *,uint32_t,uint32_t,uint32_t);
+ /* Optional actual resident volume-qualified public flush plus lower finish.
+  * A successful call alone never sets source_delete_allowed. */
+ int (*commit_published)(int32_t);
+ int32_t (*unlink)(const char *);
+ int (*transaction)(uint32_t,const char *,uint32_t,uint32_t,uint32_t,const uint8_t *);
 };
 struct pnns_context {
  const struct pnns_api *api;
@@ -35,13 +40,15 @@ struct pnns_context {
  CSha256 expected,actual;
  uint32_t tree_active,tree_expected,tree_completed,tree_failed,cursor_live,cursor_close_attempted;
  char tree_target[PNNS_NATIVE_PATH_BYTES],tree_stage[PNNS_NATIVE_PATH_BYTES];
+ uint32_t durable,recovery;
+ CSha256 tree_digest;
 };
 /* Current-session source-retaining destination only. This does NOT implement
  * pnnest_io's persistent object/revision/transaction or deletion contract.
  * Trusted capsule setup supplies a verified canonical native directory root,
  * ending in backslash, beneath an authorized documents directory. No guest
- * request can bind/change a root. The bound root remains canonical ASCII;
- * file names may be validated UTF-8 with interior spaces. Nested targets are
+ * request can bind/change a root. The bound root and file names use validated
+ * UTF-8 with interior spaces. Nested targets are
  * permitted only inside a newly and exclusively created current-session tree.
  * Existing directory trees are never merged or replaced.
  *
@@ -54,6 +61,9 @@ struct pnns_context {
  * Each WRITE and VERIFY handles at most 1 KiB. VERIFY first flushes and reads
  * back the same descriptor; it closes before no-replace rename. After rename,
  * VERIFY repeats exact-length SHA-256 readback from the target descriptor.
+ * A physical resident binding keeps that descriptor writable and invokes its
+ * qualified same-volume commit after post-publication readback and before
+ * checked close. Logical/unsupported bindings retain their weak behavior.
  * Completed copies return PENDING_DURABILITY, never permission to delete.
  * No unlink, arbitrary native handle, physical access or crash recovery API.
  * Uncertain I/O faults retain the file and prevent instance reuse. CANCEL

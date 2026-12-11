@@ -26,9 +26,14 @@ def rejected(m,expected=-1):
     assert len(m.transport)==before
 
 def allocator_coalesce(m):
+    from elftools.elf.elffile import ELFFile
+    import io
+    elf=ELFFile(io.BytesIO(Path(m.build['elf']['path']).read_bytes()))
+    size=next(s['st_size']for s in elf.get_section_by_name('.symtab').iter_symbols()if s.name=='heap')
+    assert size in(764*1024,768*1024)
     m.call('pnr_runtime_reset')
     m.call('pnr_allocate',0,expected=0);m.call('pnr_allocate',0xffffffff,expected=0)
-    whole=m.call('pnr_allocate',768*1024-16,expected=None);assert whole and whole%16==0
+    whole=m.call('pnr_allocate',size-16,expected=None);assert whole and whole%16==0
     m.call('pnr_allocate',1,expected=0);m.call('pnr_free',whole,expected=None)
     pointers=[m.call('pnr_allocate',n,expected=None) for n in (1,63,128,31)]
     assert all(p and p%16==0 for p in pointers) and len(set(pointers))==4

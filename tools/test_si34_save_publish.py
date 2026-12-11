@@ -251,6 +251,20 @@ def exercise(manifest,case,initial=None):
         if r.faulted:
             count=len(events);require(run()==(True,0) and len(events)==count,'sticky write failure retried native services')
     retry_result=None
+    collision_result=None
+    if case=='temp-collision':
+        require(returned and value==0 and not r.faulted and not r.busy and not r.temp_reserved and
+                r.result==-5807 and files==original and not state['serializers'],
+                'known exclusive-name collision must preserve both files and permit a different Save As')
+        first_attempt=r.attempt
+        require(run()==(True,0),'repeated Save into the pending name must still refuse publication')
+        final=receipt()
+        require(final.attempt==first_attempt+1 and not final.faulted and files==original and
+                not fds and not state['leased'] and not state['paused'] and word(DOC+16)==5 and
+                not state['serializers'] and not state['bookkeeping'],
+                'collision retry changed content, retained ownership or cleared dirty state')
+        collision_result=dict(preserved_original_and_temporary=True,second_same_name_refused=True,
+                              sticky_failure=False,different_name_GUI_SaveAs_not_inferred=True)
     if case.startswith('reserved-') or case=='overlong-native-temporary':
         require(returned and value==0 and r.result==-5801 and not r.faulted and not r.busy,
                 'reserved target must return an ordinary path error')
@@ -287,7 +301,8 @@ def exercise(manifest,case,initial=None):
         initial_names=sorted(original),final_files={p:dict(bytes=len(f['data']),hex=f['data'].hex()) for p,f in files.items()},
         service_calls=events,source_API_stack_aligned=True,dirty_value=word(DOC+16),
         instructions=ticks,fixture_state=state,open_fixture_descriptors=len(fds),
-        retained_descriptor_helpers_are_host_substitutes=retained,retry_validation=retry_result),files
+        retained_descriptor_helpers_are_host_substitutes=retained,retry_validation=retry_result,
+        collision_validation=collision_result),files
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--manifest',type=Path,required=True);p.add_argument('--output',type=Path,required=True)

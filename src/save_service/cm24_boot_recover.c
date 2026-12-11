@@ -17,10 +17,17 @@ struct pnnest_retained pnbr_nest_handoff __attribute__((section(".pnnest_handoff
 #define MAGIC 0x52424e50u
 #define NU_END (-3024)
 #define REL_END 18
+#define NATIVE_ARM __attribute__((target("arm")))
 struct pnbr_cm24_receipt pnbr_cm24;
+const uint32_t pnbr_pending_save_mode=1;
 static void zero(void *v,uint32_t n){uint8_t *p=v;while(n--)*p++=0;}
 static uint32_t word(uint32_t a){return *(volatile uint32_t *)(uintptr_t)a;}
 static uint32_t task(void){return FN(uint32_t (*)(void),0x10429b58u)();}
+/* Read the native ARM service context, independently of the portable helper's
+ * Thumb execution bit. The mode and interrupt masks remain unmodified. */
+NATIVE_ARM __attribute__((noinline)) static uint32_t native_status(void){
+    uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));return status;
+}
 static uint32_t length(const char *s){for(uint32_t n=0;n<256;n++)if(!s[n])return n;return 256;}
 static void copy(char *d,const char *s,uint32_t n){while(n--)*d++=*s++;}
 
@@ -73,7 +80,7 @@ static void lower_result(uint32_t kind,int32_t status){
     pnbr_cm24.lower_calls++;
     pnbr_cm24.lower_status=pnbr_cm24.expected_lower==kind?status:PNBR_CONTEXT;
 }
-int32_t pnbr_cm24_find_first_lower(uint32_t volume,const char *pattern,uint32_t required,uint32_t allowed,void *info){
+NATIVE_ARM int32_t pnbr_cm24_find_first_lower(uint32_t volume,const char *pattern,uint32_t required,uint32_t allowed,void *info){
     int32_t rc=FN(int32_t (*)(uint32_t,const char *,uint32_t,uint32_t,void *),0x104d3110u)
         (volume,pattern,required,allowed,info);
 #ifdef PN_NEST_RUNTIME
@@ -81,7 +88,7 @@ int32_t pnbr_cm24_find_first_lower(uint32_t volume,const char *pattern,uint32_t 
 #endif
     lower_result(1,rc);return rc;
 }
-int32_t pnbr_cm24_find_next_lower(void *info){
+NATIVE_ARM int32_t pnbr_cm24_find_next_lower(void *info){
     int32_t rc=FN(int32_t (*)(void *),0x104d325cu)(info);
 #ifdef PN_NEST_RUNTIME
     pnnest_cm24_directory_event(2,rc);
@@ -165,10 +172,14 @@ static int recover(void *unused,const char *path){
     return rc;
 }
 static const struct pnbr_api api={recover,first,next,close_cursor};
-__attribute__((noinline,noreturn)) void pnbr_cm24_terminal(void){
+NATIVE_ARM __attribute__((noinline,noreturn)) void pnbr_cm24_terminal(void){
     pnbr_cm24.stage=0xffu;uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));
     pnbr_cm24.terminal_irq_masks=status&0xc0u;
     pnbr_cm24.terminal_preemption_before=FN(int32_t (*)(uint32_t),0x103a84a0u)(8);
+#ifdef PN_BOOT_ERROR_DISPLAY
+    extern int pnna_error(uint32_t);
+    (void)pnna_error((uint32_t)pnbr_cm24.result);
+#endif
     for(;;){
         feed_watchdog();
         for(volatile uint32_t i=0;i<65536u;i++)__asm__ volatile("nop");
@@ -183,14 +194,14 @@ static void acquire_lease(void){
     pnbr_cm24.lease_status=pnns_cm24_acquire(&pnbr_cm24.lease);
     if(pnbr_cm24.lease_status){pnbr_cm24.result=PNBR_LEASE;pnbr_cm24_terminal();}
 }
-int32_t pnbr_cm24_startup(uint32_t argument){
+__attribute__((noinline)) static int32_t startup(uint32_t argument){
     if(pnbr_cm24.magic){pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();}
     zero(&pnbr_cm24,sizeof(pnbr_cm24));pnbr_cm24.magic=MAGIC;pnbr_cm24.stage=1;
     pnbr_cm24.original_init_calls=1;
     int32_t rc=FN(int32_t (*)(uint32_t),0x10493b54u)(argument);
     pnbr_cm24.original_init_status=rc;
     if(rc){pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();}
-    pnbr_cm24.task=task();uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));
+    pnbr_cm24.task=task();uint32_t status=native_status();
     pnbr_cm24.ready_bits_before=word(0x11458c18u);
     pnbr_cm24.documents_initialized=*(volatile uint8_t *)(uintptr_t)0x113cf3b4u!=0;
     pnbr_cm24.logger_backing_before=word(0x114fb63cu);
@@ -202,17 +213,46 @@ int32_t pnbr_cm24_startup(uint32_t argument){
     pnbr_cm24.stage=2;acquire_lease();
     if(pnbr_cm24.lease.open_files){pnbr_cm24.result=PNBR_LEASE;pnbr_cm24_terminal();}
     pnbr_cm24.stage=3;pnbr_cm24.active=1;
+#ifdef PN_NEST_RUNTIME
+    pnbr_cm24.result=pnbr_walk_root_pending(&api,0,&pnbr_cm24.walk,&pnbr_cm24.pending);
+    if((pnbr_cm24.result!=PNBR_OK&&pnbr_cm24.result!=PNBR_PENDING_SAVE)||
+       !pnbr_cm24.walk.finished||pnbr_cm24.walk.iterator_open||
+       pnbr_cm24.native_cursor_active||pnbr_cm24.files.open_descriptors||pnbr_cm24.files.faulted)
+        pnbr_cm24_terminal();
+#else
     pnbr_cm24.result=pnbr_walk_root(&api,0,&pnbr_cm24.walk);
     if(pnbr_cm24.result||pnbr_cm24.native_cursor_active||pnbr_cm24.files.open_descriptors)pnbr_cm24_terminal();
+#endif
     pnbr_cm24.stage=4;release_lease();
     pnbr_cm24.stage=5;pnbr_cm24.completed=1;return 0;
 }
+NATIVE_ARM int32_t pnbr_cm24_startup(uint32_t argument){return startup(argument);}
 #ifdef PN_NEST_RUNTIME
+/* The UI callback owns no storage resource and performs no file operation.
+ * The modal is only an explicit pending-save notice, never a claim that an
+ * uncommitted temporary is complete, valid, or safe to replace its target. */
+__attribute__((noinline)) static void pending_notice(void){
+    if(pnbr_cm24.magic!=MAGIC||pnbr_cm24.stage!=8||!pnbr_cm24.completed||
+       pnbr_cm24.result!=PNBR_PENDING_SAVE||!pnbr_cm24.pending.files||
+       !pnbr_cm24.pending_notice_armed||pnbr_cm24.pending_notice_shown||
+       pnbr_cm24.active||pnbr_cm24.lease.active||pnbr_cm24.native_cursor_active||
+       pnbr_cm24.files.open_descriptors)return;
+    pnbr_cm24.pending_notice_armed=0;pnbr_cm24.pending_notice_shown=1;
+    const char *language=FN(const char *(*)(void),0x10061c3cu)();
+    int zh=language&&language[0]=='z'&&language[1]=='h';
+    static const char id[]="DLG PHOE - Save";
+    const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
+    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
+        (0,zh?u"保存尚未完成":u"Unfinished save",
+         zh?u"未完成的 .pn34tmp.tns 已保留。请打开并用新名称另存为；无法打开时保留副本。":
+            u"Unfinished .pn34tmp.tns kept. Open and Save As a new name. Keep unreadable copies.",config);
+}
+NATIVE_ARM void pnbr_cm24_pending_notice(void){pending_notice();}
 /* The original startup has initialized Documents and enabled the logger.
  * Before its final file/UI control call, use the same acknowledged logger
  * pause and namespace lease as normal Return. Do not admit an unpaused log
  * backing handle or reorder any original initialization call. */
-uint32_t pnbr_cm24_nest_before_ui(uint32_t mode,uint32_t context){
+NATIVE_ARM uint32_t pnbr_cm24_nest_before_ui(uint32_t mode,uint32_t context){
     uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));
     if(pnbr_cm24.magic!=MAGIC||pnbr_cm24.stage!=5||pnbr_cm24.completed!=1||
        pnbr_cm24.active||pnbr_cm24.lease.active||task()!=pnbr_cm24.task||
@@ -230,6 +270,12 @@ uint32_t pnbr_cm24_nest_before_ui(uint32_t mode,uint32_t context){
        nest_result!=PNNEST_LIMIT&&nest_result!=PNNEST_LOW_BATTERY&&nest_result!=PNNEST_CANCELLED) {
 #endif
         pnbr_cm24.result=nest_result;pnbr_cm24_terminal();
+    }
+    if(pnbr_cm24.result==PNBR_PENDING_SAVE){
+        if(pnnest_cm24_set_home_notice(pnbr_cm24_pending_notice)){
+            pnbr_cm24.result=PNBR_CONTEXT;pnbr_cm24_terminal();
+        }
+        pnbr_cm24.pending_notice_armed=1;
     }
     pnbr_cm24.stage=8;
     return FN(uint32_t (*)(uint32_t,uint32_t),0x1002e1bcu)(mode,context);

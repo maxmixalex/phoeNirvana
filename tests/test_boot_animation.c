@@ -25,7 +25,8 @@ int main(void) {
     assert(!pnba_step(&s,2,65000,1,0,0));
     assert(!pnba_step(&s,1,65000,0,0,0)); /* Only636 ticks across the wrap. */
     assert(!memcmp(old,p,COUNT*sizeof(uint16_t)));
-    assert(pnba_step(&s,1,64000,0,0,0));
+    assert(!pnba_step(&s,1,(100u-PNBA_FRAME_TICKS+1u)&65535u,0,0,0));
+    assert(pnba_step(&s,1,(100u-PNBA_FRAME_TICKS)&65535u,0,0,0));
     for (unsigned y=0;y<240;y++) for (unsigned x=0;x<STRIDE;x++)
         if (!(y>=120 && y<127 && x>=79 && x<239)) assert(p[y*STRIDE+x]==old[y*STRIDE+x]);
     assert(pnba_step(&s,1,62000,2,UINT32_MAX/2u,UINT32_MAX));

@@ -23,8 +23,9 @@ static int name_ok(const char *s,uint32_t n){
 }
 static int fail(struct pnbr_walk *w,int result,int status){w->result=result;w->callback_status=status;return result;}
 
-int pnbr_walk_root(const struct pnbr_api *api,void *owner,struct pnbr_walk *w){
+static int walk_root(const struct pnbr_api *api,void *owner,struct pnbr_walk *w,struct pnbr_pending *pending){
     if(!api||!api->recover||!api->first||!api->next||!api->close||!w)return PNBR_ARGUMENT;
+    if(pending)zero(pending,sizeof(*pending));
     zero(w,sizeof(*w));w->path[0]='/';w->lengths[0]=1;
     uint32_t entering=1;
     for(;;){
@@ -52,6 +53,23 @@ int pnbr_walk_root(const struct pnbr_api *api,void *owner,struct pnbr_walk *w){
             else if(a&0x10u){
                 if(compare(w->entry.name,w->after)>0&&(!w->best[0]||compare(w->entry.name,w->best)<0))
                     copy(w->best,w->entry.name,n+1);
+            }else if(suffix(w->entry.name,n,PNSV_TEMP_SUFFIX,sizeof(PNSV_TEMP_SUFFIX)-1)&&pending){
+                uint32_t target=n-(sizeof(PNSV_TEMP_SUFFIX)-1),p=w->lengths[w->depth],prefix=p+(p!=1);
+                /* Only names the publisher could reserve are recoverable
+                 * candidates. Keep legacy/foreign ambiguous names fatal. */
+                if(!target||prefix+n>253u||
+                   suffix(w->entry.name,target,PNSV_TEMP_SUFFIX,sizeof(PNSV_TEMP_SUFFIX)-1)||
+                   suffix(w->entry.name,target,PNSV_BACKUP_SUFFIX,sizeof(PNSV_BACKUP_SUFFIX)-1)||
+                   (target==sizeof(PNSV_INTENT_NAME)-1&&
+                    suffix(w->entry.name,target,PNSV_INTENT_NAME,sizeof(PNSV_INTENT_NAME)-1)))
+                    {w->orphans++;return fail(w,PNBR_ORPHAN,0);}
+                if(entering){
+                    if(!pending->files){
+                        copy(pending->first,w->path,p);if(p!=1)pending->first[p]='/';
+                        copy(pending->first+prefix,w->entry.name,n+1);
+                    }
+                    pending->files++;w->orphans++;
+                }
             }else if(compare(w->entry.name,PNSV_INTENT_NAME)==0||
                      suffix(w->entry.name,n,PNSV_TEMP_SUFFIX,sizeof(PNSV_TEMP_SUFFIX)-1)||
                      suffix(w->entry.name,n,PNSV_BACKUP_SUFFIX,sizeof(PNSV_BACKUP_SUFFIX)-1)){
@@ -74,10 +92,19 @@ int pnbr_walk_root(const struct pnbr_api *api,void *owner,struct pnbr_walk *w){
             if(w->depth>w->max_depth)w->max_depth=w->depth;
             entering=1;
         }else{
-            if(!w->depth){w->finished=1;w->result=PNBR_OK;return PNBR_OK;}
+            if(!w->depth){
+                w->finished=1;w->result=pending&&pending->files?PNBR_PENDING_SAVE:PNBR_OK;return w->result;
+            }
             uint32_t parent=w->lengths[w->depth-1],prefix=parent+(parent!=1);
             uint32_t child=w->lengths[w->depth]-prefix;
             copy(w->after,w->path+prefix,child+1);w->path[parent]=0;w->depth--;entering=0;
         }
     }
+}
+int pnbr_walk_root(const struct pnbr_api *api,void *owner,struct pnbr_walk *w){
+    return walk_root(api,owner,w,0);
+}
+int pnbr_walk_root_pending(const struct pnbr_api *api,void *owner,struct pnbr_walk *w,struct pnbr_pending *pending){
+    if(!pending)return PNBR_ARGUMENT;
+    return walk_root(api,owner,w,pending);
 }

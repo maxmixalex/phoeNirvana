@@ -10,7 +10,8 @@
 #define PNBA_BAR_Y 120u
 #define PNBA_BAR_WIDTH 160u
 #define PNBA_BAR_HEIGHT 7u
-#define PNBA_FRAME_TICKS 1311u /* Our 40 ms cadence, using the 32768 Hz counter. */
+#define PNBA_FRAME_TICKS 1638u /* Our approximately 50 ms cadence at 32768 Hz. */
+#define PNBA_FRAMES 44u
 #define PNBA_OWNER_LAUNCHER 1u
 #define PNBA_OWNER_DECODER 2u
 #define PNBA_OWNER_RUNTIME 3u
@@ -31,4 +32,9 @@ int pnba_step(struct pnba_state *, uint32_t owner, uint32_t tick,
               uint32_t stage, uint32_t done, uint32_t total);
 int pnba_error(struct pnba_state *, uint32_t owner, uint32_t error);
 void pnba_release(struct pnba_state *, uint32_t owner);
+/* Shared row-local renderer for verified display owners. The caller must
+ * validate its framebuffer extent, stride and format before calling, and
+ * owns cache synchronization. Sequence is reduced to our 44-frame cycle. */
+void pnba_pulse(volatile uint16_t *, uint32_t stride, uint32_t format,
+                uint32_t sequence);
 #endif

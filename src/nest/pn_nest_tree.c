@@ -42,3 +42,36 @@ int pnnest_tree_walk(struct pnnest_tree*c,const struct pnnest_tree_ops*o,void*ow
         }
     }
 }
+int pnnest_tree_prune(struct pnnest_tree*c,const struct pnnest_tree_ops*o,void*owner,const char*root){
+    if(!c||!o||!o->next||!o->poll||!o->admit||!o->directory||!o->file||!root||!pnnest_path_valid(root))return PNNEST_INVALID;
+    uint32_t n=length(root);for(uint32_t i=0;i<n;i++)if(root[i]=='/')return PNNEST_INVALID;
+    copy(c->path,root,n+1);c->length[0]=n;c->cursor[0]=0;c->depth=0;c->entries=1;c->calls=0;
+    for(;;){
+        int rc=o->poll(owner);if(rc)return rc;
+        if(++c->calls>512)return PNNEST_LIMIT;
+        uint32_t kind=0,bytes=0;c->name[0]=0;
+        rc=o->next(owner,c->path,c->cursor[c->depth],c->name,&kind,&bytes);
+        if(rc==PNNEST_ABSENT){
+            rc=o->poll(owner);if(rc)return rc;
+            rc=o->directory(owner,c->path);if(rc)return rc;
+            if(!c->depth)return 0;
+            --c->depth;c->path[c->length[c->depth]]=0;continue;
+        }
+        if(rc)return rc;
+        if(c->name[0]=='.'&&(!c->name[1]||(c->name[1]=='.'&&!c->name[2]))){++c->cursor[c->depth];continue;}
+        if((kind!=PNNEST_REGULAR&&kind!=PNNEST_DIRECTORY)||!pnnest_path_valid(c->name)||bytes>PNNEST_MAX_FILE_BYTES)return PNNEST_CONFLICT;
+        n=length(c->name);for(uint32_t i=0;i<n;i++)if(c->name[i]=='/')return PNNEST_CORRUPT;
+        uint32_t parent=c->length[c->depth];
+        if(parent+1+n>=256||++c->entries>PNNEST_TREE_ENTRIES)return PNNEST_LIMIT;
+        c->path[parent]='/';copy(c->path+parent+1,c->name,n+1);
+        if(!pnnest_path_valid(c->path))return PNNEST_LIMIT;
+        rc=o->admit(owner,c->path,kind,bytes);if(rc)return rc;
+        if(kind==PNNEST_DIRECTORY){
+            if(c->depth+1>=PNNEST_TREE_DEPTH)return PNNEST_LIMIT;
+            ++c->depth;c->length[c->depth]=parent+1+n;c->cursor[c->depth]=0;
+        }else{
+            rc=o->poll(owner);if(rc)return rc;
+            rc=o->file(owner,c->path,bytes);if(rc)return rc;c->path[parent]=0;
+        }
+    }
+}

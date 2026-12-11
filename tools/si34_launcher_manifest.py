@@ -75,8 +75,8 @@ def verify_source_admission(audit):
           declared['inputs'] == platform['input_files'] and
           declared['declared_layout'] == platform['layout'],
           'source admission differs from current exact catalog/request/bytes')
-    from phoeplatform.storage import STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLE
-    if platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE):
+    from phoeplatform.storage import STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES
+    if platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,*CM_NEST_TUPLES):
         check(audit.get('storage_binding_code')==file_pin(ROOT/'host/phoeplatform/storage.py'),
               'storage admission source differs')
     return platform

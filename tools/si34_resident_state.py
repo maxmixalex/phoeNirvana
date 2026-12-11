@@ -3,6 +3,73 @@ import hashlib
 import struct
 
 
+def allocation_layout_from_elf(elf):
+    """Read the allocator objects, admitting only the two reviewed arenas.
+
+    The protocol3 profile exchanges one private heap page for one code page.
+    Both rounded segment ends and its native protocol marker must agree; an
+    arbitrary smaller arena cannot acquire admission from a JSON byte count.
+    """
+    table = elf.get_section_by_name('.symtab')
+    def object_symbol(name):
+        symbols = table.get_symbol_by_name(name) if table else None
+        if (not symbols or len(symbols) != 1 or
+                symbols[0]['st_info']['type'] != 'STT_OBJECT'):
+            raise ValueError('exact resident object symbol required: ' + name)
+        return symbols[0]
+    arena, locks = object_symbol('heap'), object_symbol('locks')
+    base, size = arena['st_value'], arena['st_size']
+    if size not in (768 * 1024, 764 * 1024) or base & 15:
+        raise ValueError('unreviewed resident heap arena')
+    if locks['st_size'] != 128 * 12:
+        raise ValueError('resident lock object size differs')
+    loads = [s for s in elf.iter_segments() if s['p_type'] == 'PT_LOAD' and s['p_memsz']]
+    data = [s for s in loads if s['p_flags'] == 6 and s['p_vaddr'] == 0x11000000]
+    if len(data) != 1:
+        raise ValueError('exact private data segment required')
+    end = data[0]['p_vaddr'] + data[0]['p_memsz']
+    if not (0x11000000 <= base < base + size <= end <= 0x110fb000 and
+            0x11000000 <= locks['st_value'] < locks['st_value'] + 1536 <= end and
+            (locks['st_value'] + 1536 <= base or base + size <= locks['st_value'])):
+        raise ValueError('resident allocator object extent or overlap')
+    if size == 764 * 1024:
+        code = [s for s in loads if s['p_flags'] == 5 and s['p_vaddr'] == 0x11e00000]
+        if (len(code) != 1 or (end + 4095) & ~4095 != 0x110c5000 or
+                (code[0]['p_vaddr'] + code[0]['p_memsz'] + 4095) & ~4095 != 0x11e0a000):
+            raise ValueError('protocol3 internal page exchange differs')
+        marker = object_symbol('pnr_nest_commit_protocol')
+        offset = marker['st_value'] - code[0]['p_vaddr']
+        if (marker['st_size'] != 4 or offset < 0 or offset + 4 > code[0]['p_filesz'] or
+                struct.unpack_from('<I', code[0].data(), offset)[0] != 3):
+            raise ValueError('764KiB arena requires actual protocol3 marker')
+    return dict(heap=dict(va=base, bytes=size, block_header_bytes=16,
+                         block_magic=0x314b4c42, alignment=16),
+                locks=dict(va=locks['st_value'], entries=128, entry_bytes=12))
+
+
+def check_compact_runtime_allocation(runtime):
+    """Recheck the exact pinned ELF before reading the new compact arena."""
+    import io
+    import json
+    from pathlib import Path
+    from elftools.elf.elffile import ELFFile
+    def checked(row):
+        if set(row) != {'path', 'bytes', 'sha256'}:
+            raise ValueError('exact compact allocation input pin required')
+        data = Path(row['path']).read_bytes()
+        if len(data) != row['bytes'] or hashlib.sha256(data).hexdigest() != row['sha256']:
+            raise ValueError('compact allocation input identity differs')
+        return data
+    if (runtime.get('resident_reservation_kib') != 1852 or
+            runtime.get('capsule_bytes') != 388 * 4096):
+        raise ValueError('compact allocator requires unchanged 1852KiB/388-page layout')
+    capsule = json.loads(checked(runtime['capsule']))
+    layout = allocation_layout_from_elf(ELFFile(io.BytesIO(checked(capsule['initial_elf']))))
+    if any(runtime.get(key) != value or capsule.get(key) != value
+           for key, value in layout.items()):
+        raise ValueError('compact runtime allocation differs from exact ELF')
+
+
 def walk_heap(data, base, stats):
     if not data or len(data) % 16 or base & 15:
         raise ValueError('heap arena alignment/size')
@@ -37,9 +104,11 @@ def inspect_private_state(runtime, private, service_bytes, stats):
     try:
         heap = runtime['heap']
         if (set(heap) != {'va','bytes','block_header_bytes','block_magic','alignment'} or
-                heap['bytes'] != 786432 or heap['block_header_bytes'] != 16 or
+                heap['bytes'] not in (786432, 782336) or heap['block_header_bytes'] != 16 or
                 heap['block_magic'] != 0x314b4c42 or heap['alignment'] != 16):
             raise ValueError('heap ABI metadata differs')
+        if heap['bytes'] == 782336:
+            check_compact_runtime_allocation(runtime)
         result['heap'] = walk_heap(service_bytes(heap['va'], heap['bytes']), heap['va'], stats)
         locks = runtime['locks']
         if set(locks) != {'va','entries','entry_bytes'} or locks['entries'] != 128 or locks['entry_bytes'] != 12:

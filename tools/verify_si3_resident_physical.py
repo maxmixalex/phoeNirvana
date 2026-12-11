@@ -35,6 +35,19 @@ def main():
     p.add_argument('--stage',choices=['ntm','lower','fim','fml','vbf','rel','inventory','cycle','write','fresh-read','write-direct','write-complete','write-flush'],default='ntm')
     p.add_argument('--profile-pages',action='store_true',help='requires separately built observational native model')
     p.add_argument('--qualified-file-flush',action='store_true',help='write-flush uses production native policy admission wrapper')
+    p.add_argument('--nest-publication',action='store_true',
+        help='write-flush/fresh-read only: original directory publication then qualified same-volume commit, or independent readback')
+    p.add_argument('--nest-journal',action='store_true',help='publication probe uses the native immutable session journal')
+    p.add_argument('--nest-journal-cleanup',action='store_true',help='journal probe also removes its synthetic source, commits phase4 and cleans its records')
+    p.add_argument('--nest-journal-recover',action='store_true',help='isolated component action: fresh-mount pending phase3, fully compare current objects, commit NEW authorization, then clean; fresh-read checks every authorization slot absent')
+    p.add_argument('--resident-journal-core',action='store_true',help='call exact pinned resident journal exports, preserving their ARM/Thumb addresses, instead of compiling a separate journal core')
+    p.add_argument('--nest-recovery-cut-after-authorize',action='store_true',help='stop isolated recovery after new authorization commit, with current source and target still open and source untouched; requires separate fresh-mount verification')
+    p.add_argument('--nest-readonly-anchor',action='store_true',help='recovery component opens the existing anchor readonly and never writes it; preflight barrier precedes authorization/deletion')
+    p.add_argument('--nest-volume-barrier',action='store_true',help='use the separately guarded original full-volume commit for the readonly anchor, not public writer flush')
+    p.add_argument('--resident-commit-core',action='store_true',help='bind exact resident physical/commit exports and state instead of separately compiling those project implementations')
+    p.add_argument('--nest-cleanup-cut-before-final',action='store_true',help='stop at actual post-barrier boundary with only completed phase4 retained; separate fresh mount must recover it')
+    p.add_argument('--nest-completed-recover',action='store_true',help='fresh explicit metadata-only recovery with source truly absent and full published target compared')
+    p.add_argument('--expected-prior-authorizations',type=int,default=0,help='exact known contiguous authorization slots in the pinned recovery input, 0..15; never an automatic permission')
     p.add_argument('--expected-manifest',type=Path,help='exact independent expected inventory; no missing entry filtering')
     p.add_argument('--observe-outer-capacity',action='store_true',
         help='inventory only: original mounted REL capacity query before/after readonly file hashing')
@@ -54,6 +67,25 @@ def main():
     assert pin(Path(build['profile_image']['path']))['sha256']==build['profile_image']['sha256']
     validate_inventory_wall(a.stage,a.inventory_wall_seconds,a.inventory_archived_read_budget)
     assert not a.qualified_file_flush or a.stage=='write-flush'
+    assert not a.nest_publication or a.stage in ('write-flush','fresh-read')
+    assert not(a.nest_publication and a.stage=='write-flush')or a.qualified_file_flush
+    assert not a.nest_journal or a.nest_publication
+    assert not a.nest_journal_cleanup or a.nest_journal
+    assert not a.nest_journal_recover or a.nest_journal_cleanup
+    assert not a.resident_journal_core or a.nest_journal
+    assert 0<=a.expected_prior_authorizations<16
+    assert not a.expected_prior_authorizations or(a.nest_journal_recover and a.stage=='write-flush')
+    assert not a.nest_recovery_cut_after_authorize or(a.nest_journal_recover and a.stage=='write-flush'and not a.expected_prior_authorizations)
+    assert not a.nest_readonly_anchor or(a.nest_journal_recover and a.stage=='write-flush')
+    assert not a.nest_volume_barrier or a.nest_readonly_anchor
+    assert not a.resident_commit_core or a.nest_publication
+    assert not(a.nest_cleanup_cut_before_final or a.nest_completed_recover)or(a.nest_volume_barrier and a.resident_journal_core)
+    cleanup_done=a.nest_journal_cleanup and not a.nest_recovery_cut_after_authorize
+    journal_exports={name:build['symbols']['pnnj31_'+name]for name in ('bind','begin','phase','adopt','finish')}if a.resident_journal_core else {}
+    completed_protocol=not a.resident_journal_core or 'pnnj31_inspect_completed'in build['symbols']
+    if a.nest_completed_recover:journal_exports['inspect_completed']=build['symbols']['pnnj31_inspect_completed']
+    assert not(a.nest_cleanup_cut_before_final or a.nest_completed_recover)or completed_protocol
+    assert all(0x11e00000<=pc<0x11e10000 for pc in journal_exports.values())
     assert not a.observe_outer_capacity or a.stage=='inventory'
     validate_instruction_budget(a.stage,a.inventory_large_read_budget,a.max_instructions,a.inventory_archived_read_budget)
     original=pin(a.nand);assert original['bytes']==138412032
@@ -70,8 +102,10 @@ def main():
     for pc in (0x10384d68,0x10387034,0x1038b1c4,0x1037ab2c,0x1037c2c0,0x10373f8c,
                0x103731a4,0x10371c90,0x10371d18,0x10370ebc,0x103743e8):
         offset=pc-0x10000000;before=bytes(image[offset:offset+8]);after=raw[offset:offset+8]
-        assert before!=after;image[offset:offset+8]=after
-        restorations.append(dict(address=pc,before=before.hex(),after=after.hex()))
+        if before!=after:
+            image[offset:offset+8]=after
+            restorations.append(dict(address=pc,before=before.hex(),after=after.hex()))
+        else:assert build['physical_backend'],'logical profiling replacement unexpectedly absent'
     profile=out/'probe-image.bin';profile.write_bytes(image)
     loads=[]
     elf=ELFFile(io.BytesIO(Path(build['elf']['path']).read_bytes()))
@@ -88,11 +122,30 @@ def main():
         disk_options=cfg['disk_options']
     extra_sources=[ROOT/'src/resident/physical_inventory.c'] if stage==6 else [ROOT/'src/resident/resident_physical31.c'] if stage>=7 else []
     if stage>=8:extra_sources.append(ROOT/'src/resident'/('physical_flush_probe.c' if stage==12 else 'physical_file_probe.c'))
+    if a.nest_publication:
+        extra_sources[-1]=ROOT/'src/resident'/('physical_nest_journal_probe.c' if a.nest_journal else 'physical_nest_publish_probe.c')
+        extra_sources += [ROOT/'src/nest/pn_nest_commit31.c',ROOT/'src/stock_container/pnst_rel31_flush.c',
+            ROOT/'legacy/CM24/source/boot/compressed/memory.c']
+        if a.nest_journal and not a.resident_journal_core:extra_sources += [ROOT/'src/nest/pn_nest_journal31.c',ROOT/'src/nest/pn_nest_path.c',ROOT/'legacy/CM24/source/boot/compressed/vendor/7zip/Sha256.c']
+    commit_exports={}
+    if a.resident_commit_core:
+        extra_sources=[x for x in extra_sources if x.name not in ('resident_physical31.c','pn_nest_commit31.c')]
+        commit_names=('pnr_physical31_setup','pnr_physical31_complete','pnr_physical31_sync',
+            'pnr_physical31_flush_file','pnr_physical31_rebuild','pnr_physical31_release',
+            'pnr_physical31_deny_format','pnr_physical31_stats','pnr_physical31_flush_stats',
+            'pnr_physical31_release_stats','pnr_physical31_last_controller','pnr_physical31_last_nand',
+            'pnr_physical31_barrier_kind','pnnest_commit31_file','pnnest_commit31_volume')
+        commit_exports={name:build['symbols'][name]for name in commit_names}
     linker=ROOT/'src/resident'/('physical_service_probe.ld' if stage>=7 else 'physical_probe.ld')
     source_paths=[source,linker,*extra_sources,Path(__file__)]
     if a.observe_outer_capacity:source_paths += [ROOT/'src/resident/physical_capacity.h',ROOT/'tools/si34_outer_capacity.py']
     if stage>=7:source_paths += [ROOT/'src/resident/resident_physical31.h',ROOT/'src/resident/resident31.h',
         ROOT/'src/stock_container/stock_container.h',ROOT/'src/virtual_disk/pnvb_block.h']
+    if a.nest_publication:source_paths += [ROOT/'src/nest/pn_nest_commit31.h',ROOT/'src/nest/pn_nest.h',
+        ROOT/'src/resident/resident_stock31_platform.h',ROOT/'src/stock_container/pnst_rel31_flush.h',
+        ROOT/'src/stock_container/pnst_rel31_io.h']
+    if a.nest_journal:source_paths += [ROOT/'src/nest'/name for name in
+        ('pn_nest_journal31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h','pn_nest_sha256.h','pn_nest_utf8.h')]
     source_pins=[pin(x) for x in source_paths]
     saved_source=out/'executed-source';saved_source.mkdir()
     for path in source_paths:
@@ -102,7 +155,23 @@ def main():
         '-std=c11','-ffreestanding','-fno-builtin','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
         '-I'+str(ROOT/'src/resident'),'-I'+str(ROOT/'src/stock_container'),
         '-I'+str(ROOT/'src/virtual_disk'),
+        *(['-DZ7_SFX','-I'+str(ROOT/'legacy/CM24/source/boot/compressed'),
+           '-I'+str(ROOT/'legacy/CM24/source/boot/compressed/freestanding'),
+           '-DPNR_NEST_CLEANUP='+str(int(a.nest_journal_cleanup)),
+           '-DPNR_NEST_RECOVER='+str(int(a.nest_journal_recover)),
+           '-DPNR_RESIDENT_JOURNAL='+str(int(a.resident_journal_core)),
+           '-DPNR_RECOVER_CUT='+str(int(a.nest_recovery_cut_after_authorize)),
+           '-DPNR_NEST_READONLY_ANCHOR='+str(int(a.nest_readonly_anchor)),
+           '-DPNR_NEST_VOLUME_BARRIER='+str(int(a.nest_volume_barrier)),
+           '-DPNR_CLEANUP_CUT='+str(int(a.nest_cleanup_cut_before_final)),
+           '-DPNR_COMPLETED_RECOVER='+str(int(a.nest_completed_recover)),
+           '-DPNR_RESIDENT_COMMIT='+str(int(a.resident_commit_core))]if a.nest_journal else []),
+        *(['-DPNR_COMMIT_FILE='+hex(build['symbols']['pnnest_commit31_file']),
+           '-DPNR_COMMIT_VOLUME='+hex(build['symbols']['pnnest_commit31_volume'])]if a.resident_commit_core else []),
+        *['-DPNR_JOURNAL_'+name.upper()+'='+hex(pc)for name,pc in journal_exports.items()],
+        *['-Wl,--defsym,'+name+'='+hex(pc)for name,pc in commit_exports.items()],
         '-Wl,--defsym,pnr_stats='+hex(build['symbols']['pnr_stats']),
+        '-Wl,--defsym,pnr_runtime_consistent='+hex(build['symbols']['pnr_runtime_consistent']),
         '-DPNR_RESET='+hex(build['symbols']['pnr_runtime_reset']),'-DPNR_PHYSICAL_ENTRY='+hex(target),
         '-DPNR_PREFIX_BYTES='+hex(prefix),
         '-DPNR_SECOND_ARG='+hex(0 if stage>=2 else 0x110e0200),'-DPNR_STAGE='+str(stage),
@@ -130,7 +199,7 @@ def main():
     cmd=[str(a.model.resolve()),'--model','cm-cas','--cm-identity-profile','observed-cm-cas-20261205',
         '--flash',str(a.nand.resolve()),'--payload',str(profile),'--entry',hex(symbols['pnr_phys_start']),
         '--max-instructions',str(a.max_instructions),'--max-wall-seconds',str(a.inventory_wall_seconds if stage==6 else 40 if stage>=7 else 20),
-        '--stop-pc',hex(symbols['pnr_phys_stop']),'--stop-on-bad','--stop-on-fault',
+        '--stop-pc',hex(symbols['pnr_nest_cleanup_cut']if a.nest_cleanup_cut_before_final else symbols['pnr_phys_stop']),'--stop-on-bad','--stop-on-fault',
         '--trace-limit','64','--io-trace-limit','128','--watch-pc-limit',str(64 if stage==12 else 8),
         '--trace',str(out/'trace.jsonl'),'--summary',str(out/'summary.json'),
         '--dump','0x110e0000','0x800',str(out/'probe.ram.bin'),
@@ -145,6 +214,10 @@ def main():
     if stage==11:
         for name in ('controller','nand'):
             cmd+=['--dump',hex(symbols['pnr_physical31_last_'+name]),'4',str(out/('last-'+name+'.ram.bin'))]
+    if a.nest_publication:
+        cmd+=['--dump',hex(symbols['pnr_nest_publish_receipt']),'64',str(out/'publication-commit.ram.bin')]
+        for address in (0x103963dc,symbols['pnnest_commit31_file'],symbols['pnr_nest_publication_done']):
+            cmd+=['--watch-pc',hex(address&~1)]
     for addr,f in loads:cmd+=['--load',hex(addr),str(f)]
     for addr in [0x10387034,0x10388b08,0x10387660,0x103898e8,0x10384d68,0x10390930,
                  0x10381688,0x1038fdf4,0x102ddeb4,0x1037ab2c,0x1037c2c0,0x10373f8c,
@@ -153,7 +226,7 @@ def main():
         cmd+=['--watch-pc',hex(build['symbols'][name])]
     if stage==12:
         for address in (0x10396060,0x10396158,0x10399f98,0x10399fc8,0x1039c880,0x10399ff8,0x10395004):
-            cmd+=['--watch-pc',hex(address)]
+            cmd+=['--watch-pc',hex(address&~1)]
     t=time.monotonic()
     with (out/'model.stdout').open('w') as stdout,(out/'model.stderr').open('w') as stderr:
         ran=subprocess.run(cmd,env=env,stdout=stdout,stderr=stderr,timeout=a.inventory_wall_seconds+15 if stage==6 else 55 if stage>=7 else 35)
@@ -199,8 +272,9 @@ def main():
     if stage>=8:
         expected=bytes(((i*73+0x31)^(i>>3))&255 for i in range(8192))
         observed=(out/'file.ram.bin').read_bytes();status=list(struct.unpack_from('<4I',ram,0x600))
-        ordinary_file=dict(path='A:\\si34-physical-canary.bin',bytes=8192,
-            same_instance_readback=stage not in (10,12),write_close_unmount_only=stage==10,
+        ordinary_file=dict(path='A:\\documents\\nest\\publication proof\\published.bin'if a.nest_journal else
+            'A:\\nest-commit-proof\\published.bin'if a.nest_publication else'A:\\si34-physical-canary.bin',bytes=8192,
+            same_instance_readback=stage not in (10,12)or a.nest_publication,write_close_unmount_only=stage==10,
             native_report=status,expected_sha256=hashlib.sha256(expected).hexdigest(),
             actual_sha256=hashlib.sha256(observed).hexdigest(),matches=status==[2,0,0,8192] and observed==expected,
             physical_stats_words=list(struct.unpack('<9I',(out/'physical-stats.ram.bin').read_bytes())))
@@ -222,15 +296,86 @@ def main():
             samples=list(struct.unpack_from('<2I',ram,0x610))
             qualified=bool(len(entry)==len(returned)==len(helper)==len(flags)==len(commit)==len(result)==1 and
                 helper[0]['registers'][1]==0x20 and flags[0]['registers'][3]==0xfa7 and
-                result[0]['registers'][0]==returned[0]['registers'][0]==0 and close_count==unmount_count==0 and
+                result[0]['registers'][0]==returned[0]['registers'][0]==0 and close_count==(1 if a.nest_publication else 0)and unmount_count==0 and
                 samples[0]&0x20 and samples[1]&0xc1==0x40)
+            if a.nest_journal:
+                expected_commits=1 if a.nest_recovery_cut_after_authorize else 2 if a.nest_volume_barrier else 3 if a.nest_journal_recover else 5 if a.nest_journal_cleanup else 3
+                expected_closes=(5 if a.nest_recovery_cut_after_authorize else 14+2*a.expected_prior_authorizations if a.nest_journal_recover else 16 if a.nest_journal_cleanup else 9)+int(a.nest_readonly_anchor)
+                if completed_protocol and cleanup_done:
+                    expected_closes+=4;expected_commits+=int(not a.nest_volume_barrier)
+                if a.nest_completed_recover:expected_closes-=11;expected_commits-=1
+                if a.nest_cleanup_cut_before_final:expected_closes-=1
+                windows=[]
+                for begin,end in zip(entry,returned):
+                    w=[x for x in watched if begin['step']<x['step']<end['step']]
+                    wh,wf,wc,wr=([x for x in w if x['pc']==pc]for pc in (0x10399f98,0x10399fc8,0x1039c880,0x10399ff8))
+                    ok=(len(wh)==len(wf)==len(wc)==len(wr)==1 and wh[0]['registers'][1]==0x20 and
+                        wf[0]['registers'][3]==0xfa7 and wr[0]['registers'][0]==end['registers'][0]==0)
+                    windows.append(dict(qualified=ok,entry=begin,returned=end,observations=w))
+                qualified=(len(entry)==len(returned)==expected_commits and all(x['qualified']for x in windows)and
+                    close_count==expected_closes and unmount_count==0 and
+                    samples[0]&0x20 and samples[1]&0xc1==0x40)
+            volume_windows=[]
+            if a.nest_volume_barrier:
+                full=[x for x in watched if x['pc']==0x10399f98 and x['registers'][1]==0]
+                for index,begin in enumerate(full):
+                    ends=[x for x in watched if x['pc']==0x10399ff8 and x['step']>begin['step']]
+                    end=ends[0]if ends else None
+                    w=[x for x in watched if end and begin['step']<x['step']<end['step']]
+                    wf=[x for x in w if x['pc']==0x10399fc8];wc=[x for x in w if x['pc']==0x1039c880]
+                    ok=bool(end and end['registers'][0]==0 and len(wf)==len(wc)==1 and wf[0]['registers'][3]==0xfa7)
+                    volume_windows.append(dict(qualified=ok,entry=begin,returned=end,observations=w))
+                expected_full=1 if a.nest_recovery_cut_after_authorize else 3 if completed_protocol else 2
+                if a.nest_cleanup_cut_before_final:expected_full-=1
+                qualified=qualified and len(full)==expected_full and all(x['qualified']for x in volume_windows)
             ordinary_file['file_flush_control']=dict(qualified_native_path=qualified,fd_left_open=True,REL_left_mounted=True,
                 native_helper_flags=flags[0]['registers'][3] if len(flags)==1 else None,
                 helper_mask=helper[0]['registers'][1] if len(helper)==1 else None,
                 commit_count=len(commit),close_count=close_count,unmount_count=unmount_count,
                 controller_NAND_samples=samples,public_flush_instructions=returned[0]['step']-entry[0]['step'] if len(entry)==len(returned)==1 else None,
                 observations=entry+window+returned,fresh_read_required=True)
+            if a.nest_journal:ordinary_file['file_flush_control'].update(journal_commit_windows=windows,full_volume_commit_windows=volume_windows,
+                readonly_anchor_no_write=a.nest_readonly_anchor,resident_commit_exports=commit_exports,
+                commit_count=len(windows)+len(volume_windows),fd_left_open=False,anchor_and_target_descriptors_left_open=True)
             completed=completed and qualified
+        if a.nest_publication:
+            receipt=list(struct.unpack('<16I',(out/'publication-commit.ram.bin').read_bytes()))
+            ordinary_file['directory_publication']=dict(commit_receipt=receipt,
+                writer_left_published_and_anchor_descriptors_open=stage==12,
+                immutable_phase_record_path='A:\\.pnnest-commit-published',immutable_phase_record_bytes=128,
+                phase_record_exact_independent_readback=status==[2,0,0,8192],
+                actual_written_phase_descriptor_drives_volume_commit=stage==12 and receipt[0]==2 and not a.nest_volume_barrier,
+                separate_readonly_volume_barrier=a.nest_volume_barrier,
+                original_close_after_publication=False if stage==12 else None,
+                fresh_instance=stage==9,source_directory_absent_checked=stage==9 and status==[2,0,0,8192],
+                source_delete_allowed=False)
+            if stage==12:completed=completed and receipt[0]==2 and receipt[1]==83 and receipt[2]!=receipt[3]and receipt[-1]==0
+            else:completed=completed and changed==0
+            if a.nest_journal:
+                state=list(struct.unpack_from('<5I',ram,0x620))
+                expected_phase=0 if cleanup_done else 3
+                completed=completed and state[0]==expected_phase and state[1]==(stage==12 and not cleanup_done)and state[2]==state[3]
+                ordinary_file['directory_publication'].update(immutable_phase_record_path=None,
+                    immutable_phase_record_bytes=544,phase_records=4 if cleanup_done else 3,
+                    journal_state=state,phase_record_exact_independent_readback=ordinary_file['matches'],
+                    writer_left_published_and_anchor_descriptors_open=False,
+                    original_close_after_publication=stage==12,
+                    synthetic_source_removed=cleanup_done and stage==12 and not a.nest_completed_recover and status==[2,0,0,8192],
+                    current_source_absence_checked=cleanup_done and (stage==9 or a.nest_completed_recover) and status==[2,0,0,8192],
+                    cleanup_durable=cleanup_done and stage==9 and changed==0 and status==[2,0,0,8192],
+                    fresh_mount_requires_explicit_recovery=not cleanup_done and stage==9)
+                if a.nest_journal_recover:
+                    recovery=list(struct.unpack_from('<3I',ram,0x634))
+                    expected_mask=(1<<(a.expected_prior_authorizations+1))-1
+                    recovered=(recovery==([expected_mask,0,4 if a.nest_completed_recover else 3]if stage==12 else[16,0,0]))
+                    ordinary_file['directory_publication'].update(new_explicit_recovery_action=True,
+                        recovery_report=recovery,recovery_report_valid=recovered,
+                        full_current_source_and_target_compared=stage==12 and not a.nest_completed_recover and
+                            (status==[2,0,0,8192]or(status[0]==3 and status[1]in(24,25,26,27,38,39,40,41,43))),
+                        full_target_compared_with_completed_record=stage==12 and a.nest_completed_recover and status==[2,0,0,8192],
+                        prior_chain_alone_granted_authority=False,
+                        UI_user_consent_executed=False,all_authorization_slots_absent=stage==9 and recovered)
+                    completed=completed and recovered
     if stage==6 and (out/'inventory.ram.bin').exists():
         data=(out/'inventory.ram.bin').read_bytes();header=list(struct.unpack_from('<8I',data))
         rows=[]
@@ -254,6 +399,15 @@ def main():
         inventory_large_read_budget=a.inventory_large_read_budget,
         inventory_archived_read_budget=a.inventory_archived_read_budget,
         qualified_file_flush_wrapper=a.qualified_file_flush,
+        nest_directory_publication_probe=a.nest_publication,
+        native_session_journal_probe=a.nest_journal,native_session_journal_cleanup=a.nest_journal_cleanup,
+        native_session_journal_recovery=a.nest_journal_recover,
+        recovery_interrupted_after_new_authorization=a.nest_recovery_cut_after_authorize,
+        recovery_interrupted_before_completed_marker_cleanup=a.nest_cleanup_cut_before_final,
+        completed_metadata_only_recovery=a.nest_completed_recover,
+        expected_prior_authorizations=a.expected_prior_authorizations,
+        resident_journal_core_exports=journal_exports,
+        resident_journal_core_elf=build['elf']if a.resident_journal_core else None,
         component_returned_nonzero=completed,hardware=False,full_OS=False,resident_integration=False,
         source_pins=source_pins+[pin(a.build),pin(a.model),pin(a.raw)],
         source_files_unchanged_during_run=source_pins==[pin(x) for x in source_paths],
