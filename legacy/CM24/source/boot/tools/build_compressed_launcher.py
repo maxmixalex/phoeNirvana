@@ -12,7 +12,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-from elftools.elf.elffile import ELFFile
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -116,6 +115,7 @@ def file_hashes(paths, base=None):
 
 
 def inspect_sram(path, binary, layout):
+    from elftools.elf.elffile import ELFFile
     sram_base = layout["PN_SRAM_STAGE"]
     sram_limit = layout["PN_SRAM_STATIC_LIMIT"]
     stack_top = layout["PN_SRAM_STACK"]

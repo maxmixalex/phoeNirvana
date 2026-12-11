@@ -479,8 +479,8 @@
     },
     {
       "path": "legacy/CM24/source/boot/tools/build_compressed_launcher.py",
-      "bytes": 18680,
-      "sha256": "514b1931590b6b81ed43a6363857e6f93a50a484e5a13375139e2ec14cbca86d",
+      "bytes": 18684,
+      "sha256": "82ac54563e05801e7c2c44f09f67aad4403e6db7573e71f7200e5adb513c9c57",
       "baseline_git_blob": "0a99a9b7acf5eaa0766eb7fbb650c29194238d9d",
       "modified_from_baseline": true
     },
