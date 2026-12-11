@@ -13,9 +13,16 @@ static void reset(uint8_t *p,const struct pncb_layout *l) {
     for(unsigned i=0;i<3;i++)put(p+l->sector_offsets[i],8192);
 }
 int main(void) {
+#ifdef PN_LAUNCH_NEST
+    const uint32_t n=0x170b000u;
+    /* Actual r7 ELF offsets, independent of the guard's bank constants. */
+    struct pncb_layout l={PNCB_MAGIC,PNCB_VERSION,n,
+        {0x1538d48u,0x1538d60u,0x16c3b74u},0x170a67cu,{1,2,3}};
+#else
     const uint32_t n=PNCB_REGION_END;
     struct pncb_layout l={PNCB_MAGIC,PNCB_VERSION,n,
         {PNCB_REGION_START+8,PNCB_REGION_START+64,0x16c3f00},PNCB_REGION_START+4096,{1,2,3}};
+#endif
     uint8_t id[32]={4,5,6},*p=malloc(n),*before=malloc(n);assert(p&&before);
     put(l.template_identity+16,1);put(l.template_identity+20,8192);
     put(id+24,1);
@@ -51,5 +58,33 @@ int main(void) {
     assert(pncb_apply(NULL,n,&l,id)==PNCB_ARGUMENT);
     assert(pncb_apply(p,n,NULL,id)==PNCB_ARGUMENT);
     assert(!memcmp(p,before,n));
+#ifdef PN_LAUNCH_NEST
+    /* Both owned banks, including the last complete 24-byte page extent. */
+    const uint32_t allowed[]={0x1543000u,0x16c1fe8u,0x1706000u,0x170afe8u};
+    for(unsigned i=0;i<sizeof(allowed)/sizeof(*allowed);i++) {
+        struct pncb_layout edge=l;edge.resident_identity_offset=allowed[i];
+        reset(p,&edge);memcpy(before,p,n);
+        assert(pncb_apply(p,n,&edge,id)==PNCB_OK);
+        for(uint32_t at=0;at<n;at++) {
+            int changed=at>=edge.resident_identity_offset&&at<edge.resident_identity_offset+24;
+            for(unsigned j=0;j<3;j++)changed|=at>=edge.sector_offsets[j]&&at<edge.sector_offsets[j]+4;
+            if(!changed)assert(p[at]==before[at]);
+        }
+    }
+    reset(p,&l);memcpy(before,p,n);
+    const uint32_t refused[]={0x1538d00u,0x1542ffcu,0x1543fecu,0x16c1fecu,
+        0x16c2000u,0x16fc000u,0x16fe000u,0x1705ffcu,0x1706fecu,0x170afecu,
+        0x170b000u,0xfffffffcu,0x170a67du};
+    for(unsigned i=0;i<sizeof(refused)/sizeof(*refused);i++) {
+        struct pncb_layout bad=l;bad.resident_identity_offset=refused[i];
+        assert(pncb_apply(p,n,&bad,id)==PNCB_LAYOUT);assert(!memcmp(p,before,n));
+    }
+    for(unsigned i=0;i<3;i++) {
+        struct pncb_layout bad=l;bad.sector_offsets[i]=0x1706000u;
+        assert(pncb_apply(p,n,&bad,id)==PNCB_LAYOUT);assert(!memcmp(p,before,n));
+    }
+    struct pncb_layout wrong_size=l;wrong_size.image_bytes=n-4096u;
+    assert(pncb_apply(p,n-4096u,&wrong_size,id)==PNCB_LAYOUT);assert(!memcmp(p,before,n));
+#endif
     free(before);free(p);puts("capacity binding: four presets, exact write set, malformed/overlap refusal PASS");
 }

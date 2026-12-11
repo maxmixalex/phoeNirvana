@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 4472,
-      "sha256": "b7407092ea5d60d33d43a6a38200389d4e309434855da8c7839523031a7c55d0",
+      "bytes": 5494,
+      "sha256": "9219d73614c6b8f81cbfaf2a01f8234469fcb58294ef9fd3f2c1ca6c76674804",
       "publication_addition": true
     },
     {
@@ -71,8 +71,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 8323,
-      "sha256": "6c0821daf782f03b212d9a7a073617410fe01eb142cf6ff639865701bec3e1d7",
+      "bytes": 9238,
+      "sha256": "0442afe5a021497de0f27ec8b1e3161944fe856cad84a70777d714b342dbe6f3",
       "publication_addition": true
     },
     {
@@ -1451,17 +1451,17 @@
     },
     {
       "path": "src/boot_storage/pn_capacity_bind.c",
-      "bytes": 2871,
-      "sha256": "3aaeea7af0f27c1aab7d3e067313dd02369436e0af6bcc11a9b04d2f1aa07c2a",
+      "bytes": 3541,
+      "sha256": "337c0b673d1a0ca23e76be9065630ddff32d35a831b2fa4ba04dda737c47b456",
       "baseline_git_blob": "f13b35d37d65030d88b1c895e2dd0d90277c62ad",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
     },
     {
       "path": "src/boot_storage/pn_capacity_bind.h",
-      "bytes": 1359,
-      "sha256": "480f3cf9002c9e4bf686b548c410033685d89b9fac2eacc6b7832b4c937fa75f",
+      "bytes": 1708,
+      "sha256": "9e00218564e0e44b2164a6ced845fa13c6e1565d14d2ad7668ab842f25897cf0",
       "baseline_git_blob": "7ae954e828d8d46a8e2e8614b4a32ee4f5f9557f",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
     },
     {
       "path": "src/boot_storage/pn_capacity_sram.c",
@@ -3011,8 +3011,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 732,
-      "sha256": "e2d59e91c6036799b0a226c91bbb8737ed03d14a709f4407aa8733e10f9053ec",
+      "bytes": 764,
+      "sha256": "31ff005cfe056aebd3a4ee78be9e7dcb4f9262957e212e482192d9adbe9e1297",
       "publication_addition": true
     },
     {
@@ -3031,10 +3031,16 @@
     },
     {
       "path": "tests/test_capacity_bind.c",
-      "bytes": 2814,
-      "sha256": "d4279a2614600174deec7324692ede2ef6a70862f88e6680617d0412be881b85",
+      "bytes": 4596,
+      "sha256": "843d0374f8da5497ac01bd0bd3b7132f1c2ec299649237a9d94a6cf04d6dadf9",
       "baseline_git_blob": "28949e25ff66d7715223557f0e75dae1ccb2791a",
-      "modified_from_baseline": false
+      "modified_from_baseline": true
+    },
+    {
+      "path": "tests/test_capacity_bind_modes.py",
+      "bytes": 1251,
+      "sha256": "9dc859ec1d372c8670f4fd957c18d8dae77a56b51da72bf2cfe95ad0760de60e",
+      "publication_addition": true
     },
     {
       "path": "tests/test_capacity_spans.py",
@@ -7623,6 +7629,12 @@
       "sha256": "1593835e5027d18dd5f88cfcca27e83bdb554ed7a7866ec47df48288ff0f6503",
       "baseline_git_blob": "ad17f72a6f8232b6dd29f702d2b56c69ea1883a5",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tools/test_si34_capacity_sram_arm.py",
+      "bytes": 12962,
+      "sha256": "5fa6582615976b69070b179c8a84689d0d199b63cefa59a4998e10100a2d659b",
+      "publication_addition": true
     },
     {
       "path": "tools/test_si34_cleanup.py",

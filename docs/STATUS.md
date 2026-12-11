@@ -54,14 +54,26 @@ The first ordinary r7 Launcher attempt refused trusted path capture and recorded
 zero NAND mutation intents. That failed stage remains evidence and is not an
 accepted startup. The Launcher-only fix recognizes exactly two leading slashes
 only within the genuine Documents namespace, then invokes the unchanged strict
-handoff producer. Seventeen original ARM component cases pass; a new Launcher
-has been built, but its ordinary restart has not yet been executed. Runtime,
-PNCZ and resident capsule bytes are unchanged.
+handoff producer. Seventeen original ARM argument component cases pass. The subsequent ordinary
+launch passed payload decode, then hit the stale C capacity-identity extent
+guard (-5911) and reset before guest entry. The C guard now matches the fixed
+Nest banks admitted by the Python builder while preserving the original scalar
+and non-Nest limits. A new Launcher is built; its ordinary restart remains
+unexecuted and will use the prior qualified stock endpoint. Runtime, PNCZ and
+resident capsule bytes are unchanged.
 
 | Launcher identity | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Earlier r7, ordinary path-capture refusal | 65,924 | `07c852de1977aa5b4775d74ce4074d66170b15aee0620df0116972146bb3db53` |
-| Launcher-only argument fix, ordinary restart pending | 66,372 | `c893888fece6e86ff2a798726c94e0f7cdca215d7a400c2ad9eab9ed8e0ec064` |
+| Argument fix, decode passed then capacity guard refused | 66,372 | `c893888fece6e86ff2a798726c94e0f7cdca215d7a400c2ad9eab9ed8e0ec064` |
+| Fixed Nest capacity-identity extent, ordinary restart pending | 66,436 | `e3aae0ee5e4dd8c1570da11a56e6c022e773e1cf0e4192f5089941eeacdde7e1` |
 
 These identities describe private artifacts; the artifacts and original firmware
 are not included in this source repository.
+
+The capacity fix passes 37 ARM component cases using the actual paired SRAM
+ELF, with complete image comparisons, exact permitted writes, and preserved
+AAPCS and control state. Both synthetic host modes pass ASan address checking
+and UBSan. Local LeakSanitizer was unavailable under ptrace, so leaks remain
+untested; no sanitizer default was changed in the public tests or CI. These
+checks do not qualify the new ordinary Launcher or guest runtime.

@@ -6,6 +6,13 @@
 #define PNCB_VERSION 1u
 #define PNCB_REGION_START 0x1538000u
 #define PNCB_REGION_END 0x16fc000u
+/* Exact resident data banks of the separately admitted CM Nest image.
+ * These bounds never extend the three sector-word publication extents. */
+#define PNCB_NEST_IMAGE_BYTES 0x170b000u
+#define PNCB_NEST_PRIMARY_START 0x1543000u
+#define PNCB_NEST_PRIMARY_END 0x16c2000u
+#define PNCB_NEST_TAIL_START 0x1706000u
+#define PNCB_NEST_TAIL_END 0x170b000u
 /* All offsets name data symbols in the already verified common runtime.
  * The resident identity becomes read-only when its private MMU is enabled.
  * No branch, firmware check, file, journal, or page table is changed here. */

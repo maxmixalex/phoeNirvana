@@ -69,3 +69,23 @@ The optional `verify_nest_handoff_stock31.py --launcher-arguments` component add
 the same argument boundary cases to the existing original ARM identity checks.
 It requires the pinned private inputs described above and does not qualify an
 ordinary Launcher restart.
+
+The capacity binder has separate original and `PN_LAUNCH_NEST` synthetic tests:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v test_capacity_bind_modes
+```
+
+Both modes compile with AddressSanitizer and UndefinedBehaviorSanitizer. The
+recorded local run passed address and undefined-behavior checks with
+`ASAN_OPTIONS=detect_leaks=0` because LeakSanitizer terminated under the local
+ptrace environment. Leak checking was not performed. The test runner and CI
+keep their default sanitizer environment; this local exception is not built
+into either one.
+
+The optional `tools/test_si34_capacity_sram_arm.py` requires pyelftools, Unicorn
+and exact private build/family inputs. It loads the actual paired Launcher SRAM
+ELF and checks four capacity identities, malformed layouts, complete image
+writes, AAPCS, IRQ/FIQ and CP15 preservation. It does not compile a substitute
+binder, resume the model or access NAND. Its 37 component cases are separate
+from the public synthetic suite and do not qualify ordinary boot.
