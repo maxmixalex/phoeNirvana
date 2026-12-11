@@ -138,3 +138,12 @@ support the exact Nest imports while retaining their declared service fixtures.
 These optional tools are outside the public synthetic suite and retain all
 private dependency requirements. Component counts do not qualify normal boot,
 storage persistence or maximum native stack use.
+
+
+The optional `tools/check_si34_power_native_allocations_v3.py --exercise-recovery`
+mode requires an exact authorized private endpoint/runtime and pinned public-SDK
+ELF/build/syscall inputs, plus pyelftools and Unicorn. It adds a genuine failed
+contiguous request and smaller retry, then repeated mixed allocations on the
+same isolated heap. The original default eight independent-request cases remain.
+It neither resumes an endpoint nor changes runtime, scheduler or allocator code;
+its 28 component outcomes are outside the public synthetic suite.

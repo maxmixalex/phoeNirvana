@@ -4,7 +4,7 @@ phoeNirvana is an experimental compatibility and storage project. The current SI
 
 The design uses native execution on one CPU, a resident original-system storage service, and a separate virtual disk file. It does not require a computer to provide storage during normal use. Nest now includes bounded flat-file and whole-directory handoff source, with UTF-8 names, exclusive staging and no-replace publication. Its full ordinary startup and Return integration remains under qualification. The native adapter retains the source and reports pending durability; it has no source-deletion capability.
 
-The latest ordinary attempt preserved the retained Nest handoff, then stopped because Documents was not yet initialized. The next source candidate moves Nest after the original Documents and logger initialization and reuses the existing paused-logger lease. Its bounded component checks pass; ordinary Home and transfer qualification remain pending. See the exact candidate identities and limits in [current status](docs/STATUS.md).
+The paired r10b candidate now reaches visible CAS Home through ordinary startup without reset, computes in Calculator/CAS, and completes a normal Save As with its native publication receipt. Browser handoff, Return, Save fault recovery and physical qualification remain open. See the exact candidate identities and limits in [current status](docs/STATUS.md).
 
 **The public snapshot is not a firmware distribution or an installable calculator release.** Complete native rebuilding and historical run reproduction require privately held inputs that are intentionally absent. Public host tests use synthetic data. Neither those tests nor a model compilation establishes complete OS operation, hardware safety, or physical-device qualification.
 

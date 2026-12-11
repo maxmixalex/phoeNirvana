@@ -27,12 +27,12 @@ These hashes identify private inputs, not public downloads or redistribution per
 | r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. The normal Settings return subsequently reached stock 3.1 Chinese Home without external Reset or memory injection. Uninstall and repeated full startup remain open. |
 | Other fixed capacities | 32/48/64 MiB construction and filesystem measurements have historical evidence; current ordinary installation/boot/return regressions remain unexecuted. |
 | Deep sleep and wake | Current r5 ordinary Off enters sleep. Two separate 6-second sleeping holds, including one after USB use, have zero CPU instructions and zero NAND writes with unchanged RAM, SRAM, CPU state and PC. Short ON, a 3-second ON, and another 90 ms ON resume without immediately sleeping again. Post-wake Calculator, ordinary Save, browser close/reopen and exact NNSE GET/paired PUT-GET pass. The reopened document contains both 2+3=5 and 7*6=42. This is a bounded ordinary loop, not all application/power scenarios or final Nest-runtime qualification. The earlier wrong-host-protocol USB failure was not resumed. |
-| Battery and VBUS | A separately identified ADC input model and source-only controls are implemented. Stock normal/low/critical observations exist; modern integration and all low-battery transaction gates remain unqualified. Existing fixed-ADC endpoints do not prove physical battery accuracy or charging safety. |
-| Memory and applications | At current r5 Home, copied-heap original ARM libc and actual public SDK allocation components each pass 256/512/768 KiB and 1 MiB full read/write/free with exact pool restoration (8 cases). Explicit SVC fixture; this is not installed Ndless. Full application and final Nest-candidate memory qualification remain open. |
+| Battery and VBUS | A separately identified ADC input model and source-only controls are implemented. Stock normal/low/critical observations exist; the r10b normal-input native Nest battery poll is observed, while dynamic low/critical transaction gates remain unqualified. Existing fixed-ADC endpoints do not prove physical battery accuracy or charging safety. |
+| Memory and applications | At current r5 Home, copied-heap original ARM libc and actual public SDK allocation components each pass 256/512/768 KiB and 1 MiB full read/write/free with exact pool restoration (8 cases). Explicit SVC fixture; this is not installed Ndless. At r10b Home the same isolated component passes eight default allocations and 28 recovery outcomes described below. Full application and live task-contention qualification remain open. |
 | Ndless | Full installation and real third-party application execution on the current candidate remain unqualified. Public SDK allocation results are not Ndless evidence. |
 | Document safety | A historical Lua serializer out-of-memory case can lose saved state while reporting success. It remains an unresolved release blocker. No rejected repair has been imported. |
 | Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. The optional PN0306 v3 Save cut-admission tool passes 21 synthetic checks and a static final-r10b Boot/Nest ELF identity/ABI check. Actual passive replay, both Save cuts, cold restart continuation and strict file readback have not run for this tool. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
-| Nest | Portable engine and bounded source-retaining native flat/tree publication source are present. Synthetic host fault tests and separate original ARM/controller component runs pass, including UTF-8 names, no-replace conflicts, two file readbacks, tree cancellation and storage lease guards. The new 1852 KiB candidate uses a 388-page resident capsule and fixed 32 KiB Nest module. Full ordinary startup/Return and bidirectional browser handoff remain unqualified. Automatic queue initialization, capacity admission before creation, precise filesystem errors and a continue-without-transfer choice during low battery are implemented in source. Separate component checks cover the bounded guards; their ordinary Launcher and UI integration remain unqualified. Native lower_barrier is false; source deletion is unavailable. |
+| Nest | Portable engine and bounded source-retaining native flat/tree publication source are present. Synthetic host fault tests and separate original ARM/controller component runs pass, including UTF-8 names, no-replace conflicts, two file readbacks, tree cancellation and storage lease guards. The new 1852 KiB candidate uses a 388-page resident capsule and fixed 32 KiB Nest module. Ordinary r10b startup now reaches CAS Home; Return and bidirectional browser handoff remain unqualified. Automatic queue initialization, capacity admission before creation, precise filesystem errors and a continue-without-transfer choice during low battery are implemented in source. Separate component checks cover the bounded guards; their ordinary Launcher and UI integration remain unqualified. Native lower_barrier is false; source deletion is unavailable. |
 | Normal return and switching | The unchanged r5 runtime returned through the normal Settings menu and its confirmation to stock 3.1 Chinese Home. The final paired endpoint has the exact original 3.1 code identity. Final Nest-candidate cancellation, transfer handling and repeated switching remain to be tested. |
 | Physical hardware | Not run or authorized in this phase. Actual power consumption, battery accuracy and hardware sudden-power-loss safety are not inferred from a model. |
 
@@ -104,8 +104,8 @@ call ABI. Thirteen malformed-layout controls are rejected. These checks start
 no OS or model and attach no media backend. The paired r8 ordinary attempt kept its retained record valid, but stopped
 with -6101 because the Documents root was still empty at the early Nest call.
 The observer recorded zero visited/copied items and zero host source opens.
-That failed endpoint remains evidence, not a Home acceptance. Home, browser
-handoff, Return, persistence and physical hardware remain unqualified.
+That failed r8 endpoint remains evidence, not a Home acceptance. Browser
+handoff, Return, persistence and physical hardware remain unqualified for the new candidate.
 
 
 The frozen r10b source keeps early storage recovery at `0x1002f524`, releases
@@ -130,5 +130,41 @@ traversal is compiled as Thumb-1 with checked ARM interworking; native wrappers
 remain ARM. Nest stays within 32 KiB, the resident capsule is unchanged, and
 the total reservation remains 1852 KiB. The shared paused-transfer helper adds
 a conservative 168-byte nested compiler-frame budget on Return; full native
-stack-peak qualification is still open. Ordinary r10b boot and Home have not
-passed, and the intermediate r9 experiment is not the selected candidate.
+stack-peak qualification is still open. The intermediate r9 experiment is not
+the selected candidate. Ordinary r10b observations are recorded below.
+
+
+The paired r10b candidate now passes the bounded ordinary startup sequence:
+normal Launcher selection, continued boot, and two further 20-second ordinary
+segments reach visible CAS Home with no machine or scheduler reset. The actual
+Boot receipt is stage 8, completed and inactive. Calculator evaluates 24/6=4
+and CAS factors x*x-1 as (x-1)*(x+1). Normal Save As creates `r10bcalc`; its
+title has no modified marker. The strict native receipt records attempt 1,
+stage 7 and publication complete, with result, logger pause/resume and namespace
+lease/release status all zero. This is a completed ordinary Save, not a Save
+interruption or post-restart persistence result. The fault-preparation record
+is plan-only; neither passive control nor either Save cut has executed.
+
+| Executed r10b private artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Runtime image | 24,162,304 | `7d503d432f67766f0df7456055222f7afe9e751c07e6e1bd9e77115924bb8676` |
+| Shared PNCZ | 7,193,362 | `9dec1320d038083ab96bc444ab260a1b02c3f52ddf48837b712e256e3c6dfaff` |
+| Paired 16 MiB Launcher | 66,948 | `729b6b249c664c8f56d9137f67d4ee508b7bc76b56dded698dc2aebc4089d9e9` |
+
+At this accepted Home, the measured general pools have 5,397,176 free bytes;
+the PSMEM subset has 3,119,656 free bytes and a largest extent of 1,603,824
+bytes. Total free space is not one contiguous allocation. The optional
+`--exercise-recovery` component runs on four isolated heap copies. For each
+of native libc and public SDK, an actual 2 MiB request returns NULL, then a
+256 KiB fallback succeeds on that same heap. A second copied heap per API
+runs three successive 256/768/512/1024 KiB allocate/write/read/free cycles.
+All 28 expected outcomes pass, with every original pool extent restored after
+each operation. The explicit component stack and SDK SVC dispatcher remain
+fixtures; this is not installed Ndless, live contention, application OOM
+recovery or a statistical success-rate measurement.
+
+The native battery receipt records the ordinary normal-input poll, including
+ten completed conversions and a 3981 mV result. This snapshot observation does
+not grant fresh transaction authorization or qualify dynamic low/critical
+behavior. Current-candidate browser transfer, normal Return, sleep/wake,
+broader applications, Save fault recovery and physical hardware remain open.

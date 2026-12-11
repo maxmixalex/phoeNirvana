@@ -29,8 +29,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 3531,
-      "sha256": "dba39471a42e971f650ea9d4074fe379074a696b0197f1b69b3ce4b6de205a0b",
+      "bytes": 3457,
+      "sha256": "d862d51adf0ab15199aa9b8f920505992d052c711076165a1efd9342954007d8",
       "publication_addition": true
     },
     {
@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 8044,
-      "sha256": "dd6430841f2a6de975ed8a8795b744ed6d7000bfc8b85d2292091c35feecb709",
+      "bytes": 8595,
+      "sha256": "4950f193bfb9a41409bb6d030f05ab52f28ac3134ff8550e4b83cd1d597c7ee4",
       "publication_addition": true
     },
     {
@@ -77,8 +77,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 13161,
-      "sha256": "d14b67eb134f4c7a402fcbe806d0980135c2067e7b522a6929a10899d5019cb0",
+      "bytes": 15692,
+      "sha256": "24f4ffd4744250e3733f04c246f9d2a55a5b9da020af139fd6da563bf4f08e2f",
       "publication_addition": true
     },
     {
@@ -1994,8 +1994,8 @@
     },
     {
       "path": "src/nest/README.md",
-      "bytes": 17221,
-      "sha256": "1818cabed10a173006507112cd18b7aa3462eeaec21bf3106829b1119b75e7f0",
+      "bytes": 17333,
+      "sha256": "fa7b887dc5257de97ec3572e74175241b28109afa88d277840ff63694d0fddf5",
       "publication_addition": true
     },
     {
@@ -4547,8 +4547,8 @@
     },
     {
       "path": "tools/check_si34_power_native_allocations_v3.py",
-      "bytes": 11090,
-      "sha256": "1568dda3ff5c2b2fdf0ff76b80c0e0df270cc478fb4f93cf54ccef93de171816",
+      "bytes": 13163,
+      "sha256": "3bf5cabbbd9dc9af5d7358174da127c19695a6da0b18c1611440c4476bd7ad5d",
       "publication_addition": true
     },
     {

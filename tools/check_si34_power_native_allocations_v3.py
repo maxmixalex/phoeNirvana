@@ -4,6 +4,8 @@
 Version 3 changes only endpoint admission to the explicit PN0306 v3 reader.
 The allocator, native ABI, SDK dispatch and exact pool restoration checks remain
 identical to the retained component; this is not an installed application.
+The optional recovery exercise adds a real rejected contiguous allocation and
+a smaller retry, then three bounded mixed-size cycles on the same copied heap.
 
 This isolated ARM component retains the captured heap, scheduler state and
 runtime instructions. It supplies a component stack and the explicit public
@@ -32,6 +34,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('result', 'runtime', 'sdk-elf', 'sdk-build', 'sdk-syscalls', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--exercise-recovery', action='store_true',
+        help='run only real 2 MiB failure/256 KiB fallback and three same-heap mixed cycles')
     args = parser.parse_args()
     require(not args.output.exists(), 'new output required')
     inputs = [pin(getattr(args, name)) for name in ('result', 'runtime', 'sdk_elf', 'sdk_build', 'sdk_syscalls')]
@@ -91,8 +95,16 @@ def main():
         require(address == head, 'complete native pool list required')
         return result
 
+    if args.exercise_recovery:
+        scenarios = [('failed-contiguous-then-fallback', ((2 << 20, False), (256 << 10, True))),
+            ('three-mixed-size-cycles', tuple((size, True) for _ in range(3)
+                for size in (256 << 10, 768 << 10, 512 << 10, 1 << 20)))]
+    else:
+        scenarios = [('independent-request', ((size, None),)) for size in REQUESTS]
+    heap_instances = 0
     for api in ('native-libc', 'public-SDK-libsyscalls'):
-        for requested in REQUESTS:
+        for scenario, requests in scenarios:
+            heap_instances += 1
             machine = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
             machine.ctl_set_cpu_model(ar.UC_CPU_ARM_926)
             regions = ((BASE, len(ram)), (STACK, 65536), (STOP, 4096), (0, sdk_size))
@@ -141,37 +153,52 @@ def main():
                     return machine.reg_read(registers[0])
                 before = pools(machine)
                 use_sdk = api.startswith('public')
-                pointer = call(symbols['malloc'] if use_sdk else MALLOC, requested)
-                owner, native_pointer, prefix = None, None, 0
-                if pointer:
-                    prefix = machine.mem_read(pointer - 1, 1)[0] if use_sdk else 0
-                    require(not use_sdk or 1 <= prefix <= 8 and pointer % 8 == 0, 'SDK aligned allocation prefix')
-                    native_pointer = pointer - prefix
-                    end, previous, status, owner = struct.unpack('<4I', machine.mem_read(native_pointer - 16, 16))
-                    require(status == 0 and owner == 0x11482568 and end >= pointer + requested,
-                            'actual PSMEM ownership and complete requested payload')
-                    payload = bytes([0x67]) * requested
-                    machine.mem_write(pointer, payload)
-                    require(bytes(machine.mem_read(pointer, requested)) == payload, 'actual allocation payload')
-                    call(symbols['free'] if use_sdk else FREE, pointer)
-                require(pools(machine) == before, 'every native pool extent must be restored')
-                cases.append(dict(api=api, requested_bytes=requested, success=bool(pointer),
-                    returned_pointer=pointer, native_pointer=native_pointer, SDK_alignment_prefix_bytes=prefix,
-                    owner_descriptor=owner, PSMEM_before=before['PSMEM'],
-                    every_original_pool_restored=True, actual_payload_written_and_read=bool(pointer)))
+                if scenario == 'failed-contiguous-then-fallback':
+                    require(before['PSMEM']['largest'] < 2 << 20 < before['PSMEM']['free'],
+                            '2 MiB must exceed actual contiguous extent but fit total PSMEM free bytes')
+                for index, (requested, expected_success) in enumerate(requests):
+                    pointer = call(symbols['malloc'] if use_sdk else MALLOC, requested)
+                    if expected_success is not None:
+                        require(bool(pointer) == expected_success,
+                                'actual allocation outcome differs: ' + scenario + ':' + str(index))
+                    owner, native_pointer, prefix = None, None, 0
+                    if pointer:
+                        prefix = machine.mem_read(pointer - 1, 1)[0] if use_sdk else 0
+                        require(not use_sdk or 1 <= prefix <= 8 and pointer % 8 == 0, 'SDK aligned allocation prefix')
+                        native_pointer = pointer - prefix
+                        end, previous, status, owner = struct.unpack('<4I', machine.mem_read(native_pointer - 16, 16))
+                        require(status == 0 and owner == 0x11482568 and end >= pointer + requested,
+                                'actual PSMEM ownership and complete requested payload')
+                        payload = bytes([0x67]) * requested
+                        machine.mem_write(pointer, payload)
+                        require(bytes(machine.mem_read(pointer, requested)) == payload, 'actual allocation payload')
+                        call(symbols['free'] if use_sdk else FREE, pointer)
+                    require(pools(machine) == before, 'every native pool extent must be restored')
+                    cases.append(dict(api=api, requested_bytes=requested, success=bool(pointer),
+                        scenario=scenario, copied_heap_instance=heap_instances, step_index=index,
+                        cycle_index=index // 4 + 1 if scenario == 'three-mixed-size-cycles' else None,
+                        expected_success=expected_success, same_heap_between_scenario_steps=True,
+                        returned_pointer=pointer, native_pointer=native_pointer, SDK_alignment_prefix_bytes=prefix,
+                        owner_descriptor=owner, PSMEM_before=before['PSMEM'],
+                        every_original_pool_restored=True, actual_payload_written_and_read=bool(pointer)))
             finally:
                 for handle in handles: machine.hook_del(handle)
                 for address, size in reversed(regions): machine.mem_unmap(address, size)
                 del machine
     require(inputs == [pin(row['path']) for row in inputs] and pin(image_pin['path']) == image_pin,
             'original input changed')
-    report = dict(schema='si34-pn0306-native-SDK-allocation-component/3', passed=True,
+    report = dict(schema=('si34-pn0306-native-SDK-allocation-component/4' if args.exercise_recovery
+        else 'si34-pn0306-native-SDK-allocation-component/3'), passed=True,
         inputs=inputs, runtime_image=image_pin, endpoint=provenance, cases=cases,
         executed_instruction_addresses=sorted(executed), SDK_syscalls=svc_calls,
         actual_native_and_SDK_ARM_executed=True, actual_captured_heap=True,
         native_scheduler_state_fabricated=False, captured_runtime_code_replaced=False,
         supplied_component_stack=STACK, explicit_SVC_test_dispatch={'5': MALLOC, '6': FREE},
-        sample_count_per_request_and_API=1, statistical_success_rate_measured=False,
+        exercise_recovery=args.exercise_recovery, copied_heap_instances=heap_instances,
+        same_heap_mixed_cycles_per_API=3 if args.exercise_recovery else 0,
+        contiguous_failure_and_fallback_per_API=1 if args.exercise_recovery else 0,
+        sample_count_per_request_and_API=None if args.exercise_recovery else 1,
+        statistical_success_rate_measured=False,
         live_task_contention_tested=False, Ndless_installed=False, ordinary_application_qualified=False,
         input_files_unchanged=True, physical_execution=False, tool=pin(__file__))
     with args.output.open('x') as f: json.dump(report, f, indent=2); f.write('\n')
