@@ -53,8 +53,8 @@
     },
     {
       "path": "docs/BUILD.md",
-      "bytes": 3055,
-      "sha256": "fa748f710f432ecf02ab374d463d86529efc1a5bacd6f6ff284ae9cc60dc6969",
+      "bytes": 3791,
+      "sha256": "c09a669b328229ae3a87a91940564af96b1f571d8eff839aa4a872c6764e2c54",
       "publication_addition": true
     },
     {
@@ -71,8 +71,8 @@
     },
     {
       "path": "docs/STATUS.md",
-      "bytes": 6938,
-      "sha256": "e3d1d12ecfd19876853fee3275feeb323eef7e87752806b46b05a8f954e9beec",
+      "bytes": 7304,
+      "sha256": "1f0594dd463073628c89f64513f2f8fcbbad411a70e09bf9bd3e747733f3e7ef",
       "publication_addition": true
     },
     {
@@ -3005,8 +3005,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 661,
-      "sha256": "dce68a7b09bb3b65e567de1de19531625b4afd600f3d77f4b67afd1ef7cb5ac6",
+      "bytes": 696,
+      "sha256": "98cec16b440b68307c68b9f5be9b376aa4e13b6d8ecd10bb752b0d07e4e9f9ce",
       "publication_addition": true
     },
     {
@@ -3283,6 +3283,12 @@
       "path": "tests/test_nest_capacity.py",
       "bytes": 1119,
       "sha256": "499d05e5d2812baf5c2adb773528f63eb9bdf7b7fbe1657cd8ffd3a98f4849ce",
+      "publication_addition": true
+    },
+    {
+      "path": "tests/test_nest_endpoint_observer.py",
+      "bytes": 2090,
+      "sha256": "b92333b084de981d2cf5f950057a11c52c463240432980e57dba4ca79f5bdd45",
       "publication_addition": true
     },
     {
@@ -5149,6 +5155,12 @@
       "sha256": "0c73e9145792c3b49b105126dbdcbb737eeba6a06bffa12b5f123c27ce1329a3",
       "baseline_git_blob": "69b10bc00256533c7ff098aa1b44809c3f125248",
       "modified_from_baseline": false
+    },
+    {
+      "path": "tools/observe_si34_nest_endpoint_v3.py",
+      "bytes": 16376,
+      "sha256": "82c1f9e661903cb5b5eb19e4823a7c22b324ad9a9fe9cf3e4b7c54a8164360d4",
+      "publication_addition": true
     },
     {
       "path": "tools/observe_si34_unified_endpoint.py",

@@ -21,7 +21,7 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Scope | State and limit |
 | --- | --- |
 | Private source recovery | Complete bundle and tree verified; original private history preserved outside this repository. |
-| Public source tests | 114 local tests passed in the 20 explicitly selected synthetic modules. The last confirmed completed GitHub run, 48712986231, passed on public commit `543c13e62294805b358dcb6b745d84f05cd3e6ca`; later queued runs are not treated as successes. No private guest is booted by CI. |
+| Public source tests | The prior 20 selected synthetic modules passed 114 local tests. Three newly added read-only endpoint-observer tests also pass; the complete suite was not repeated for this source-only addition. GitHub run 48718123868 completed successfully on public commit `33c6ae4ce54753502e8d43440521890c80a1c31e`. No private guest is booted by CI. |
 | Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
 | Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
 | r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. The normal Settings return subsequently reached stock 3.1 Chinese Home without external Reset or memory injection. Uninstall and repeated full startup remain open. |
@@ -44,3 +44,8 @@ These hashes identify private inputs, not public downloads or redistribution per
 4. Bind remaining application, power, persistence and memory results to that same candidate before considering separate SI-5 admission.
 
 The current platform is CM-C CAS only. Untested CX revisions and non-CAS platforms are not part of this qualification gate. Historical successes are not inherited automatically by new runtime or resource bytes.
+
+The optional Nest endpoint observer is read-only. It verifies exact runtime and
+ELF identities, fixed receipt layouts and split-bank mappings before reporting
+last-call counters and project queue roots. Its synthetic checks grant no ordinary
+startup, transfer, battery-freshness or hardware qualification.

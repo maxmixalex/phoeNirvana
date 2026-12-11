@@ -1,0 +1,36 @@
+import importlib.util
+from pathlib import Path
+import struct
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location('nest_observer',ROOT/'tools/observe_si34_nest_endpoint_v3.py')
+observer=importlib.util.module_from_spec(spec);spec.loader.exec_module(observer)
+
+class NestEndpointObserver(unittest.TestCase):
+    def test_exact_receipt_fields_and_signed_statuses(self):
+        words=[0]*20;words[1]=1;words[13]=(-6102)&0xffffffff;words[17]=4
+        row=observer.fields(struct.pack('<20I',*words),observer.REPORT_FIELDS,('result','setup_result'))
+        self.assertEqual((row['direction'],row['result'],row['setup_result']),(1,-6102,4))
+        with self.assertRaises(ValueError):observer.fields(bytes(76),observer.REPORT_FIELDS)
+
+    def test_canonical_roots_and_partial_setup_strings(self):
+        self.assertTrue(observer.legal_root('A:\\documents\\phoeNirvana\\nest\\',True))
+        for path in ('A:\\documents\\..\\nest\\','B:\\documents\\nest\\','A:\\documents\\Nest\\','A:\\documents\\nest'):
+            self.assertFalse(observer.legal_root(path,True))
+        value=b'/phoeNirvana\0stale suffix';value+=bytes(256-len(value))
+        self.assertEqual(observer.fixed_string(value,False),'/phoeNirvana')
+        with self.assertRaises(ValueError):observer.fixed_string(value)
+        with self.assertRaises(ValueError):observer.fixed_string(b'x'*256)
+
+    def test_bounded_split_page_reads_and_duplicate_refusal(self):
+        data=bytearray(observer.RAM_BYTES);data[4094:4096]=b'ab';data[8192:8194]=b'cd'
+        rows=[dict(va=0x11000000,pa=observer.BASE,bytes=4096,mapped=True),
+              dict(va=0x11001000,pa=observer.BASE+8192,bytes=4096,mapped=True)]
+        memory=observer.Memory(data,rows)
+        self.assertEqual(memory.resident(0x11000ffe,4),b'abcd')
+        with self.assertRaises(ValueError):memory.resident(0x11002000,1)
+        with self.assertRaises(ValueError):memory.read(observer.BASE-1,1)
+        with self.assertRaises(ValueError):observer.Memory(data,rows+rows[:1])
+
+if __name__=='__main__':unittest.main()

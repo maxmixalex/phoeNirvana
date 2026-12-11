@@ -41,3 +41,17 @@ dependencies remain explicit in [private dependencies](PRIVATE-DEPENDENCIES.md).
 `model` builds the retained Firebird interpreter in a temporary directory using `SUPPORT_LINUX=FALSE` and `TRANSLATION_ENABLED=FALSE`. This validates source compilation only. It does not run guest code or establish model accuracy. Existing compiler warnings in the inherited USB implementation need separate review; compilation success is not a warning-free or runtime-safety claim.
 
 The remaining test files and tools retain research interfaces. Unrestricted `unittest discover` is not the public acceptance command: some tests require excluded historical receipts, selected firmware fragments, or private modules. Restoring an authorized private overlay is a separate workflow, described in `PRIVATE-DEPENDENCIES.md`. Never copy those dependencies into a public commit.
+
+The read-only Nest endpoint observer has three standard-library tests for signed
+receipt fields, bounded roots and split-page reads. Run them independently with:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v test_nest_endpoint_observer
+```
+
+Actual endpoint observation is optional private-input tooling. It requires Python
+3.11 or newer, pyelftools, an authorized strict v3 endpoint, and the exact runtime,
+ELF and source identities named in that endpoint's manifests. It reads fixed
+project receipts without guest calls, file enumeration or RAM writes. Snapshot
+state does not prove transfer history, fresh battery authorization or whole-system
+acceptance. The public tests do not need those private inputs or pyelftools.
