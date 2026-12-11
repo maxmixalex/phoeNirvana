@@ -167,7 +167,7 @@ def main():
                 'PHYSICAL_LO':authority['physical_lo'],'PHYSICAL_HI':authority['physical_hi'],'EPOCH':authority['epoch']}
         header.write_text('#ifndef PN_NEST_BUILD_H\n#define PN_NEST_BUILD_H\n'+
             ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+'#endif\n')
-        for name in ('pn_nest_handoff.c','pn_nest_handoff.h'):
+        for name in ('pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_setup31.c','pn_nest_setup31.h'):
             path=ROOT/'src/nest'/name;sources[str(path)]=file_pin(path)
         sources[str(ROOT/'tools/build_si34_nest.py')]=file_pin(ROOT/'tools/build_si34_nest.py')
         nest_handoff=dict(module=nest_modules[0]['manifest'],authority=authority,generated_header=file_pin(header),
@@ -280,7 +280,7 @@ def main():
     launch += [ROOT/'src/boot_display'/p for p in ('pn_boot_animation.c','pn_launcher_animation.c')]
     launch += [ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/crc32.c',
         legacy/'boot/compressed/memory.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',out/'sram_blob.S']
-    if a.nest:launch.append(ROOT/'src/nest/pn_nest_handoff.c')
+    if a.nest:launch += [ROOT/'src/nest'/name for name in ('pn_nest_handoff.c','pn_nest_setup31.c')]
     objects=[compile_one(p,'launcher',True)for p in launch]
     elf=out/'launcher.elf';binary=out/'launcher.bin'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+

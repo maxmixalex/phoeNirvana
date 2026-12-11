@@ -194,9 +194,13 @@ int32_t pnbr_cm24_startup(uint32_t argument){
     if(pnbr_cm24.result||pnbr_cm24.native_cursor_active||pnbr_cm24.files.open_descriptors)pnbr_cm24_terminal();
 #ifdef PN_NEST_RUNTIME
     int nest_result=pnnest_cm24_after_mount(&pnbr_cm24.lease);
+#ifdef PN_NEST_CAPACITY
+    if(!pnnest_cm24_startup_result(nest_result)) {
+#else
     if(nest_result!=PNNEST_OK&&nest_result!=PNNEST_ABSENT&&
        nest_result!=PNNEST_PENDING_DURABILITY&&nest_result!=PNNEST_CONFLICT&&
        nest_result!=PNNEST_LIMIT&&nest_result!=PNNEST_LOW_BATTERY&&nest_result!=PNNEST_CANCELLED) {
+#endif
         pnbr_cm24.result=nest_result;pnbr_cm24_terminal();
     }
 #endif

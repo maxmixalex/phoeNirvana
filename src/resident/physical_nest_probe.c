@@ -87,7 +87,7 @@ void pnr_nest_physical_probe(void){
  REPORT[12]+=2301-off>1024?1024:2301-off;}
  q=destination(PNNS_BEGIN);name(q->name,"中文 NOTES 1.TNS");if(!send_destination(PNNEST_CONFLICT))return;
  REPORT[13]++;
- q=destination(PNNS_TREE_BEGIN);q->total=2;name(q->name,"章节 甲");if(!send_destination(0))return;
+ q=destination(PNNS_TREE_BEGIN);q->total=2;q->offset=2301;q->bytes=1;name(q->name,"章节 甲");if(!send_destination(0))return;
  q=destination(PNNS_TREE_MKDIR);name(q->name,"第二节");if(!send_destination(0))return;
  for(uint32_t op=PNR_WRITE;op<=PNR_SHUTDOWN;op++){if(!call(op,PNNEST_BUSY))return;REPORT[21]++;}
  if(!call(PNR_READ,0))return;
@@ -102,7 +102,7 @@ void pnr_nest_physical_probe(void){
  REPORT[21]++;
  q=destination(PNNS_TREE_PUBLISH);if(!send_destination(PNNEST_PENDING_DURABILITY))return;
  REPORT[20]++;if(!tree_readback())return;
- q=destination(PNNS_TREE_BEGIN);q->total=2;name(q->name,"章节 甲");if(!send_destination(PNNEST_CONFLICT))return;
+ q=destination(PNNS_TREE_BEGIN);q->total=2;q->offset=2301;q->bytes=1;name(q->name,"章节 甲");if(!send_destination(PNNEST_CONFLICT))return;
  REPORT[24]++;
  q=destination(PNNS_TREE_BEGIN);q->total=1;name(q->name,"cancelled tree");if(!send_destination(0))return;
  q=destination(PNNS_TREE_PUBLISH);if(!send_destination(PNNEST_INVALID))return;

@@ -71,6 +71,11 @@ static int source_read(void *o,const char *name,uint32_t off,void *out,uint32_t 
 static int source_poll(void *o){(void)o;++poll_calls;return low_battery||(poll_low_at&&poll_calls>=poll_low_at)?PNNEST_LOW_BATTERY:0;}
 static int source_lease(void *o){(void)o;++lease_calls;if(lease_fail_at&&lease_calls>=lease_fail_at)busy=1;return busy?PNNEST_BUSY:0;}
 static int sync_native(void *o){(void)o;assert(!busy&&!fd_live);return 0;}
+static int target_absent(void *o,const char *path) {
+    (void)o;struct cm24_nuc_stat metadata;
+    int rc=native_stat(path,&metadata);
+    return !rc?PNNEST_CONFLICT:rc==-1&&error_number==2?0:PNNEST_IO;
+}
 static void init(uint32_t bytes) {
     memset(&temp,0,sizeof(temp));memset(&target,0,sizeof(target));
     fd_live=fd_write=fd_target=reads=writes=renames=unlinks=opens=closes=0;
@@ -79,7 +84,7 @@ static void init(uint32_t bytes) {
     for(uint32_t i=0;i<SIZE;i++)original[i]=(uint8_t)(i*19+7);
 }
 static void inbound_tests(void) {
-    const struct pnnest_cm24_source source={source_read,source_poll,source_lease,0};
+    const struct pnnest_cm24_source source={source_read,source_poll,source_lease,0,target_absent};
     for(uint32_t n=0;n<=SIZE;n+=SIZE) {
         init(n);struct pnnest_cm24_copy c={0};
         assert(pnnest_cm24_copy_inbound(&c,&api,&source,"/native-user-docs/","notes.tns",n,sync_native,0)==PNNEST_PENDING_DURABILITY);
@@ -128,9 +133,92 @@ static void inbound_tests(void) {
         assert(!strcmp(target.path+18,names[i])&&!unlinks);
     }
 }
+static uint32_t setup_kind[3],setup_stats,setup_mkdirs,setup_syncs;
+static int setup_error,setup_bad_return,setup_fail_make,setup_fail_sync;
+static const char *const setup_paths[]={"/native-user-docs","/native-user-docs/phoeNirvana",
+    "/native-user-docs/phoeNirvana/nest"};
+static unsigned setup_index(const char *path) {
+    for(unsigned i=0;i<3;i++)if(!strcmp(path,setup_paths[i]))return i;
+    assert(0);return 0;
+}
+static int setup_read_kind(void *unused,const char *path,uint32_t *kind) {
+    (void)unused;
+    assert(!busy);++setup_stats;unsigned i=setup_index(path);
+    if(setup_error)return setup_bad_return?PNNEST_ABSENT:PNNEST_IO;
+    if(!setup_kind[i])return PNNEST_ABSENT;
+    *kind=setup_kind[i]==0x4000?PNNEST_DIRECTORY:PNNEST_REGULAR;return 0;
+}
+static int setup_make(void *unused,const char *path) {
+    (void)unused;assert(!busy);unsigned i=setup_index(path);
+    assert(i&&setup_kind[i-1]==0x4000&&!setup_kind[i]);++setup_mkdirs;
+    if(setup_fail_make==(int)setup_mkdirs)return PNNEST_IO;
+    setup_kind[i]=0x4000;return 0;
+}
+static int setup_sync(void *unused){(void)unused;assert(!busy);++setup_syncs;return setup_fail_sync?PNNEST_IO:0;}
+static void setup_init(void) {
+    init(0);setup_kind[0]=0x4000;setup_kind[1]=setup_kind[2]=0;
+    setup_stats=setup_mkdirs=setup_syncs=0;setup_error=setup_bad_return=setup_fail_make=setup_fail_sync=0;
+}
+static int setup_call(char *path,uint32_t *created) {
+    const struct pnnest_cm24_source guard={0,source_poll,source_lease,0,0};
+    return pnnest_cm24_prepare_queue(&guard,"/native-user-docs/",path,
+        setup_read_kind,setup_make,setup_sync,0,created);
+}
+static int choice_result,choice_calls;
+static int choose_return(void *unused){(void)unused;++choice_calls;return choice_result;}
+static void setup_and_return_tests(void) {
+    char path[256];uint32_t created,ready;
+    setup_init();assert(!setup_call(path,&created));unsigned boundaries=lease_calls;
+    assert(created==2&&setup_mkdirs==2&&setup_syncs==1&&!strcmp(path,setup_paths[2]));
+    setup_mkdirs=setup_syncs=poll_calls=0;low_battery=1;
+    assert(!setup_call(path,&created)&&!created&&!setup_mkdirs&&!setup_syncs&&!poll_calls);
+    for(unsigned kind=0;kind<3;kind++) {
+        setup_init();setup_kind[1]=setup_kind[2]=0x4000;setup_kind[kind]=0x8000;
+        assert(setup_call(path,&created)==PNNEST_CONFLICT&&!setup_mkdirs&&!setup_syncs);
+    }
+    for(unsigned code=0;code<3;code++) {
+        setup_init();setup_error=code==0?5:2;setup_bad_return=code==1;
+        assert(setup_call(path,&created)==PNNEST_IO&&!setup_mkdirs&&!setup_syncs);
+    }
+    setup_init();low_battery=1;
+    assert(setup_call(path,&created)==PNNEST_LOW_BATTERY&&!setup_mkdirs&&!setup_syncs);
+    setup_init();poll_low_at=2;
+    assert(setup_call(path,&created)==PNNEST_LOW_BATTERY&&created==1&&setup_kind[1]==0x4000&&!setup_kind[2]);
+    setup_init();setup_fail_make=2;
+    assert(setup_call(path,&created)==PNNEST_IO&&created==1&&setup_kind[1]==0x4000&&!setup_kind[2]);
+    setup_init();setup_fail_sync=1;
+    assert(setup_call(path,&created)==PNNEST_IO&&created==2&&setup_kind[2]==0x4000);
+    for(unsigned cut=1;cut<=boundaries;cut++) {
+        setup_init();lease_fail_at=cut;
+        assert(setup_call(path,&created)==PNNEST_BUSY);
+        assert(!unlinks); /* All native callbacks reject access after loss. */
+    }
+    const int affirmatives[]={0x13ef,0,0x13f0,-1,PNNEST_LOW_BATTERY};
+    for(unsigned i=0;i<sizeof(affirmatives)/sizeof(affirmatives[0]);i++) {
+        choice_calls=0;choice_result=affirmatives[i];ready=99;
+        int rc=pnnest_cm24_return_outcome(PNNEST_LOW_BATTERY,0,choose_return,0,&ready);
+        assert(choice_calls==1&&ready==(i==0)&&rc==(i==0?0:PNNEST_CANCELLED));
+    }
+    const int hard[]={PNNEST_IO,PNNEST_BUSY,PNNEST_CORRUPT,PNNEST_INVALID,PNNEST_CANCELLED};
+    for(unsigned i=0;i<sizeof(hard)/sizeof(hard[0]);i++) {
+        choice_calls=0;choice_result=0x13ef;ready=99;
+        assert(pnnest_cm24_return_outcome(hard[i],1,choose_return,0,&ready)==hard[i]);
+        assert(!choice_calls&&!ready);
+    }
+    assert(!pnnest_cm24_return_outcome(PNNEST_PENDING_DURABILITY,0,choose_return,0,&ready)&&ready);
+    const int resource[]={PNNEST_NO_SPACE,PNNEST_NO_MEMORY};
+    for(unsigned i=0;i<2;i++) {
+        choice_calls=0;choice_result=0x13ef;
+        assert(pnnest_cm24_return_outcome(resource[i],0,choose_return,0,&ready)==resource[i]&&!ready&&!choice_calls);
+        assert(!pnnest_cm24_return_outcome(resource[i],1,choose_return,0,&ready)&&ready&&choice_calls==1);
+        choice_result=0;
+        assert(pnnest_cm24_return_outcome(resource[i],1,choose_return,0,&ready)==PNNEST_CANCELLED&&!ready);
+    }
+}
 static unsigned rel_calls,rel_opened,rel_closed,rel_dir_closed,rel_cursor;
 static char actual_path[256];
 static unsigned rel_lease_calls,rel_lease_fail_at,rel_lost;
+static int rel_lower_failure,rel_missing_receipt,rel_attribute_error,rel_attribute_override;
 static int rel_lease(void *o,uint32_t epoch){(void)o;assert(epoch==83);++rel_lease_calls;
     if(rel_lease_fail_at&&rel_lease_calls>=rel_lease_fail_at)rel_lost=1;
     return rel_lost?PNNEST_BUSY:0;}
@@ -138,8 +226,8 @@ static void rel_info(void *v) {
     uint8_t *p=v;memset(p,0,320);strcpy((char *)p+13,rel_cursor?"system.tns":"notes.tns");
     p[0x10d]=rel_cursor?4:0;p[0x120]=(uint8_t)SIZE;p[0x121]=(uint8_t)(SIZE>>8);
 }
-static int32_t rel_first(void *v,const char *path){assert(!rel_lost);++rel_calls;strcpy(actual_path,path);rel_cursor=0;rel_info(v);return 0;}
-static int32_t rel_next(void *v){assert(!rel_lost);++rel_calls;if(++rel_cursor==2)return PNNEST_REL31_END;rel_info(v);return 0;}
+static int32_t rel_first(void *v,const char *path,uint32_t sequence,int32_t *lower_status){assert(!rel_lost&&sequence);++rel_calls;strcpy(actual_path,path);rel_cursor=0;rel_info(v);if(!rel_missing_receipt)*lower_status=rel_lower_failure;return rel_lower_failure?PNNEST_REL31_END:0;}
+static int32_t rel_next(void *v,uint32_t sequence,int32_t *lower_status){assert(!rel_lost&&sequence);++rel_calls;if(++rel_cursor==2){if(!rel_missing_receipt)*lower_status=rel_lower_failure?rel_lower_failure:18;return PNNEST_REL31_END;}rel_info(v);if(!rel_missing_receipt)*lower_status=rel_lower_failure;return rel_lower_failure?PNNEST_REL31_END:0;}
 static int32_t rel_end(void *v){(void)v;assert(!rel_lost);++rel_calls;++rel_dir_closed;return 0;}
 static int32_t rel_open(uint32_t dev,const char *path,uint32_t flags,uint32_t mode) {
     assert(!rel_lost&&!dev&&!flags&&mode==0x100);++rel_calls;++rel_opened;strcpy(actual_path,path);position=0;return 3;
@@ -147,7 +235,13 @@ static int32_t rel_open(uint32_t dev,const char *path,uint32_t flags,uint32_t mo
 static int32_t rel_seek(int32_t fd,int32_t off,uint32_t whence){assert(!rel_lost&&fd==3);++rel_calls;position=whence==2?SIZE:(uint32_t)off;return (int32_t)position;}
 static int32_t rel_read(int32_t fd,void *out,uint32_t n){assert(!rel_lost&&fd==3);++rel_calls;uint32_t got=SIZE-position;if(got>n)got=n;memcpy(out,original+position,got);position+=got;return (int32_t)got;}
 static int32_t rel_close(int32_t fd){assert(!rel_lost&&fd==3);++rel_calls;++rel_closed;return 0;}
-static const struct pnnest_rel31_api rel={rel_first,rel_next,rel_end,rel_open,rel_seek,rel_read,rel_close};
+static int32_t rel_attributes(uint8_t *attributes,const char *path) {
+    assert(!rel_lost);++rel_calls;size_t n=strlen(path);
+    *attributes=rel_attribute_override?(uint8_t)rel_attribute_override:
+        n>=4&&!strcmp(path+n-4,"nest")?0x30:0x20;
+    return rel_attribute_error;
+}
+static const struct pnnest_rel31_api rel={rel_first,rel_next,rel_end,rel_open,rel_seek,rel_read,rel_close,rel_attributes};
 static void rel_tests(void) {
     init(SIZE);struct pnnest_rel31 s={0};struct pnnest_rel31_request q={0};
     assert(!pnnest_rel31_bind(&s,&rel,"D:\\User Files\\App\\nest\\",83,rel_lease,0));
@@ -178,6 +272,20 @@ static void rel_tests(void) {
         }
     }
     rel_lost=rel_lease_fail_at=0;
+    for(unsigned variant=0;variant<5;variant++) {
+        struct pnnest_rel31 owner={0};struct pnnest_rel31_request request={0};
+        rel_lower_failure=variant==0?5:0;rel_missing_receipt=variant==1;
+        rel_attribute_error=variant==2?-3000:variant==3?PNNEST_REL31_END:0;
+        rel_attribute_override=variant==4?0x20:0;
+        assert(!pnnest_rel31_bind(&owner,&rel,"D:\\User Files\\App\\nest\\",83,rel_lease,0));
+        request.operation=PNNEST_REL31_LIST;request.sequence=1;
+        unsigned opened_before=rel_opened;
+        int result=pnnest_rel31_request(&owner,&request);
+        assert(result==(variant<3?PNNEST_IO:variant==3?PNNEST_ABSENT:PNNEST_CONFLICT));
+        assert(owner.faulted==(variant<3)&&rel_opened==opened_before);
+        if(variant==1)assert(owner.opened==owner.closed); /* invalid receipt still closes owned cursor */
+    }
+    rel_lower_failure=rel_missing_receipt=rel_attribute_error=rel_attribute_override=0;
 }
 static uint32_t independent_crc(struct pnnest_handoff *r) {
     uint32_t crc=~0u;uint8_t *p=(uint8_t *)r;
@@ -226,4 +334,4 @@ static void handoff_tests(void) {
     assert(pnnest_handoff_install_authority(h,sizeof(context),0x102dc6b0,authority,sizeof(authority),83));
     memset(h,0,sizeof(*h));assert(!pnnest_handoff_valid(h,sizeof(context),0x102dc6b0));
 }
-int main(void){inbound_tests();rel_tests();handoff_tests();puts("{\"status\":\"PASS\",\"source_deletes\":0,\"handoff_corruption_offsets\":544,\"native_OS_executed\":false}");return 0;}
+int main(void){inbound_tests();setup_and_return_tests();rel_tests();handoff_tests();puts("{\"status\":\"PASS\",\"source_deletes\":0,\"handoff_corruption_offsets\":544,\"queue_setup_and_return_choice\":true,\"native_OS_executed\":false}");return 0;}

@@ -32,26 +32,40 @@ static int native_path(struct pnnest_rel31 *s,const char *relative,int pattern) 
     if(pattern){if(n)s->native_path[used++]='\\';s->native_path[used++]='*';}
     s->native_path[used]=0;return 0;
 }
+static int path_kind(struct pnnest_rel31 *s,int directory) {
+    uint8_t attributes=0;
+    if(s->lease(s->owner,s->epoch))return PNNEST_IO;
+    int32_t rc=s->api->attributes(&attributes,s->native_path);
+    if(s->lease(s->owner,s->epoch))return PNNEST_IO;
+    if(rc)return rc==PNNEST_REL31_END?PNNEST_ABSENT:PNNEST_IO;
+    if((attributes&14)||!!(attributes&16)!=!!directory)return PNNEST_CONFLICT;
+    return 0;
+}
 int pnnest_rel31_bind(struct pnnest_rel31 *s,const struct pnnest_rel31_api *a,
     const char *root,uint32_t epoch,int (*lease)(void *,uint32_t),void *owner) {
     if(!s||s->epoch||s->busy||s->faulted||!a||!a->first||!a->next||!a->end||
-       !a->open||!a->seek||!a->read||!a->close||!root_valid(root)||!epoch||!lease)return PNNEST_INVALID;
+       !a->open||!a->seek||!a->read||!a->close||!a->attributes||!root_valid(root)||!epoch||!lease)return PNNEST_INVALID;
     s->api=a;s->epoch=epoch;s->lease=lease;s->owner=owner;copy(s->queue_root,root,length(root)+1);return 0;
 }
 static int enumeration(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,const char *relative) {
     if(q->cursor>=PNNEST_REL31_ENUM_LIMIT)return PNNEST_LIMIT;
     int rc=native_path(s,relative,1);if(rc)return rc;
+    uint32_t pattern=length(s->native_path)-2;s->native_path[pattern]=0;
+    rc=path_kind(s,1);s->native_path[pattern]='\\';if(rc)return rc;
     zero(s->directory,sizeof(s->directory));
     if(s->lease(s->owner,s->epoch))return PNNEST_IO;
-    int32_t native=s->api->first(s->directory,s->native_path);uint32_t opened=native==0;
+    int32_t lower=PNNEST_IO;
+    int32_t native=s->api->first(s->directory,s->native_path,q->sequence,&lower);
+    uint32_t opened=native==0||le32(s->directory+0x128)!=0;
     if(opened)++s->opened;
     if(s->lease(s->owner,s->epoch))return PNNEST_IO;
-    if(native!=0&&native!=PNNEST_REL31_END)return PNNEST_IO;
+    if((native==0&&lower!=0)||(native!=0&&(native!=PNNEST_REL31_END||lower!=18)))rc=PNNEST_IO;
     uint32_t index=0;
-    while(native==0&&index<q->cursor) {
+    while(!rc&&native==0&&index<q->cursor) {
         if(s->lease(s->owner,s->epoch)){rc=PNNEST_IO;break;}
-        native=s->api->next(s->directory);++index;
+        lower=PNNEST_IO;native=s->api->next(s->directory,q->sequence,&lower);++index;
         if(s->lease(s->owner,s->epoch)){rc=PNNEST_IO;break;}
+        if((native==0&&lower!=0)||(native!=0&&(native!=PNNEST_REL31_END||lower!=18)))rc=PNNEST_IO;
     }
     if(!rc&&native==0) {
         const char *name=(const char *)s->directory+13;uint32_t n=length(name),base=length(relative);
@@ -77,6 +91,7 @@ static int read_chunk(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,cons
     if(!q->bytes||q->bytes>PNNEST_BUFFER_BYTES||q->expected_size>PNNEST_MAX_FILE_BYTES||
        q->offset>q->expected_size)return PNNEST_INVALID;
     int rc=native_path(s,relative,0);if(rc)return rc;
+    rc=path_kind(s,0);if(rc)return rc;
     if(s->lease(s->owner,s->epoch))return PNNEST_IO;
     int32_t fd=s->api->open(0,s->native_path,0,0x100);
     if(fd>=0)++s->opened;
@@ -133,18 +148,67 @@ int pnnest_rel31_request(struct pnnest_rel31 *s,struct pnnest_rel31_request *sha
     if(rc==PNNEST_IO)s->faulted=1;
     s->last_sequence=q.sequence;s->busy=0;shared->status=rc;return rc;
 }
+/* This private record is never supplied by a gateway caller. Counters are
+ * monotonic across scopes; status/kind are invalidated before every call.
+ * Missing, duplicate, nested, stale or wrong-kind receipts are hard failures. */
+volatile struct pnnest_rel31_observation pnnest_rel31_observer;
+const uint32_t pnnest_rel31_observer_bytes=sizeof(pnnest_rel31_observer);
+const uint32_t pnnest_rel31_observer_protocol[4]={0x4f524e50u,1,0x10396b4cu,0x10396d90u};
+static int scope_begin(uint32_t kind,uint32_t sequence,uint32_t *before) {
+    if(pnnest_rel31_observer.active||pnnest_rel31_observer.busy){pnnest_rel31_observer.fault=1;return PNNEST_IO;}
+    if(!sequence||sequence<pnnest_rel31_observer.last_sequence||pnnest_rel31_observer.calls==UINT32_MAX)return PNNEST_IO;
+    *before=pnnest_rel31_observer.calls;pnnest_rel31_observer.active=1;pnnest_rel31_observer.sequence=sequence;pnnest_rel31_observer.last_sequence=sequence;
+    pnnest_rel31_observer.expected=kind;pnnest_rel31_observer.kind=0;pnnest_rel31_observer.status=PNNEST_IO;pnnest_rel31_observer.fault=0;return 0;
+}
+static int scope_end(uint32_t kind,uint32_t sequence,uint32_t before,int32_t *status) {
+    int valid=pnnest_rel31_observer.active&&pnnest_rel31_observer.sequence==sequence&&!pnnest_rel31_observer.busy&&!pnnest_rel31_observer.fault&&
+        pnnest_rel31_observer.expected==kind&&pnnest_rel31_observer.kind==kind&&pnnest_rel31_observer.calls==before+1;
+    pnnest_rel31_observer.active=0;pnnest_rel31_observer.expected=0;
+    if(!valid)return PNNEST_IO;
+    *status=pnnest_rel31_observer.status;return 0;
+}
+static uint32_t observe_enter(uint32_t kind) {
+    if(pnnest_rel31_observer.active&&(pnnest_rel31_observer.busy||pnnest_rel31_observer.expected!=kind))pnnest_rel31_observer.fault=1;
+    uint32_t outer=!pnnest_rel31_observer.busy;pnnest_rel31_observer.busy=1;return outer;
+}
+static void observe_leave(uint32_t kind,int32_t status,uint32_t outer) {
+    if(pnnest_rel31_observer.calls==UINT32_MAX)pnnest_rel31_observer.fault=1;else ++pnnest_rel31_observer.calls;
+    pnnest_rel31_observer.kind=kind;pnnest_rel31_observer.status=status;
+    if(outer)pnnest_rel31_observer.busy=0;
+}
+int32_t pnnest_rel31_first_lower(uint32_t volume,const char *pattern,uint32_t required,uint32_t allowed,void *info) {
+    uint32_t outer=observe_enter(1);
+    int32_t rc=((int32_t (*)(uint32_t,const char *,uint32_t,uint32_t,void *))(uintptr_t)0x1039d64cu)
+        (volume,pattern,required,allowed,info);
+    observe_leave(1,rc,outer);return rc;
+}
+int32_t pnnest_rel31_next_lower(void *info) {
+    uint32_t outer=observe_enter(2);
+    int32_t rc=((int32_t (*)(void *))(uintptr_t)0x1039d798u)(info);
+    observe_leave(2,rc,outer);return rc;
+}
+static int32_t observed_first(void *info,const char *path,uint32_t sequence,int32_t *status) {
+    uint32_t before;int rc=scope_begin(1,sequence,&before);if(rc)return rc;
+    int32_t native=((int32_t (*)(void *,const char *))(uintptr_t)0x10396a1cu)(info,path);
+    rc=scope_end(1,sequence,before,status);return rc?rc:native;
+}
+static int32_t observed_next(void *info,uint32_t sequence,int32_t *status) {
+    uint32_t before;int rc=scope_begin(2,sequence,&before);if(rc)return rc;
+    int32_t native=((int32_t (*)(void *))(uintptr_t)0x10396c88u)(info);
+    rc=scope_end(2,sequence,before,status);return rc?rc:native;
+}
 const struct pnnest_rel31_api *pnnest_rel31_cm_api(void) {
 #if defined(PN_STOCK31_SIGNATURE)
     return NULL;
 #else
     static const struct pnnest_rel31_api api={
-        (int32_t (*)(void *,const char *))(uintptr_t)0x10396a1cu,
-        (int32_t (*)(void *))(uintptr_t)0x10396c88u,
+        observed_first,observed_next,
         (int32_t (*)(void *))(uintptr_t)0x10396e34u,
         (int32_t (*)(uint32_t,const char *,uint32_t,uint32_t))(uintptr_t)PNSC_REL31_OPEN,
         (int32_t (*)(int32_t,int32_t,uint32_t))(uintptr_t)PNSC_REL31_SEEK,
         (int32_t (*)(int32_t,void *,uint32_t))(uintptr_t)PNSC_REL31_READ,
-        (int32_t (*)(int32_t))(uintptr_t)PNSC_REL31_CLOSE};
+        (int32_t (*)(int32_t))(uintptr_t)PNSC_REL31_CLOSE,
+        (int32_t (*)(uint8_t *,const char *))(uintptr_t)0x10396fa8u};
     return &api;
 #endif
 }

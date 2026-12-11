@@ -67,9 +67,9 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
     nest_headers=[]
     if nest:
         legacy=ROOT/'legacy/CM24/source/boot/compressed'
-        sources += [ROOT/'src/nest'/name for name in ('pn_nest_path.c','pn_nest_rel31.c','pn_nest_stock31.c')]
+        sources += [ROOT/'src/nest'/name for name in ('pn_nest_path.c','pn_nest_rel31.c','pn_nest_stock31.c','pn_nest_capacity.c')]
         sources += [legacy/'vendor/7zip/Sha256.c',legacy/'memory.c']
-        nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h')]
+        nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h','pn_nest_capacity.h')]
         nest_headers += list((legacy/'vendor/7zip').glob('*.h'))+list((legacy/'freestanding').glob('*.h'))
 
     linker=ROOT/'src/resident/resident31.ld';elf_path=out/'resident31.elf'
@@ -128,6 +128,10 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         expected={name:row['cm_entries']for name,row in platform_abi['replacements'].items()}
         if selected_patches!=expected:raise ValueError('CM replacement contract changed; CX must be independently rederived')
         selected_patches={name:row['cx_entries']for name,row in platform_abi['replacements'].items()}
+    nest_observer_patches=[]
+    if nest:
+        from nest_rel31_observer_patch import observer_patches,apply_observers
+        nest_observer_patches=observer_patches(bytes(raw),symbols)
     patches=[]
     for target,addresses in selected_patches.items():
         for address in addresses:
@@ -135,6 +139,9 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
             raw[offset:offset+8]=after
             patches.append(dict(address=address,target=target,target_address=symbols[target],
                                 before=before.hex(),after=after.hex()))
+    if nest:
+        apply_observers(raw,nest_observer_patches)
+        patches+=nest_observer_patches
     profile=out/'profile-image.bin';profile.write_bytes(raw)
     report=dict(schema='phoe-si3-resident-build/2',hardware=False,physical_execution_allowed=False,
         source=pin(raw_path),elf=pin(elf_path),profile_image=pin(profile),command=command,
@@ -162,13 +169,28 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
                      shared_lo=0x11538000,shared_hi=0x1153c000),
         interpretation='Full original image only for access profiling. No omitted-page closure or CM physical layout claim.')
     if nest:
+        report['nest_observer_patches']=nest_observer_patches
+        report['source_files'].append(pin(ROOT/'tools/nest_rel31_observer_patch.py'))
         address=symbols['pnr_nest_layout']
         for segment in elf.iter_segments():
             if segment['p_type']=='PT_LOAD' and segment['p_vaddr']<=address and address+20<=segment['p_vaddr']+segment['p_filesz']:
                 offset=address-segment['p_vaddr'];layout=struct.unpack('<5I',segment.data()[offset:offset+20]);break
         else:raise ValueError('Nest memory layout absent')
         report['nest_layout']=dict(zip(('authority_bytes','source_context_bytes','destination_context_bytes','source_request_bytes','destination_request_bytes'),layout))
-        report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3]),existing_shared_payload_bytes=8192,extra_threads=0)
+        def elf_words(name,count):
+            address=symbols[name]
+            for segment in elf.iter_segments():
+                if segment['p_type']=='PT_LOAD' and segment['p_vaddr']<=address and address+count*4<=segment['p_vaddr']+segment['p_filesz']:
+                    offset=address-segment['p_vaddr']
+                    return list(struct.unpack('<'+str(count)+'I',segment.data()[offset:offset+count*4]))
+            raise ValueError('Nest observer identity absent from resident ELF')
+        observer_bytes=elf_words('pnnest_rel31_observer_bytes',1)[0]
+        observer_protocol=elf_words('pnnest_rel31_observer_protocol',4)
+        if observer_bytes!=36 or observer_protocol!=[0x4f524e50,1,0x10396b4c,0x10396d90]:
+            raise ValueError('Nest observer ABI mismatch')
+        report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3])+observer_bytes,
+            observer_address=symbols['pnnest_rel31_observer'],observer_bytes=observer_bytes,
+            observer_protocol=observer_protocol,existing_shared_payload_bytes=8192,extra_threads=0)
     if platform_abi:
         report.update(platform='cx',platform_abi=platform_abi,generated_platform_header=pin(platform_header),
                       resident_execution_qualified=False,OS64_runtime_qualified=False)

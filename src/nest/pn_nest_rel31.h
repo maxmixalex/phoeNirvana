@@ -7,13 +7,16 @@
 #define PNNEST_REL31_END ((int32_t)0xfffff430u)
 enum pnnest_rel31_operation { PNNEST_REL31_LIST=1, PNNEST_REL31_READ=2 };
 struct pnnest_rel31_api {
-    int32_t (*first)(void *,const char *);
-    int32_t (*next)(void *);
+    /* first/next must supply the actual lower status for this request scope.
+     * Native -3024 alone is not EOF: the original wrappers collapse errors. */
+    int32_t (*first)(void *,const char *,uint32_t,int32_t *);
+    int32_t (*next)(void *,uint32_t,int32_t *);
     int32_t (*end)(void *);
     int32_t (*open)(uint32_t,const char *,uint32_t,uint32_t);
     int32_t (*seek)(int32_t,int32_t,uint32_t);
     int32_t (*read)(int32_t,void *,uint32_t);
     int32_t (*close)(int32_t);
+    int32_t (*attributes)(uint8_t *,const char *);
 };
 struct pnnest_rel31_request {
     uint32_t operation,sequence,cursor,offset,bytes,expected_size;
@@ -54,4 +57,16 @@ int pnnest_rel31_request(struct pnnest_rel31 *,struct pnnest_rel31_request *);
 /* Exact CM3.1 c4adaaf1 inventory ABI only. For foreign PN_STOCK31_SIGNATURE
  * selections this returns NULL; CX addresses must be separately established. */
 const struct pnnest_rel31_api *pnnest_rel31_cm_api(void);
+/* Offline derived resident callsite observers only. Build qualification pins
+ * the original BL identity and records these exact two replacements. The
+ * wrappers call the same original lower functions and return unchanged ABI
+ * results; they do not alter raw firmware or grant a filesystem operation. */
+int32_t pnnest_rel31_first_lower(uint32_t,const char *,uint32_t,uint32_t,void *);
+int32_t pnnest_rel31_next_lower(void *);
+struct pnnest_rel31_observation {
+    uint32_t active,sequence,last_sequence,expected,busy,calls,kind,fault;
+    int32_t status;
+};
+extern volatile struct pnnest_rel31_observation pnnest_rel31_observer;
+extern const uint32_t pnnest_rel31_observer_bytes;
 #endif

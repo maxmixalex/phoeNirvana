@@ -14,7 +14,8 @@ python3 build.py status
 
 The suite also includes Nest engine fault cuts, bounded lifecycle and tree
 inventory, UTF-8 path and root handoff validation, native-adapter fixtures,
-24 destination gateway scenarios, and the exact 388-page split-bank layout
+27 destination gateway scenarios, 74 capacity-policy boundaries, three
+synthetic observer-branch derivation checks, and the exact 388-page split-bank layout
 with overlap and malformed-layout negative controls. The battery check runs
 the existing fourteen classification boundaries under UndefinedBehaviorSanitizer;
 it never calls the firmware driver or accesses native MMIO. Portable engine
@@ -24,7 +25,8 @@ To run just this increment:
 
 ```sh
 PYTHONPATH=host:tools:tests python3 -m unittest -v \
-  test_nest test_nest_stock31 test_nest_layout test_cm24_battery_policy
+  test_nest test_nest_stock31 test_nest_capacity test_nest_observer_patch \
+  test_nest_layout test_cm24_battery_policy
 ```
 
 The optional native builders and probes are outside this command. Their source

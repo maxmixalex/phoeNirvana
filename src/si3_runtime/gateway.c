@@ -6,7 +6,7 @@
 #if defined(PN_NEST_RUNTIME)
 #include "../nest/pn_nest_rel31.h"
 #include "../nest/pn_nest_stock31_protocol.h"
-const uint32_t pnsg_nest_protocol[4]={0x474e4e50u,2,sizeof(struct pnnest_rel31_request),sizeof(struct pnns_request)};
+const uint32_t pnsg_nest_protocol[4]={0x474e4e50u,3,sizeof(struct pnnest_rel31_request),sizeof(struct pnns_request)};
 #endif
 
 volatile struct pnsg_config pnsg_config = {PNSG_MAGIC, 0, 0, 0, 83, 15555};

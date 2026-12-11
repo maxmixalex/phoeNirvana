@@ -71,6 +71,7 @@ def load_module(path):
         nm,_,ns=load_nest(m['nest_module']['path'])
         check(nm['save_module']==m['save_module'],'startup/Nest save pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
+        if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
     check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
     check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
     return m,blob,symbols
@@ -136,12 +137,14 @@ def main():
         nm,_,ns=load_nest(a.nest_module)
         check(nm['save_module']==pin(a.save_module),'Nest/startup save pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
+        if nm.get('native_capacity_preflight'):imports['pnnest_cm24_startup_result']=ns['pnnest_cm24_startup_result']
     cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
          '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
          '-I'+str(saved/'src/save_service'),'-I'+str(saved/'src/lifecycle'),
          '-Wl,-T,'+str(saved/'src/save_service/cm24_boot_recover.ld')]
     if a.nest_module:cmd+=['-DPN_NEST_RUNTIME','-I'+str(saved/'src/nest')]
+    if a.nest_module and nm.get('native_capacity_preflight'):cmd+=['-DPN_NEST_CAPACITY']
     cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
     cmd+=[str(saved/n)for n in SOURCES if n.endswith('.c')]+['-o',str(elf)]
     run=subprocess.run(cmd,capture_output=True);(out/'build.stdout').write_bytes(run.stdout);(out/'build.stderr').write_bytes(run.stderr);run.check_returncode()

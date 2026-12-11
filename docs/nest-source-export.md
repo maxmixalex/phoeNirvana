@@ -29,6 +29,7 @@ The stock31 destination/protocol files in the same directory are separately owne
 
 * `tests/model/nest_faults.c`
 * `tests/model/nest_native_components.c`
+* `tests/model/nest_setup_cm24_probe.c`
 * `tests/model/nest_tree.c`
 * `tests/test_nest.py`
 * `tools/build_si34_nest.py`
@@ -36,7 +37,7 @@ The stock31 destination/protocol files in the same directory are separately owne
 * `tools/verify_nest_cm24_names.py`
 * `docs/nest-source-export.md`
 
-The first four tests use synthetic data. The two native-name tools require explicit, hash-pinned private firmware and existing project fixture inputs, create only new synthetic logical volumes and report component-level evidence. They neither contain nor download firmware. The CM24 tool derives a private initialization fixture from the supplied pinned project harness; it must retain the declaration that its RTOS/task/block boundaries are a single-task logical model.
+The host tests use synthetic data. The setup probe contains project code and numeric native ABI references only. The two native-name tools require explicit, hash-pinned private firmware and existing project fixture inputs, create only new synthetic logical volumes and report component-level evidence. They neither contain nor download firmware. The CM24 tool derives a private initialization fixture from the supplied pinned project harness; it must retain the declaration that its RTOS/task/block boundaries are a single-task logical model. The stock setup31 source and observer-patch builder are separately reviewed by the public-audit agent.
 
 ## Narrow changes to existing project files
 

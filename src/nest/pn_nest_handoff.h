@@ -23,7 +23,8 @@ int pnnest_launcher_queue(const char *,char out[256]);
  * CRC detects accidental corruption, not authenticity/physical durability. */
 /* Actual pinned CM3.1 producer. Calls Documents getter10005d40, canonical
  * converter10368888, currentdrive1036a0e8 and mountresolver1036d4bc, then checks
- * the real mount table/drive. reserved=1 records native canonical roots. */
+ * the real mount table and matching live REL drive handle, independently of
+ * the canonicalizer's logical A: index. reserved=1 records native roots. */
 int pnnest_handoff_capture_native(struct pnnest_handoff *,uint32_t,const char *,uint32_t);
 /* Pre-guest decoder only. The caller separately proves this exact physical
  * span maps to the matched capsule's private authority symbol. Requires a

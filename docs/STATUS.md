@@ -21,26 +21,26 @@ These hashes identify private inputs, not public downloads or redistribution per
 | Scope | State and limit |
 | --- | --- |
 | Private source recovery | Complete bundle and tree verified; original private history preserved outside this repository. |
-| Public source tests | 106 tests passed in the 17 explicitly selected synthetic modules. No private guest is booted. |
+| Public source tests | 106 tests passed in the 17 explicitly selected synthetic modules. GitHub run 48712986231 passed on public commit `543c13e62294805b358dcb6b745d84f05cd3e6ca`. No private guest is booted by CI. |
 | Public host model | Compiles; three inherited warnings remain, including USB bounds warnings. No runtime qualification follows from compilation. |
 | Restored stock endpoint | Exact current stock 3.1 endpoint recovered and resumed through normal keys. Stock Home, Settings and Status respond. Fresh Status displays 26.7 MB available; this rounded UI value is not the exact capacity API result. |
-| r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. Normal return, uninstall and repeated startup remain open. |
+| r5/v5 ordinary installation | 16 MiB ordinary USB PUT/full GET identities verified; normal installer completed, paired Launcher booted through animation, language/font selection and modern Home. Old backup retained. The normal Settings return subsequently reached stock 3.1 Chinese Home without external Reset or memory injection. Uninstall and repeated full startup remain open. |
 | Other fixed capacities | 32/48/64 MiB construction and filesystem measurements have historical evidence; current ordinary installation/boot/return regressions remain unexecuted. |
-| Deep sleep and wake | Current r5 ordinary Off enters sleep. A separate 6-second hold has zero CPU instructions and zero NAND writes. Short ON returns to Home without another sleep entry; Calculator 2+3=5 and a new document save work afterwards. Ordinary post-wake NNSE GET and paired PUT/GET both complete with exact document bytes and strict endpoint validation. Long ON, browser reopen and repeated scenario qualification remain ongoing. The earlier failed USB branch used the wrong host transport protocol and was not resumed. |
+| Deep sleep and wake | Current r5 ordinary Off enters sleep. Two separate 6-second sleeping holds, including one after USB use, have zero CPU instructions and zero NAND writes with unchanged RAM, SRAM, CPU state and PC. Short ON, a 3-second ON, and another 90 ms ON resume without immediately sleeping again. Post-wake Calculator, ordinary Save, browser close/reopen and exact NNSE GET/paired PUT-GET pass. The reopened document contains both 2+3=5 and 7*6=42. This is a bounded ordinary loop, not all application/power scenarios or final Nest-runtime qualification. The earlier wrong-host-protocol USB failure was not resumed. |
 | Battery and VBUS | A separately identified ADC input model and source-only controls are implemented. Stock normal/low/critical observations exist; modern integration and all low-battery transaction gates remain unqualified. Existing fixed-ADC endpoints do not prove physical battery accuracy or charging safety. |
 | Memory and applications | At current r5 Home, copied-heap original ARM libc and actual public SDK allocation components each pass 256/512/768 KiB and 1 MiB full read/write/free with exact pool restoration (8 cases). Explicit SVC fixture; this is not installed Ndless. Full application and final Nest-candidate memory qualification remain open. |
 | Ndless | Full installation and real third-party application execution on the current candidate remain unqualified. Public SDK allocation results are not Ndless evidence. |
 | Document safety | A historical Lua serializer out-of-memory case can lose saved state while reporting success. It remains an unresolved release blocker. No rejected repair has been imported. |
 | Reset and persistence | Historical idle CPU-only Reset retained stock files. It does not cover in-flight saves, whole-device Reset, sudden power loss or the new candidate. Protocol 1 with `lower_barrier=false` does not prove physical-media persistence. |
 | Nest | Portable engine and bounded source-retaining native flat/tree publication source are present. Synthetic host fault tests and separate original ARM/controller component runs pass, including UTF-8 names, no-replace conflicts, two file readbacks, tree cancellation and storage lease guards. The new 1852 KiB candidate uses a 388-page resident capsule and fixed 32 KiB Nest module. Full ordinary startup/Return and bidirectional browser handoff remain unqualified. Automatic queue initialization and a continue-without-transfer choice during low battery are still being completed. Native lower_barrier is false; source deletion is unavailable. |
-| Normal return and switching | Historical endpoints exist; final-candidate cancellation, document handling and repeated switching remain to be tested. |
+| Normal return and switching | The unchanged r5 runtime returned through the normal Settings menu and its confirmation to stock 3.1 Chinese Home. The final paired endpoint has the exact original 3.1 code identity. Final Nest-candidate cancellation, transfer handling and repeated switching remain to be tested. |
 | Physical hardware | Not run or authorized in this phase. Actual power consumption, battery accuracy and hardware sudden-power-loss safety are not inferred from a model. |
 
 ## Current execution order
 
-1. Preserve the now completed ordinary 16 MiB install/first-boot endpoint, with its exact runtime, Launcher, PNCZ and container identity.
-2. Verify r5 sleep/wake, stock return, real document operations and memory on that candidate.
-3. Integrate bounded Nest services at valid filesystem lifecycle points, keeping source deletion disabled where persistence proof is unavailable.
-4. Bind focused regressions and remaining blockers to one final candidate before considering separate SI-5 admission.
+1. Use the preserved r5 ordinary install, document/USB, repeated wake and stock-return endpoints as exact recovery inputs.
+2. Finish bounded Nest lifecycle, real capacity checks, queue setup and precise original-filesystem error handling, keeping source deletion disabled where persistence proof is unavailable.
+3. Build one paired Nest runtime/Launcher candidate and run ordinary startup, bidirectional browser handoff, return and focused regressions on it.
+4. Bind remaining application, power, persistence and memory results to that same candidate before considering separate SI-5 admission.
 
 The current platform is CM-C CAS only. Untested CX revisions and non-CAS platforms are not part of this qualification gate. Historical successes are not inherited automatically by new runtime or resource bytes.

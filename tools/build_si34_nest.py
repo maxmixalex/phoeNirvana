@@ -20,6 +20,7 @@ IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
 SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h',
  'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_cm24.c','pn_nest_cm24.h',
  'pn_nest_tree.c','pn_nest_tree.h',
+ 'pn_nest_capacity.c','pn_nest_capacity.h',
  'pn_nest_native_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
  'pn_nest_rel31.h','pn_nest_stock31_protocol.h')]+[
  'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
@@ -27,14 +28,15 @@ SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h'
  'src/si3_runtime/gateway.h','legacy/CM24/source/boot/compressed/memory.c']
 
 
-def gateway_binding(path):
+def gateway_binding(path,capacity=False):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
     check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Nest needs ARM gateway')
     table={s.name:s for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
     marker=table.get('pnsg_nest_protocol')
     check(marker is not None and marker['st_size']==16,'Nest gateway feature marker absent')
     section=elf.get_section(marker['st_shndx']);off=marker['st_value']-section['sh_addr']
-    check(section.data()[off:off+16]==struct.pack('<4I',0x474e4e50,2,1324,1324),
+    marker_data=struct.pack('<4I',0x474e4e50,3 if capacity else 2,1324,1324)
+    check(section.data()[off:off+16]==marker_data,
           'Nest gateway wire protocol mismatch')
     check(0x11538000<=marker['st_value']<=0x1153b000-16 and not(section['sh_flags']&1),
           'Nest protocol marker is not readonly in gateway extent')
@@ -42,7 +44,18 @@ def gateway_binding(path):
     check(s is not None and 0x11538000<=s['st_value']<s['st_value']+s['st_size']<=0x1153b000,'Nest gateway entry bounds')
     section=elf.get_section(s['st_shndx']);off=s['st_value']-section['sh_addr']
     code=section.data()[off:off+s['st_size']]
-    return dict(address=s['st_value'],bytes=len(code),sha256=sha(code))
+    binding=dict(address=s['st_value'],bytes=len(code),sha256=sha(code))
+    if capacity:
+        imports={}
+        for name,size in (('pnsi_sectors',4),('pnsg_config',24)):
+            v=table.get(name)
+            check(v is not None and v['st_size']==size and
+                  0x11538000<=v['st_value']<v['st_value']+size<=0x1153b000,
+                  'Nest capacity configuration symbol differs: '+name)
+            imports[name]=v['st_value']
+        binding.update(capacity_imports=imports,protocol_address=marker['st_value'],
+                       protocol_sha256=sha(marker_data),protocol_version=3)
+    return binding
 
 
 def elf_data(path):
@@ -65,6 +78,8 @@ def elf_data(path):
 
 def load_module(path):
     m=json.loads(Path(path).read_text())
+    capacity=m.get('native_capacity_preflight',False)
+    check(type(capacity) is bool,'Nest capacity declaration differs')
     check(type(m.get('native_battery_adapter')) is bool and m['battery_reader_qualified'] is False and
           m['unknown_battery_refuses_queue'] is True,'Nest battery qualification/scope differs')
     check(m['schema']=='si34-native-nest-build/1' and m['physical_execution_allowed'] is False and
@@ -74,7 +89,7 @@ def load_module(path):
           'Nest scope/ABI differs')
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
-    data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'])
+    data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
     check(('pnnest_cm24_power_poll' in symbols)==m['native_battery_adapter'] and
           ('pncm_power_last' in symbols)==m['native_battery_adapter'],'Nest battery adapter code/state mismatch')
     if m['native_battery_adapter']:
@@ -82,6 +97,9 @@ def load_module(path):
         check(any(x['flags']==5 and x['address']<=battery<x['address']+x['bytes'] for x in loads),
               'Nest battery reader is not owned module RX code')
     imports={name:ss[name] for name in IMPORTS};imports['pnsg_nest_exchange']=binding['address']
+    if capacity:
+        imports.update(binding['capacity_imports'])
+        check('pnnest_capacity_check' in symbols,'Nest native capacity implementation absent')
     check(m['imports']==imports and all(symbols[n]==a for n,a in imports.items()),'Nest exact imported services changed')
     check(m['gateway_binding']==binding and m['symbols']==symbols and m['loads']==loads and
           Path(m['pages']['path']).read_bytes()==data,'Nest ELF/page/gateway mismatch')
@@ -90,13 +108,20 @@ def load_module(path):
           m['bss_bytes']==symbols['__pnnest_bss_end']-symbols['__pnnest_bss_start'],'Nest memory accounting')
     return m,data,symbols
 
+def check_gateway_image(image,m):
+    g=m['gateway_binding']
+    check(sha(image[g['address']-BASE:g['address']-BASE+g['bytes']])==g['sha256'],'Nest gateway bytes differ')
+    if m.get('native_capacity_preflight'):
+        a=g['protocol_address']-BASE
+        check(g['protocol_version']==3 and sha(image[a:a+16])==g['protocol_sha256'],
+              'Nest capacity gateway marker differs')
+
 
 def apply_module(image,original,path,used_end,reserved_end):
     check(sha(original)==RAW_SHA,'Nest exact original CM24 image')
     check(used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,'Nest requires exact power1852 layout with separate capsule tail bank')
     check(image[START-BASE:END-BASE]==bytes([0xa7])*(END-START),'Nest overlaps existing data')
-    m,data,symbols=load_module(path);g=m['gateway_binding']
-    check(sha(image[g['address']-BASE:g['address']-BASE+g['bytes']])==g['sha256'],'Nest gateway bytes differ')
+    m,data,symbols=load_module(path);check_gateway_image(image,m)
     image[START-BASE:END-BASE]=data
     return dict(id=ID,physical_start=START,bytes=END-START,entry=START,
         manifest=pin(path),pages=m['pages'],symbols=symbols,boot_context_bytes=0x700,
@@ -117,7 +142,7 @@ def verify_module(row,image,used_end,reserved_end):
           row['whole_system_qualified'] is False and row['mapping']=='native-common-TTBR-identity' and
           row['private_mapping'] is False and row['preceding_canary']==dict(start=START,end=START,value=0xa7),
           'Nest runtime identity/scope differs')
-    g=m['gateway_binding'];check(sha(image[g['address']-BASE:g['address']-BASE+g['bytes']])==g['sha256'],'Nest runtime gateway differs')
+    check_gateway_image(image,m)
     check(image[START-BASE:END-BASE]==data,'Nest runtime bytes differ')
     return END
 
@@ -127,8 +152,9 @@ def main():
     for name in ('save-module','gateway-elf','compiler','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--native-battery',action='store_true',help='link candidate exact native battery command adapter; grants no execution qualification')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
-    _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf)
+    _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf,True)
     imports={n:ss[n] for n in IMPORTS};imports['pnsg_nest_exchange']=g['address']
+    imports.update(g['capacity_imports'])
     sources=[]
     build_sources=SOURCES+(['src/power/cm24_native_battery.c','src/power/cm24_native_battery.h'] if a.native_battery else [])
     for name in build_sources:
@@ -139,6 +165,7 @@ def main():
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-ffunction-sections','-fdata-sections',
          '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
          '-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
+         '-Wl,--undefined=pnnest_cm24_startup_result',
          '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld'),
          '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
     if a.native_battery:cmd+=['-DPN_NEST_POWER_ADAPTER']
@@ -163,6 +190,7 @@ def main():
         boot_context_bytes=0x700,source_delete_allowed=False,lower_barrier=False,
         native_crash_recovery_implemented=False,physical_execution_allowed=False,
         native_tree_support=True,tree_entries=128,tree_depth=8,
+        native_capacity_preflight=True,
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)
     manifest=out/'nest.json';manifest.write_text(json.dumps(m,indent=2)+'\n');load_module(manifest)

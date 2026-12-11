@@ -102,8 +102,17 @@ int pnnest_handoff_capture_native(struct pnnest_handoff *out,uint32_t bytes,
     if(!qm||qm!=dm||(qm&3)||qm<0x10000000u||qm>0x11ffffe0u)return -6101;
     uint32_t table=*(const volatile uint32_t *)qm;
     if(table<0x10000000u||table>0x11ffffe0u||(table&3)||
-       *(const volatile uint32_t *)(uintptr_t)(table+0x10)!=0x10395630u||
-       *(const volatile uint16_t *)(qm+0x16)!=0)return -6101;
+       *(const volatile uint32_t *)(uintptr_t)(table+0x10)!=0x10395630u)return -6101;
+    /* The canonicalizer's A: index is not the REL drive handle. Ordinary
+     * returned stock has handle1. Match the actual single mounted drive,
+     * using the same read-only identity as the existing live admission. */
+    uint32_t drive=*(const volatile uint32_t *)(uintptr_t)0x10b22ed0u;
+    if((drive&3)||drive<0x10000000u||drive>0x11fffdd8u||
+       *(const volatile uint32_t *)(uintptr_t)(drive+4)||
+       *(const volatile uint32_t *)(uintptr_t)(drive+0x10)!=0x55aaaa55u||
+       *(const volatile uint32_t *)(uintptr_t)(drive+0x220)!=1u||
+       *(const volatile uint16_t *)(uintptr_t)(drive+0x21c)!=
+           *(const volatile uint16_t *)(qm+0x16))return -6101;
     for(uint32_t i=0;i<256;i++)value.launcher_queue[i]=value.host_documents[i]=0;
     copy(value.launcher_queue,queue,length(queue)+1);copy(value.host_documents,documents,d+1);
     value.reserved=1;value.crc32=crc(&value);value.commit=value.magic^value.crc32;

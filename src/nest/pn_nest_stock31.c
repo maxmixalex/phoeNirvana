@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_nest_stock31.h"
+#include "pn_nest_capacity.h"
 static void copy(void *d,const void *s,uint32_t n){uint8_t *x=d;const uint8_t *y=s;while(n--)*x++=*y++;}
 static int equal(const void *a,const void *b,uint32_t n){const uint8_t*x=a,*y=b;uint32_t d=0;while(n--)d|=*x++^*y++;return !d;}
 static uint32_t length(const char*s){if(s)for(uint32_t n=0;n<256;n++)if(!s[n])return n;return 256;}
@@ -32,24 +33,29 @@ static int temporary_name(struct pnns_context*c,char*out,const char*parent){
  uint32_t n=length(parent);if(n+30>256||c->serial==UINT32_MAX)return PNNEST_LIMIT;
  copy(out,parent,n);copy(out+n,".pnnest-",8);hex8(out+n+8,c->epoch);out[n+16]='-';hex8(out+n+17,++c->serial);copy(out+n+25,".tmp",5);return PNNEST_OK;
 }
-static int tree_absent(struct pnns_context*c,const char*path){
- if(!c->api->find_first||!c->api->find_close)return PNNEST_UNSUPPORTED;
+static int target_absent(struct pnns_context*c,const char*path){
+ if(!c->api->attributes)return PNNEST_UNSUPPORTED;
  if(!held(c))return fail(c,PNNEST_BUSY);
- int32_t v=c->api->find_first(c->bounce,path);
- if(!v){c->cursor_live=1;c->cursor_close_attempted=0;}
+ uint8_t attribute=0;int32_t v=c->api->attributes(&attribute,path);
  if(!native_ok(c,v))return fail(c,PNNEST_BUSY);
  if(v==PNNS_ABSENT)return PNNEST_OK;
  if(v)return fail(c,PNNEST_IO);
- if(!held(c))return fail(c,PNNEST_BUSY);
- c->cursor_close_attempted=1;v=c->api->find_close(c->bounce);
- if(!native_ok(c,v)||v)return fail(c,PNNEST_IO);
- c->cursor_live=0;return PNNEST_CONFLICT;
+ return PNNEST_CONFLICT;
 }
-static int tree_begin(struct pnns_context*c,const char*name,uint32_t entries){
+static int capacity(struct pnns_context*c,uint32_t bytes,uint32_t files,uint32_t directories){
+ if(!c->api->capacity)return PNNEST_UNSUPPORTED;
+ if(!held(c))return fail(c,PNNEST_BUSY);
+ int v=c->api->capacity(c->root,bytes,files,directories);
+ if(!held(c))return fail(c,PNNEST_BUSY);
+ if(v==PNNEST_IO||v==PNNEST_CORRUPT)return fail(c,v);
+ return v;
+}
+static int tree_begin(struct pnns_context*c,const char*name,uint32_t entries,uint32_t bytes,uint32_t files){
  if(pnns_blocks_storage(c))return PNNEST_BUSY;
- if(!c->api->mkdir||!leaf(name)||entries>128)return PNNEST_INVALID;
+ if(!c->api->mkdir||!leaf(name)||entries>127||files>entries||bytes>PNNEST_MAX_FILE_BYTES||(!files&&bytes))return PNNEST_INVALID;
  int r=relative_target(c->tree_target,c->root,name);if(r)return r;
- r=tree_absent(c,c->tree_target);if(r)return r;
+ r=target_absent(c,c->tree_target);if(r)return r;
+ r=capacity(c,bytes,files,entries+1-files);if(r)return r;
  r=temporary_name(c,c->tree_stage,c->root);if(r)return r;
  if(!held(c))return fail(c,PNNEST_BUSY);
  int32_t v=c->api->mkdir(c->tree_stage);
@@ -94,14 +100,12 @@ static int begin(struct pnns_context*c,const char*name,uint32_t total){
  if((c->tree_active?(!pnnest_path_valid(name)||c->tree_failed||c->tree_completed>=c->tree_expected):!leaf(name))||total>PNNEST_MAX_FILE_BYTES||c->serial==UINT32_MAX)return PNNEST_INVALID;
  int path_result=relative_target(c->target,c->tree_active?c->tree_stage:c->root,name);if(path_result)return path_result;
  c->total=c->written=c->verified=0;
- /* Original read-only open has one verified absence result. Any other error
-  * fails closed. This preflight is not the no-replace publication check. */
- if(!held(c))return fail(c,PNNEST_BUSY);
- int32_t present=c->api->open(0,c->target,0,PNNS_NATIVE_MODE);
- if(present>=0){c->fd=present;c->close_attempted=0;}
- if(!native_ok(c,present))return fail(c,PNNEST_BUSY);
- if(present>=0){if(close_once(c))return fail(c,PNNEST_IO);c->state=PNNS_RETAINED;return PNNEST_CONFLICT;}
- if(present!=PNNS_ABSENT)return fail(c,PNNEST_IO);
+ /* Exact REL attributes translates lower errors individually. Find_First
+  * and POSIX stat collapse search errors and cannot establish absence.
+  * Exclusive create and no-replace rename remain independent checks. */
+ int present=target_absent(c,c->target);
+ if(present){if(present==PNNEST_CONFLICT)c->state=PNNS_RETAINED;return present;}
+ present=capacity(c,total,1,0);if(present)return present;
  char parent[256];uint32_t n=length(c->target);while(n&&c->target[n-1]!='\\')--n;copy(parent,c->target,n);parent[n]=0;
  path_result=temporary_name(c,c->temporary,parent);if(path_result)return path_result;
  if(!held(c))return fail(c,PNNEST_BUSY);
@@ -160,7 +164,8 @@ int pnns_request(struct pnns_context*c,struct pnns_request*r){
  if(!held(c)){c->state=PNNS_FAULT;c->tree_failed=1;r->state=c->state;r->status=PNNEST_BUSY;return r->status;}
  c->busy=1;c->last_sequence=seq;int result=PNNEST_INVALID;
  if(c->state==PNNS_FAULT)result=PNNEST_IO;
- else if(op==PNNS_TREE_BEGIN&&!n&&!offset)result=tree_begin(c,name,total);
+ else if(op==PNNS_CAPACITY&&!pnns_blocks_storage(c))result=capacity(c,n,offset,total);
+ else if(op==PNNS_TREE_BEGIN)result=tree_begin(c,name,total,offset,n);
  else if(op==PNNS_TREE_MKDIR&&!n&&!offset&&!total)result=tree_mkdir(c,name);
  else if(op==PNNS_TREE_PUBLISH&&!n&&!offset&&!total)result=tree_publish(c);
  else if(op==PNNS_TREE_CANCEL&&!n&&!offset&&!total)result=tree_cancel(c);
@@ -175,6 +180,15 @@ int pnns_request(struct pnns_context*c,struct pnns_request*r){
  if(c->tree_active&&result!=PNNEST_OK&&result!=PNNEST_PENDING_DURABILITY)c->tree_failed=1;
  c->busy=0;r->status=result;r->state=c->state;r->completed=c->written;r->verified=c->verified;r->native_status=c->native_status;return result;
 }
+#if !defined(PN_STOCK31_SIGNATURE) || PN_STOCK31_SIGNATURE == 0x102dc6b0u
+static int native_capacity(const char*root,uint32_t bytes,uint32_t files,uint32_t dirs){
+ /* This service owns the separately initialized REL_mount(0,0) namespace.
+  * Its exact original ABI is pinned by the resident build, independently of
+  * the stock UI's NU drive aliases or a caller's working directory. */
+ return pnnest_capacity_check((pnnest_capacity_api*)0x10395410u,0,root,
+     pnnest_stock31_bound_volume_bytes(),bytes,files,dirs);
+}
+#endif
 const struct pnns_api *pnns_cm31_api(void){
 #if defined(PN_STOCK31_SIGNATURE) && PN_STOCK31_SIGNATURE != 0x102dc6b0u
  return 0;
@@ -187,6 +201,7 @@ const struct pnns_api *pnns_cm31_api(void){
   (int32_t(*)(int32_t))0x10396060u,(int32_t(*)(int32_t))0x10396164u,
   (int32_t(*)(const char*,const char*))0x103963dcu,
   (int32_t(*)(const char*))0x10396518u,(int32_t(*)(void*,const char*))0x10396a1cu,
-  (int32_t(*)(void*))0x10396e34u};return &api;
+  (int32_t(*)(void*))0x10396e34u,
+  (int32_t(*)(uint8_t*,const char*))0x10396fa8u,native_capacity};return &api;
 #endif
 }

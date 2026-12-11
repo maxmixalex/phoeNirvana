@@ -27,6 +27,15 @@ those private versions into public history to make an import succeed. The
 public [Nest candidate metadata](nest-candidate-metadata.json) describes only
 identity and layout; it does not replace the private catalog or admit a build.
 
+The additional directory initialization, capacity policy and scoped directory
+result observers are project source. Observer derivation requires an exact
+privately supplied original image and produces two guarded branch replacements
+only in a private derived image. Neither original instruction words nor the
+generated replacements and receipts are included here. Native setup/capacity
+and controller-model probes retain their exact private input requirements;
+their presence does not make a complete native build reproducible from the
+public checkout or grant whole-system qualification.
+
 The native battery and memory observers additionally require their exact
 private runtime, accepted endpoint and component inputs. ADC component tests
 use a separately generated model closure that is not added by this increment.

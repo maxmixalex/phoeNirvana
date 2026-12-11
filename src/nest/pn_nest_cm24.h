@@ -10,6 +10,9 @@ struct pnnest_cm24_source {
      * host source is immutable while guest copies. No synthetic proof bit. */
     int (*lease)(void *);
     void *owner;
+    /* Exact native attributes/lower status: OK only for confirmed absence,
+     * CONFLICT for any existing target, IO for uncertain lookup failure. */
+    int (*target_absent)(void *,const char *);
 };
 struct pnnest_cm24_copy {
     uint32_t busy,faulted,attempt,stage,copied;
@@ -43,6 +46,19 @@ const char *pnnest_cm24_documents(void);
 int pnnest_cm24_copy_inbound(struct pnnest_cm24_copy *,const struct cm24_file_api *,
     const struct pnnest_cm24_source *,const char *resolved_documents,
     const char *relative_name,uint32_t bytes,int (*native_sync)(void *),void *sync_owner);
+/* Ensure only the two fixed outbound queue directories below the actual
+ * Documents getter. Existing directories require reads only; existing files,
+ * symlinks/other types and uncertain errors are never replaced or adopted.
+ * Each missing component requires a fresh poll and exclusive native mkdir.
+ * created counts only successful mkdir calls; sync is called only after a
+ * change, and does not upgrade the backend's durability contract. */
+int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *,const char *resolved_documents,
+    char queue[PNNEST_PATH_BYTES],int (*read_kind)(void *,const char *,uint32_t *),
+    int (*make_directory)(void *,const char *),
+    int (*native_sync)(void *),void *,uint32_t *created);
+/* Called only after namespace release and logger resume. Only the exact
+ * original affirmative dialog result can skip a low-power transfer. */
+int pnnest_cm24_return_outcome(int,int admission_refused,int (*confirm)(void *),void *,uint32_t *ready);
 /* Capture argv[0] semantics used by compressed_loader.c sibling(). Output is
  * POSIX launcher-parent/nest/, not an assumed REL drive name. Capsule root
  * binding must use the original mounted-volume path conversion separately. */

@@ -289,6 +289,11 @@ static int32_t format3_lease(void *unused,uint32_t epoch)
 }
 #endif
 #if defined(PN_RESIDENT_NEST)
+uint32_t pnnest_stock31_bound_volume_bytes(void)
+{
+    return pnr_configuration.outer_sectors<=UINT32_MAX/2048u?
+        pnr_configuration.outer_sectors*2048u:0;
+}
 static int nest_lease(void *unused,uint32_t epoch)
 {
     (void)unused;

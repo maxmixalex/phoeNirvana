@@ -11,6 +11,6 @@ class Stock31Destination(unittest.TestCase):
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def test_capability_and_faults(self):
-  for case in ('complete','empty','conflict','preflight','preflight-error','preflight-close','exclusive','short','corrupt','close','lease','cancel','paths','sequence','utf8','tree','tree-empty','tree-incomplete','tree-path','tree-conflict','tree-close','tree-lease','tree-cancel','tree-race'):
+  for case in ('complete','empty','conflict','preflight','preflight-error','preflight-lease','exclusive','short','corrupt','close','lease','cancel','paths','sequence','utf8','tree','tree-empty','tree-incomplete','tree-path','tree-conflict','tree-preflight-error','tree-lease','tree-cancel','tree-race','capacity-low','capacity-error','capacity-query'):
    with self.subTest(case=case):self.assertEqual(subprocess.check_output([str(self.exe),case],text=True),'ok\n')
 if __name__=='__main__':unittest.main()

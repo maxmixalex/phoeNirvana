@@ -20,7 +20,9 @@ def main():
     b=json.loads(a.build.read_text());assert b['physical_backend'] and b['container_format']==3 and b['source']['sha256']==RAW_SHA
     for k in ('elf','profile_image','source'):assert pin(Path(b[k]['path']))==b[k]
     before=pin(a.nand);assert before['bytes']==138412032
-    assert b.get('nest_gateway') is True and b['nest_layout']['static_bytes']==5092
+    assert b.get('nest_gateway') is True and b['nest_layout']['static_bytes']==5128
+    assert b['nest_layout']['observer_bytes']==36 and b['nest_layout']['observer_protocol']==[0x4f524e50,1,0x10396b4c,0x10396d90]
+    assert len(b['nest_observer_patches'])==2
     sources=[ROOT/'src/resident/physical_nest_probe.S',ROOT/'src/resident/physical_nest_probe.c',ROOT/'src/resident/physical_probe.ld']
     headers=[ROOT/'src/resident/resident31.h',ROOT/'src/resident/resident_format3.h',ROOT/'src/stock_container/pnst_rel31_flush.h',ROOT/'src/nest/pn_nest_rel31.h',ROOT/'src/nest/pn_nest_stock31_protocol.h',ROOT/'src/nest/pn_nest.h']
     saved=out/'executed-source';saved.mkdir()
@@ -61,7 +63,8 @@ def main():
         '--dump','0x110e0800','128',str(out/'report.bin'),
         '--dump',hex(s['pnr_stats']),'80',str(out/'stats.bin'),
         '--dump',hex(s['pnr_physical31_stats']),'36',str(out/'physical-stats.bin'),
-        '--dump',hex(s['pnr_physical31_flush_stats']),'16',str(out/'flush-stats.bin')]
+        '--dump',hex(s['pnr_physical31_flush_stats']),'16',str(out/'flush-stats.bin'),
+        '--dump',hex(s['pnnest_rel31_observer']),'36',str(out/'source-observer.bin')]
     for va,path in loads:run+=['--load',hex(va),str(path)]
     for va in (s['pnr_service_entry'],s['pnr_model_transport'],0x10396060,0x10395004,0x10396164,0x10399fc8,0x1039c880,0x10395294,0x103930c8):run+=['--watch-pc',hex(va)]
     (out/'PLAN.json').write_text(json.dumps(dict(schema='si34-physical-nest-probe-plan/1',build=pin(a.build),source_pins=source_pins,
@@ -77,6 +80,7 @@ def main():
     summary=json.loads((out/'summary.json').read_text());words=list(struct.unpack('<32I',(out/'report.bin').read_bytes()))
     stats=list(struct.unpack('<20I',(out/'stats.bin').read_bytes()));physical=list(struct.unpack('<9I',(out/'physical-stats.bin').read_bytes()))
     flush=list(struct.unpack('<4I',(out/'flush-stats.bin').read_bytes()))
+    observer=list(struct.unpack('<9I',(out/'source-observer.bin').read_bytes()))
     counts={x['pc']:x['hits'] for x in summary['pc_watches']}
     events=[json.loads(x) for x in (out/'nand.jsonl').read_text().splitlines()]
     media=media_completion(events,(out/'nand.delta').read_bytes() if (out/'nand.delta').is_file() else b'')
@@ -85,7 +89,8 @@ def main():
         stats[:4]==[0,0,0,0] and physical[:5]==[4,0,0,0,0] and physical[8]==0 and
         words[7:15]==[1,3,1,2301,2301,2301,1,4] and words[18:20]==[0,0] and words[20:27]==[1,4,1,2301,1,1,2301] and
         stats[6]==4 and stats[7]==0 and counts.get(s['pnr_model_transport'],0)==0 and
-        counts.get(0x10395294,0)==counts.get(0x103930c8,0)==0 and counts.get(0x10395004,0)==1)
+        counts.get(0x10395294,0)==counts.get(0x103930c8,0)==0 and counts.get(0x10395004,0)==1 and
+        observer[0]==observer[3]==observer[4]==observer[7]==0 and observer[5]>0)
     record=dict(schema='phoe-si34-stock31-native-nest-probe/2',stage='resident-nest-file-and-tree-gateway',
         component_returned_nonzero=completed,native_workload_completed=completed,
         accepted=False,hardware=False,full_OS=False,
@@ -94,6 +99,7 @@ def main():
         original_NAND=before,NAND_input_unchanged=pin(a.nand)==before,
         **media,page_profile_complete=len(bitmap)==1<<20,source_delete_allowed=False,lower_barrier=False,container_transaction_unchanged=completed,
         summary=summary,native_report=words,resident_stats_words=stats,physical_stats_words=physical,flush_stats_words=flush,
+        source_observer_words=observer,derived_observer_patches=b['nest_observer_patches'],
         seconds=time.monotonic()-start,returncode=ran.returncode,configuration=config,
         known_acceptance_gap='Same-instance synthetic controller-model copy; no whole-system boot, power-loss durability, restart identity, or physical hardware claim.')
     record['execution_failure_reasons']=completion_failures(record)

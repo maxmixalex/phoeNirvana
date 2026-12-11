@@ -27,8 +27,9 @@ spaces are supported. Traversal, directory
 separators, system names, reserved temporary names, and trailing dot/space aliases
 are rejected. Each write or readback chunk is at most 1 KiB:
 
-1. Check the target with the original read-only open; only its verified absence
-   result permits creating a private temporary name with exclusive-create.
+1. Check the target with the original REL attributes operation; only its
+   verified absence result permits continuing. Check actual mounted-volume
+   free space and conservative admission headroom before exclusive creation.
 2. Stream bytes while maintaining SHA-256 in the resident context.
 3. Flush and read back exact length and SHA-256 through the same descriptor.
 4. Close once and request the original no-replace rename.
@@ -41,10 +42,12 @@ the instance faults and retains its storage guard. There is no automatic cleanup
 or claim that a name identifies the same object after a restart.
 
 Trees use a separate bounded sequence: TREE_BEGIN claims an exclusive temporary
-directory after proving the top-level target absent with original find/close;
+directory after proving the top-level target absent with original attributes;
 TREE_MKDIR creates child directories, and the same file-copy operations populate
 only that owned staging tree. The declared child-directory plus file count is
-limited to 128. Each completed directory and fully verified file counts once.
+limited to 127 (128 including the staging root). Its complete file-byte and
+file-count inventory is checked against actual free space before any creation.
+Each completed directory and fully verified file counts once.
 TREE_PUBLISH requires the exact count, no unfinished file, no live cursor and no
 previous failed child operation, then uses original no-replace directory rename.
 No existing directory is merged. TREE_CANCEL retains the complete staging tree
@@ -61,11 +64,33 @@ serialization and fault status before and after execution. Read-only queue
 requests close their cursor or descriptor before returning. Expected BUSY results
 do not poison the transport. Lower filesystem faults remain fatal.
 
-The new resident state costs 5,092 bytes on ARM: 528 bytes of authority, 1,892
-bytes for the queue reader, and 2,672 bytes for the file/tree destination. It adds no thread,
+The new resident state costs 5,128 bytes on ARM: 528 bytes of authority, 1,892
+bytes for the queue reader, 2,672 bytes for the file/tree destination, and a
+36-byte private directory-result observer. It adds no thread,
 retained heap allocation, or shared transfer buffer. The exact build exports
 `pnr_nest_layout` and records it in `BUILD.json`; compiler stack reports and full
 capsule limits must be checked for the final candidate.
+
+Feature marker version 3 requires read-only CAPACITY admission in the existing
+request record. Standalone BEGIN and TREE_BEGIN independently repeat the check;
+omitting a separate preflight request cannot bypass it. The original query
+returns available clusters after its own reserve adjustment. The adapter never
+adds that reserve back. The conservative budget covers payload rounding,
+per-entry metadata and transaction headroom; it does not claim a bound on flash
+write amplification. Only a valid insufficient-capacity result is a soft refusal
+before creation. Unknown query errors, invalid geometry and lost leases fail
+closed. The resident's private REL drive is bound by its actual initialization
+and configuration; a stock UI drive alias is not used to infer that identity.
+
+Original directory enumeration collapses multiple lower errors into one public
+status. The reader therefore requires an exact scoped receipt from the original
+lower first/next calls. A new private derived image changes only two guarded
+branch words to project wrappers which preserve all arguments and return values.
+The original input file is never edited. A genuine end requires both the public
+end status and lower EOF; missing, duplicate, nested, stale or wrong-kind receipts
+are errors. The build checks the complete original digest and each decoded
+branch target before deriving these words. Instruction bytes are confined to
+private build receipts; this source contains addresses and the derivation rule.
 
 ## Evidence and limits
 
@@ -73,7 +98,9 @@ capsule limits must be checked for the final candidate.
 synthetic callback tests for multi-chunk and empty copies, destination conflict,
 exclusive-create conflict, short writes, corrupt readback, uncertain close,
 lease loss, cancellation, unsafe paths, sequence replay, complete and incomplete
-trees, directory conflicts, cursor close/lease faults, and staging retention.
+trees, directory conflicts, precise preflight errors, capacity refusal and
+staging retention. `tests/test_nest_observer_patch.py` checks branch derivation
+and refusal rules using synthetic instructions only.
 
 `tools/verify_nest_native_names.py` separately checks original-API UTF-8 and
 space-name enumeration, readback, and no-replace case/type conflicts. Supporting
@@ -85,7 +112,9 @@ check. It requires privately supplied, hash-pinned CM3.1 firmware, the existing
 hash-pinned stock service ELF, an ARM compiler, Unicorn and pyelftools. It formats
 only a newly created synthetic logical namespace. Its 2,301-byte fixture covers
 the compiled source queue and destination services, preserves the source, checks
-both readbacks, and rejects a case-equivalent existing target. Reports record
+both readbacks, and rejects a case-equivalent existing target. It also checks
+precise preflight failures, capacity refusal before creation, actual lower EOF,
+observer ABI, and scoped-receipt negative controls. Reports record
 original code/read/write pages for subsequent capsule closure work. Original
 firmware, generated images, model media, traces and reports are not source-release
 contents.

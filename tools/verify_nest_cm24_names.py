@@ -30,6 +30,7 @@ REFERENCE_SHA = '962d1491df48c1ec72adca472d6e7b970c54c2d5f14e23e30f23ead1c15abc9
 RAW_SHA = '84fc9beb8e60ed643109bb264c8a538dc056142d425f3bf304d4919e5e3640bc'
 J4_SHA = 'a5acac25926f27f8ea01aab2ad941a9d5f09d5dbc05e219f4065c8b322cb9139'
 ELF_SHA = '87092f8485d8fcf2cae9120c96ebd5ced4726d2351d06346b77cfc047c543ee5'
+SETUP_ELF = None
 
 
 def signed(value):
@@ -156,6 +157,72 @@ def exercise(u, call, state):
     verify('/documents/Existing Folder/keep.tns', b'DIRECTORY KEEP')
     verify('/documents/.pnnest-type.tmp', b'FILE KEEP')
     rows.append(dict(name='file versus existing directory', refused=True, contents_preserved=True))
+    if SETUP_ELF:
+        elf=ELFFile(io.BytesIO(SETUP_ELF.read_bytes()))
+        assert elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM'
+        symbols={s.name:s['st_value'] for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
+        for segment in elf.iter_segments():
+            if segment['p_type']!='PT_LOAD' or not segment['p_memsz']:continue
+            a,n,f=(segment[k] for k in ('p_vaddr','p_memsz','p_filesz'))
+            assert 0x30200000<=a<a+n<=0x30204000 and 0<=f<=n
+            u.mem_write(a,segment.data()+bytes(n-f))
+        def setup(directory, low=0, readonly=False):
+            row=call(symbols['setup_probe'],path(directory),low)
+            assert row['completed'] and row['ABI_preserved'] and row['error'] is None,row
+            counts={k:struct.unpack('<I',u.mem_read(symbols[k],4))[0] for k in
+                    ('setup_created','setup_mkdir_calls','setup_sync_calls','setup_poll_calls')}
+            if readonly:
+                assert not row['transport_delta'].get('2') and not counts['setup_mkdir_calls'] and not counts['setup_sync_calls'],row
+            return signed(row['return']),counts
+        setup_rows=state['queue_setup_cases']=[]
+        assert mkdir('/Setup Documents')==0
+        rc,counts=setup('/Setup Documents')
+        assert rc==0 and counts['setup_created']==2 and counts['setup_mkdir_calls']==2 and counts['setup_sync_calls']==1
+        made=listing('/Setup Documents/phoeNirvana')
+        assert len(made)==1 and made[0]['name']=='nest' and made[0]['attributes']&16
+        rc,counts=setup('/Setup Documents',low=1,readonly=True)
+        assert rc==0 and not counts['setup_created'] and not counts['setup_poll_calls']
+        setup_rows.append(dict(name='first install and empty repeated launch',created=2,repeat_writes=0))
+        for root,nested in (('/Setup Parent Type',False),('/Setup Leaf Type',True)):
+            assert mkdir(root)==0
+            if nested:assert mkdir(root+'/phoeNirvana')==0
+            conflict=root+'/phoeNirvana'+('/nest' if nested else '')
+            create(conflict,b'UNCHANGED TYPE CONFLICT')
+            rc,counts=setup(root,readonly=True)
+            assert rc==-6104 and not counts['setup_created']
+            verify(conflict,b'UNCHANGED TYPE CONFLICT')
+            setup_rows.append(dict(name=root,conflict_preserved=True,writes=0))
+        assert mkdir('/Setup Low')==0
+        rc,counts=setup('/Setup Low',low=1,readonly=True)
+        assert rc==4 and not counts['setup_created']
+        assert not listing('/Setup Low')
+        rc,counts=setup('/Setup Low')
+        assert rc==0 and counts['setup_created']==2
+        setup_rows.append(dict(name='low power then safe retry',refusal_writes=0,retry_created=2))
+        rc,counts=setup('/Missing Documents',readonly=True)
+        assert rc==-6102 and not counts['setup_created']
+        setup_rows.append(dict(name='missing Documents root',refused=True,writes=0))
+        assert mkdir('/Setup Read Failure')==0
+        lower_failures=[]
+        for lower in (1,4,5,9,25,0x7fffffff):
+            mapped=native(0x104e1584,lower)
+            assert mapped!=0 and mapped!=-3024
+            seen=[0]
+            def fail_attributes(machine,address,size,unused):
+                seen[0]+=1
+                if seen[0]==2:
+                    machine.reg_write(arm.UC_ARM_REG_R0,lower)
+                    machine.reg_write(arm.UC_ARM_REG_PC,machine.reg_read(arm.UC_ARM_REG_LR))
+            hook=u.hook_add(unicorn.UC_HOOK_CODE,fail_attributes,begin=0x104d4478,end=0x104d4478)
+            try:
+                rc,counts=setup('/Setup Read Failure',readonly=True)
+                assert seen[0]==2 and rc==-6102 and not counts['setup_created']
+            finally:u.hook_del(hook)
+            lower_failures.append(dict(lower=lower,mapped=mapped,mkdir=0))
+        setup_rows.append(dict(name='actual lower attributes read errors',refused=True,controls=lower_failures))
+        state['setup_fixture_limits']=dict(lease='single task fixture',power='explicit normal/low fixture',
+            sync='count-only callback; production pnfs_cm24_sync not executed',
+            actual_original_calls=['REL attributes104cca6c','REL lower104d4478','error map104e1584','exclusive mkdir104cbfdc'])
     return rows
 
 
@@ -163,7 +230,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('reference', 'raw', 'j4', 'adapter-elf', 'output'):
         parser.add_argument('--' + key, type=Path, required=True)
+    parser.add_argument('--setup-elf',type=Path,help='Optional compiled project setup probe at0x30200000; no firmware embedded')
     args = parser.parse_args()
+    global SETUP_ELF
+    SETUP_ELF=args.setup_elf.resolve(strict=True) if args.setup_elf else None
     inputs = [(args.reference, REFERENCE_SHA), (args.raw, RAW_SHA),
               (args.j4, J4_SHA), (args.adapter_elf, ELF_SHA)]
     for path, expected in inputs:
@@ -202,6 +272,7 @@ def main():
                   tool=pin(__file__), single_task_logical_fixture=True,
                   new_synthetic_volume=True, physical_NAND=False, GUI_qualified=False,
                   electrical_durability_qualified=False)
+    if SETUP_ELF:report['setup_probe']=pin(SETUP_ELF)
     try:
         state = namespace['run']('existing-resource-volume')
         state.pop('trace', None)

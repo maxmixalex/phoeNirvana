@@ -20,6 +20,8 @@ struct pnns_api {
  int32_t (*mkdir)(const char *);
  int32_t (*find_first)(void *,const char *);
  int32_t (*find_close)(void *);
+ int32_t (*attributes)(uint8_t *,const char *);
+ int (*capacity)(const char *,uint32_t,uint32_t,uint32_t);
 };
 struct pnns_context {
  const struct pnns_api *api;
@@ -62,4 +64,7 @@ int pnns_bind(struct pnns_context *,const struct pnns_api *,const char *resolved
 int pnns_request(struct pnns_context *,struct pnns_request *);
 int pnns_blocks_storage(const struct pnns_context *);
 const struct pnns_api *pnns_cm31_api(void);
+/* Provided by the actual resident configuration; a component fixture supplies
+ * its independently created volume size. Never derived from guest requests. */
+uint32_t pnnest_stock31_bound_volume_bytes(void);
 #endif

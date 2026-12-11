@@ -14,6 +14,7 @@
 #include "expected_image.h"
 #ifdef PN_LAUNCH_NEST
 #include "pn_nest_handoff.h"
+#include "pn_nest_setup31.h"
 #endif
 #ifdef PN_LAUNCH_ANIMATION
 #include "pn_launcher_animation.h"
@@ -586,6 +587,19 @@ int pn_main(int argc, char **argv) {
     ANIMATION(PNLA_CONTAINER,0,PN_RESOURCE_BYTES);
     int prepared = PN_PREPARE_RESOURCES(argv[0], scratch, PN_RESOURCE_BYTES, pn_resource_sha);
     if (prepared) { journal_detail = (uint32_t)prepared; error = pn_resource_error(prepared); goto out; }
+#ifdef PN_LAUNCH_NEST
+    /* Ordinary stock filesystem ownership still applies here. Only after
+     * payload/resource validation, ensure the one queue beside this launcher
+     * is inside the actual Documents root. Existing directories are read-only
+     * checks; type/I/O failures stop before any handoff or guest execution. */
+    int nest_setup=pnnest_setup31((const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET));
+    if(nest_setup) {
+        journal_detail=(uint32_t)nest_setup;
+        error=nest_setup==-6104?"The Nest folder name is occupied by another item type.":
+            "The Nest folder could not be safely prepared inside Documents.";
+        goto out;
+    }
+#endif
     journal_error = 5;
     pn_stage_note(PN_STAGE_MEMORY_GUARDS, (uint32_t)payload, bytes);
     ANIMATION(PNLA_MEMORY,0,0);
