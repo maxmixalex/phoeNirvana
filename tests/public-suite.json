@@ -13,6 +13,10 @@
     "test_si34_transaction_strict",
     "test_si34_save_replace",
     "test_si34_container_archive",
-    "test_si34_animation_memory"
+    "test_si34_animation_memory",
+    "test_nest",
+    "test_nest_stock31",
+    "test_nest_layout",
+    "test_cm24_battery_policy"
   ]
 }

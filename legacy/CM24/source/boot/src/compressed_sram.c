@@ -1,5 +1,20 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_compressed_launch.h"
+#ifdef PN_LAUNCH_NEST
+#include "pn_nest_handoff.h"
+#include "pn_nest_build.h"
+_Static_assert(PN_NEST_AUTHORITY_BYTES==528u,"Nest private authority ABI");
+_Static_assert(!(PN_NEST_AUTHORITY_PHYSICAL&3u)&&!(PN_NEST_AUTHORITY_PRIVATE_VA&3u),"Nest authority alignment");
+_Static_assert(PN_NEST_AUTHORITY_PHYSICAL>=PN_NEST_AUTHORITY_PHYSICAL_LO&&
+               PN_NEST_AUTHORITY_PHYSICAL<=PN_NEST_AUTHORITY_PHYSICAL_HI-PN_NEST_AUTHORITY_BYTES,
+               "Nest authority leaves matched physical capsule pages");
+_Static_assert(PN_NEST_AUTHORITY_PHYSICAL_LO>=0x1153c000u&&PN_NEST_AUTHORITY_PHYSICAL_HI<=0x116c0000u,
+               "Nest authority leaves existing private capsule prefix");
+_Static_assert(PN_NEST_AUTHORITY_PRIVATE_VA>=0x11000000u&&
+               PN_NEST_AUTHORITY_PRIVATE_VA<=0x11100000u-PN_NEST_AUTHORITY_BYTES,
+               "Nest authority is not in resident-private virtual space");
+_Static_assert(PN_NEST_AUTHORITY_EPOCH!=0,"Nest authority needs matched epoch");
+#endif
 #include "pn_compressed.h"
 #include "pn_watchdog_reset.h"
 #include "pn_stage_record.h"
@@ -127,6 +142,17 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
         pn_stage_failure(PN_STAGE_ERROR_TRAMPOLINE, (uint32_t)final_bytes, 0);
         reset_original(entry_control);
     }
+#ifdef PN_LAUNCH_NEST
+    /* Payload digest and platform identity have passed. The matched builder
+     * pins this zero-initialized private symbol's exact physical translation.
+     * Install roots before any guest instruction, never from a later request. */
+    if(pnnest_handoff_install_authority((const struct pnnest_handoff *)(PN_BOOT_CONTEXT_SRAM+PN_NEST_CONTEXT_OFFSET),
+        PN_BOOT_CONTEXT_BYTES,0x102dc6b0u,(void *)PN_NEST_AUTHORITY_PHYSICAL,
+        PN_NEST_AUTHORITY_BYTES,PN_NEST_AUTHORITY_EPOCH)) {
+        pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING,PNNEST_HANDOFF_MAGIC,2u);
+        reset_original(entry_control);
+    }
+#endif
     pn_compressed_icache_restore(entry_control);
     pn_stage_note(PN_STAGE_ICACHE_RESTORED, entry_control, 0);
     memcpy((void *)PN_FINAL_TRAMPOLINE, pn_compressed_final_begin, final_bytes);

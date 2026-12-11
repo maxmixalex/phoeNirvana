@@ -4,6 +4,10 @@
  * full crash/foreign-client qualification remain separate integration gates.
  */
 #include "cm24_boot_recover.h"
+#ifdef PN_NEST_RUNTIME
+#include "pn_nest_native_cm24.h"
+#include "pn_nest.h"
+#endif
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define CURRENT 0x1149a060u
 #define EXECUTE 0x1149a068u
@@ -69,10 +73,16 @@ static void lower_result(uint32_t kind,int32_t status){
 int32_t pnbr_cm24_find_first_lower(uint32_t volume,const char *pattern,uint32_t required,uint32_t allowed,void *info){
     int32_t rc=FN(int32_t (*)(uint32_t,const char *,uint32_t,uint32_t,void *),0x104d3110u)
         (volume,pattern,required,allowed,info);
+#ifdef PN_NEST_RUNTIME
+    pnnest_cm24_directory_event(1,rc);
+#endif
     lower_result(1,rc);return rc;
 }
 int32_t pnbr_cm24_find_next_lower(void *info){
     int32_t rc=FN(int32_t (*)(void *),0x104d325cu)(info);
+#ifdef PN_NEST_RUNTIME
+    pnnest_cm24_directory_event(2,rc);
+#endif
     lower_result(2,rc);return rc;
 }
 static int cursor_identity(void){
@@ -182,6 +192,14 @@ int32_t pnbr_cm24_startup(uint32_t argument){
     pnbr_cm24.stage=3;pnbr_cm24.active=1;
     pnbr_cm24.result=pnbr_walk_root(&api,0,&pnbr_cm24.walk);
     if(pnbr_cm24.result||pnbr_cm24.native_cursor_active||pnbr_cm24.files.open_descriptors)pnbr_cm24_terminal();
+#ifdef PN_NEST_RUNTIME
+    int nest_result=pnnest_cm24_after_mount(&pnbr_cm24.lease);
+    if(nest_result!=PNNEST_OK&&nest_result!=PNNEST_ABSENT&&
+       nest_result!=PNNEST_PENDING_DURABILITY&&nest_result!=PNNEST_CONFLICT&&
+       nest_result!=PNNEST_LIMIT&&nest_result!=PNNEST_LOW_BATTERY&&nest_result!=PNNEST_CANCELLED) {
+        pnbr_cm24.result=nest_result;pnbr_cm24_terminal();
+    }
+#endif
     pnbr_cm24.active=0;pnbr_cm24.stage=4;
     pnbr_cm24.release_status=pnns_cm24_release(&pnbr_cm24.lease);
     if(pnbr_cm24.release_status){pnbr_cm24.result=PNBR_RELEASE;pnbr_cm24_terminal();}

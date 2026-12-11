@@ -12,6 +12,25 @@ python3 build.py status
 
 `check` runs the explicit `tests/public-suite.json` modules. These exercise protocol bounds, isolated storage, interrupted recovery, transaction integrity, ordinary-file replacement and archive behavior, and synthetic display-memory mappings. Some tests compile the actual C components with sanitizers. Tests create temporary synthetic files; they do not need a calculator, stock firmware, snapshots, or private documents.
 
+The suite also includes Nest engine fault cuts, bounded lifecycle and tree
+inventory, UTF-8 path and root handoff validation, native-adapter fixtures,
+24 destination gateway scenarios, and the exact 388-page split-bank layout
+with overlap and malformed-layout negative controls. The battery check runs
+the existing fourteen classification boundaries under UndefinedBehaviorSanitizer;
+it never calls the firmware driver or accesses native MMIO. Portable engine
+strong-barrier tests do not grant that capability to the native adapter.
+
+To run just this increment:
+
+```sh
+PYTHONPATH=host:tools:tests python3 -m unittest -v \
+  test_nest test_nest_stock31 test_nest_layout test_cm24_battery_policy
+```
+
+The optional native builders and probes are outside this command. Their source
+is retained where eligible, while excluded firmware and stock-byte guard
+dependencies remain explicit in [private dependencies](PRIVATE-DEPENDENCIES.md).
+
 `model` builds the retained Firebird interpreter in a temporary directory using `SUPPORT_LINUX=FALSE` and `TRANSLATION_ENABLED=FALSE`. This validates source compilation only. It does not run guest code or establish model accuracy. Existing compiler warnings in the inherited USB implementation need separate review; compilation success is not a warning-free or runtime-safety claim.
 
 The remaining test files and tools retain research interfaces. Unrestricted `unittest discover` is not the public acceptance command: some tests require excluded historical receipts, selected firmware fragments, or private modules. Restoring an authorized private overlay is a separate workflow, described in `PRIVATE-DEPENDENCIES.md`. Never copy those dependencies into a public commit.

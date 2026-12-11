@@ -27,6 +27,11 @@ uint32_t pnret_cm24_menu_builds, pnret_cm24_activations;
 int32_t pnret_cm24_dialog_result, pnret_cm24_close_result;
 /* A named immutable status, not a permission bit changed by the model. */
 const uint32_t pnret_cm24_backend_qualified = 0;
+#ifdef PN_NEST_RUNTIME
+const uint32_t pnret_cm24_nest_enabled = 1;
+#else
+const uint32_t pnret_cm24_nest_enabled = 0;
+#endif
 const uint32_t pnret_cm24_sync_probe = PNRET_SYNC_PROBE;
 const uint32_t pnret_cm24_log_probe = PNRET_LOG_PROBE;
 const uint32_t pnret_cm24_inner_probe_enabled = PNRET_INNER_PROBE;
@@ -102,6 +107,11 @@ void pnret_cm24_activate(void *parent,uint32_t command,uint32_t event) {
     }
 #if PNRET_INNER_PROBE
     if(pnret_cm24_close_documents(parent)) return;
+#ifdef PN_NEST_RUNTIME
+    /* Nest owns a separate reversible lease and shows its report only after
+     * releasing that lease. Every source remains in place on this backend. */
+    if(FN(int32_t (*)(void *,uint32_t),0x116fe000u)(parent,3))return;
+#endif
     /* The paired separately bounded backend performs no restart. Its normal
      * success/failure endpoints stop for independent model inspection. */
     FN(void (*)(void),0x116ca000)();
@@ -120,6 +130,11 @@ void pnret_cm24_activate(void *parent,uint32_t command,uint32_t event) {
 }
 
 void *pnret_cm24_settings(void) {
+#ifdef PN_NEST_RUNTIME
+    /* The ordinary Settings UI is a safe deferred notice point after startup;
+     * never render a modal dialog from pre-readiness filesystem recovery. */
+    FN(int32_t (*)(void *,uint32_t),0x116fe000u)(0,4);
+#endif
     void *menu=pnret_original_settings();
     if(!menu) return menu;
     void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),0x1025ead8)

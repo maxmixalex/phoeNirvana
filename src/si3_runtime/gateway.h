@@ -13,4 +13,7 @@ extern volatile struct pnsg_config pnsg_config;
 extern volatile struct pnsg_request pnsg_request;
 extern unsigned char pnsg_payload[8192];
 int pnsg_enter(volatile struct pnsg_request *);
+/* Fixed-payload, bounded Nest request exchange. No caller root or pointer is
+ * forwarded to the native capsule. Source retention is enforced there. */
+int pnsg_nest_exchange(uint32_t operation,void *record,uint32_t bytes);
 #endif

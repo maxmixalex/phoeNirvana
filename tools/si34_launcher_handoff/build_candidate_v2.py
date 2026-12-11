@@ -18,7 +18,7 @@ from si34_launcher_manifest import (ROOT, check, read_json, pinned,
     normalized_identity, verify_runtime, verify_source_admission, file_pin, verify_payload)
 from collect_static_closure import RANGES
 from read_stock_vfs import RAW_SHA,BASE
-from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,runtime_binding
+from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLE,runtime_binding
 
 
 def main():
@@ -32,6 +32,7 @@ def main():
                     help='verified four-capacity family using this exact common runtime/payload')
     ap.add_argument('--capacity-binding',type=Path,
                     help='one exact member container identity; requires --capacity-family')
+    ap.add_argument('--nest',action='store_true',help='matched1852 Nest runtime, native root capture and private preguest authority')
     ap.add_argument('--source-mapping',type=Path,
                     help='explicit historical capacity/seed source map; does not replace audit admission')
     a=ap.parse_args();audit=read_json(a.audit)
@@ -45,7 +46,7 @@ def main():
           audit['physical_launch_allowed'] is False and audit['launcher_package_ready'] is False,
           'requires an explicitly unqualified offline audit')
     platform=verify_source_admission(audit)
-    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES) and
+    check(platform['qualified_tuple_id'] in (LEGACY_TUPLE,STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE) and
         platform['storage_backend']=='original-physical' and platform['model_execution_authorized'] is False,
         'requires exact offline physical1792 tuple; no inferred execution grant')
     proof=read_json(a.ordinary_proof)
@@ -58,10 +59,13 @@ def main():
     display_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-boot-display-cm24-v1']
     check(len(display_modules)<=1,'duplicate native boot-display owner')
     decoder_display=bool(display_modules)
+    nest_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-nest-cm24-v1']
+    check(len(nest_modules)<=1 and bool(nest_modules)==bool(a.nest)==(runtime['resident_reservation_kib']==1852),
+          'Nest flag, exact module and1852 layout must be paired')
     power_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-cm-power-adapter-v1']
-    check(len(power_modules)<=1 and bool(power_modules)==(platform['qualified_tuple_id'] in CM_POWER_TUPLES),
+    check(len(power_modules)<=1 and bool(power_modules)==(platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,CM_NEST_TUPLE)),
           'power handoff requires its explicitly selected runtime/platform tuple')
-    power_handoff=None
+    power_handoff=None;nest_handoff=None
     check(runtime['stock_raw']==platform['input_files']['cm24_raw'] and
           runtime['captured_raw']==platform['input_files']['cm24_captured_raw'],
           'runtime source tuple differs from admitted source bytes')
@@ -99,7 +103,7 @@ def main():
     legacy=ROOT/'legacy/CM24/source'
     spec=importlib.util.spec_from_file_location('si34_old_launcher_builder',legacy/'boot/tools/build_compressed_launcher.py')
     old=importlib.util.module_from_spec(spec);spec.loader.exec_module(old)
-    layout=old.read_layout()
+    layout=old.read_layout(nest=a.nest)
     source_paths=old.source_paths()+[ROOT/p for p in (
         'src/launcher/pn_launcher_preflight.c',
         'src/launcher_v2/resident_loader.c','src/launcher_v2/pn_live_vfs.c',
@@ -127,7 +131,7 @@ def main():
         from build_si34_cm_power_adapter import load_module as load_power
         power,_,power_symbols=load_power(power_modules[0]['manifest']['path'])
         check(power_modules[0]['manifest']==file_pin(power_modules[0]['manifest']['path']) and
-              power['reserved_end']==runtime['reserved_end']==0x116fe000,
+              power['reserved_end']==0x116fe000 and runtime['reserved_end']==(0x1170b000 if a.nest else 0x116fe000),
               'power module ownership differs from the exact runtime')
         capture=power_symbols[power['capture_symbol']]
         header=out/'pn_power_handoff.generated.h'
@@ -140,6 +144,36 @@ def main():
             identity_source=power['identity_SRAM'],identity_bytes=power['identity_bytes'],
             generated_header=file_pin(header),stage='after complete decode and capacity/runtime binding; before display handoff',
             failure_aborts_before_modern_entry=True,temporary_identity_pointer_retained=False,
+            ordinary_execution_qualified=False)
+    if a.nest:
+        from build_si34_nest import load_module as load_nest
+        nest,_,_=load_nest(nest_modules[0]['manifest']['path'])
+        check(nest_modules[0]['manifest']==file_pin(nest_modules[0]['manifest']['path']) and
+              nest['reserved_end']==0x11706000 and runtime['reserved_end']==0x1170b000 and layout['PN_BOOT_CONTEXT_BYTES']==0x700,
+              'Nest module/context/runtime extent differs')
+        authority=runtime['nest_authority']
+        check(authority['bytes']==528 and authority['epoch']==83 and
+              authority['zero_initial_sha256']==hashlib.sha256(bytes(528)).hexdigest(),
+              'Nest authority must be exact zero-initialized private state')
+        check(not(authority['physical']&3) and not(authority['private_va']&3) and
+              0x1153c000<=authority['physical_lo']<=authority['physical']<=
+              authority['physical_hi']-528<=0x116c0000-528 and
+              0x11000000<=authority['private_va']<=0x11100000-528,
+              'Nest authority leaves matched capsule/private bounds')
+        data=image_path.read_bytes();at=authority['physical']-0x10000000
+        check(data[at:at+528]==bytes(528),'Nest authority initial bytes differ')
+        header=out/'pn_nest_build.h'
+        fields={'PHYSICAL':authority['physical'],'BYTES':528,'PRIVATE_VA':authority['private_va'],
+                'PHYSICAL_LO':authority['physical_lo'],'PHYSICAL_HI':authority['physical_hi'],'EPOCH':authority['epoch']}
+        header.write_text('#ifndef PN_NEST_BUILD_H\n#define PN_NEST_BUILD_H\n'+
+            ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+'#endif\n')
+        for name in ('pn_nest_handoff.c','pn_nest_handoff.h'):
+            path=ROOT/'src/nest'/name;sources[str(path)]=file_pin(path)
+        sources[str(ROOT/'tools/build_si34_nest.py')]=file_pin(ROOT/'tools/build_si34_nest.py')
+        nest_handoff=dict(module=nest_modules[0]['manifest'],authority=authority,generated_header=file_pin(header),
+            context_bytes=0x700,native_root_producer='original CM3.1 argv/Documents getter/canonical converter/mount resolver',
+            producer_API_addresses=[0x10005d40,0x10368888,0x1036a0e8,0x1036d4bc],
+            stage='after verified decode; before first guest instruction',source_delete_allowed=False,
             ordinary_execution_qualified=False)
     compiler=a.compiler.resolve(strict=True)
     objcopy=compiler.with_name('arm-none-eabi-objcopy')
@@ -197,10 +231,12 @@ def main():
     includes=[legacy/'boot/include',legacy/'boot/compressed',legacy/'boot/compressed/freestanding',
         legacy/'boot/compressed/vendor/7zip',legacy/'runtime',ROOT/'src/launcher',ROOT/'src/launcher_v2',ROOT/'src/stock_container',ROOT/'src/boot_display',out]
     if capacity_family:includes.append(ROOT/'src/boot_storage')
+    if a.nest:includes.append(ROOT/'src/nest')
     flags=['-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin','-fno-stack-protector',
         '-fno-jump-tables','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fno-lto',
         '-ffunction-sections','-fdata-sections','-fstack-usage','-DZ7_SFX','-DPN_STAGE_ENABLED',
         '-DPN_LAUNCH_NATIVE','-DPN_LAUNCH_ANIMATION','-Wall','-Wextra','-Werror',*['-I'+str(p)for p in includes]]
+    if a.nest:flags+=['-DPN_LAUNCH_NEST']
     if storage:
         flags += ['-DPNL_CONTAINER_SECTORS='+str(sectors)+'u']
     if capacity_family:flags+=['-DPN_CAPACITY_BIND=1']
@@ -215,6 +251,7 @@ def main():
 
     decoder=[legacy/'boot/compressed'/p for p in ('pn_compressed.c','crc32.c','memory.c',
         'vendor/7zip/LzmaDec.c','vendor/7zip/Sha256.c')]+[legacy/'boot/src/stage_record.c']
+    if a.nest:decoder.append(ROOT/'src/nest/pn_nest_handoff.c')
     decoder_objects=[compile_one(p,'decoder')for p in decoder]
     sram_objects=[compile_one(legacy/'boot/src'/p,'sram')for p in
                   ('compressed_sram.S','compressed_sram.c','runtime_binding.c')]
@@ -243,6 +280,7 @@ def main():
     launch += [ROOT/'src/boot_display'/p for p in ('pn_boot_animation.c','pn_launcher_animation.c')]
     launch += [ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/crc32.c',
         legacy/'boot/compressed/memory.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',out/'sram_blob.S']
+    if a.nest:launch.append(ROOT/'src/nest/pn_nest_handoff.c')
     objects=[compile_one(p,'launcher',True)for p in launch]
     elf=out/'launcher.elf';binary=out/'launcher.bin'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+
@@ -292,6 +330,9 @@ def main():
               file_pin(power_handoff['generated_header']['path'])==power_handoff['generated_header'],
               'power handoff binding changed during compilation')
         report['power_handoff']=power_handoff
+    if nest_handoff:
+        check(file_pin(nest_handoff['generated_header']['path'])==nest_handoff['generated_header'],'Nest generated authority binding changed')
+        report['nest_handoff']=nest_handoff
     (out/'BUILD.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(build=str(out/'BUILD.json'),TNS=file_pin(tns),SRAM=sram,
         successful_transition_possible=True,physical_launch_allowed=False)))

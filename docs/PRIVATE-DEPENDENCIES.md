@@ -15,3 +15,22 @@ The public repository cannot produce a complete native system by itself. The ori
 Use only lawfully held inputs and preserve their identities in a private workspace. Do not commit firmware bytes, firmware-derived generated headers, device serials, private paths, credentials, document contents, or private recovery links. No external license is accepted or granted by this source export.
 
 A private build must also restore the exact excluded source fragments listed in `EXCLUSIONS.md`; public source hashes differ where machine-specific paths were replaced. Historical byte-pinning contracts must be checked against their private baseline, not weakened to accept this public export.
+
+The Nest source increment includes the portable engine, bounded tree inventory,
+CM24 and stock31 adapters, trusted root handoff, resident gateway integration,
+native probe source, and a fixed two-bank layout validator. Its synthetic host
+tests are complete in this checkout. The optional native builder still imports
+`tools/build_si34_save_publish.py` and `tools/si34_cm24_return.py`; both remain
+excluded because their original versions contain stock instruction guards.
+`tools/build_si3_runtime.py` remains excluded for the same reason. Do not copy
+those private versions into public history to make an import succeed. The
+public [Nest candidate metadata](nest-candidate-metadata.json) describes only
+identity and layout; it does not replace the private catalog or admit a build.
+
+The native battery and memory observers additionally require their exact
+private runtime, accepted endpoint and component inputs. ADC component tests
+use a separately generated model closure that is not added by this increment.
+The USB v3 runner and endpoint reader contain source and identity metadata;
+they require paired private model, Boot1, media, time and snapshot inputs.
+Measured GET receipts are not verified backups without an exact expected
+digest. None of these optional tools downloads or redistributes the inputs.

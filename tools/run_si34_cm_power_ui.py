@@ -16,13 +16,14 @@ def main():
     p.add_argument('--plan',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args();parent=json.loads(a.parent.read_text());plan=json.loads(a.plan.read_text())
-    if not parent.get('clean') or parent.get('schema') not in ('si34-wfi-stock-segment/1','si34-wfi-stock-segment/2'):
+    if not parent.get('clean') or parent.get('schema') not in ('si34-wfi-stock-segment/1','si34-wfi-stock-segment/2','si34-wfi-stock-segment/3'):
         raise ValueError('clean power segment required')
-    edges=compile_plan(plan);runner=Path(__file__).with_name('run_si34_wfi_stock_v2.py' if parent['schema'].endswith('/2') else 'run_si34_wfi_stock.py')
+    edges=compile_plan(plan);runner=Path(__file__).with_name('run_si34_wfi_stock_v3.py' if parent['schema'].endswith('/3') else 'run_si34_wfi_stock_v2.py' if parent['schema'].endswith('/2') else 'run_si34_wfi_stock.py')
     cmd=[sys.executable,str(runner),'--parent',str(a.parent),'--output',str(a.output),
         '--nand',parent['paired_state']['media']['path'],'--seconds',str(plan['seconds']),
         '--wall-seconds',str(plan.get('wall_seconds',180)),'--rss-mib','768',
         '--io-limit',str(plan.get('io_limit',1200000))]
+    if parent['schema'].endswith('/3'):cmd+=['--usb-protocol',parent['host_usb_protocol']]
     for k in ('binary','boot1','fixed_time'):cmd+=['--'+k.replace('_','-'),parent['inputs'][k]['path']]
     for edge in edges:cmd+=['--key',*map(str,edge)]
     for e in plan.get('touch',[]):cmd+=['--touch',str(round(e[0]*1e6)),*map(str,e[1:])]

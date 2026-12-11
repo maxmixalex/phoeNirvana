@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build an exact-paired outer shutdown / original watchdog return coordinator.
 
-The existing gateway and the complete resident capsule/table prefix are bound
+The existing gateway and every admitted resident capsule/table bank are bound
 by bytes. Private state addresses are derived from that built ELF and actual
 physical mappings, never from a prior capsule's symbol offsets.
 """
@@ -76,9 +76,26 @@ def bindings(runtime_path, inner_path):
         LOCKS=('locks',128*12)).items():
         macros['PNOUT_'+key] = physical(name, size)
     prefixes = []
-    for start, size in ((0x11538000, runtime['gateway_end']-0x11538000),
-                        (runtime['reserved_start'], runtime['capsule_bytes']+runtime['table_bytes'])):
-        check(BASE <= start < start+size <= 0x116c2000, 'binding prefix extent')
+    spans = [(0x11538000, runtime['gateway_end']-0x11538000)]
+    banks = runtime.get('capsule_page_banks')
+    if banks is not None:
+        from si34_nest_layout import verify_mapping, PRIMARY_END, NEST_END, OVERFLOW_END
+        check(runtime['resident_reservation_kib']==1852 and runtime['nest_gateway'] is True and
+              runtime['reserved_end']==OVERFLOW_END and len(image)==OVERFLOW_END-BASE and
+              runtime['private_ttbr']==runtime['reserved_start']==0x1153c000,
+              'outer requires the exact Nest1852 split-bank identity')
+        page_start=runtime['private_ttbr']+runtime['table_bytes']
+        verify_mapping(runtime['physical_pages'],banks,page_start,runtime['reserved_end'])
+        check(runtime['capsule_bytes']==sum(bank['pages']*4096 for bank in banks),
+              'outer split-bank capsule byte count differs')
+        spans += [(runtime['reserved_start'],PRIMARY_END-runtime['reserved_start']),
+                  (NEST_END,OVERFLOW_END-NEST_END)]
+    else:
+        spans.append((runtime['reserved_start'],runtime['capsule_bytes']+runtime['table_bytes']))
+    for start, size in spans:
+        primary=BASE<=start<start+size<=0x116c2000
+        tail=banks is not None and start==0x11706000 and start+size==0x1170b000
+        check(primary or tail, 'binding prefix/bank extent')
         prefixes.append(dict(address=start, bytes=size, sha256=sha(image[start-BASE:start-BASE+size])))
     raw_pin = runtime['stock_raw']
     raw = checked_pin(raw_pin).read_bytes()
@@ -200,6 +217,7 @@ def main():
     source_paths = [ROOT/'src/lifecycle'/n for n in ('cm24_outer_return.c','cm24_outer_return.h','cm24_outer_return.ld',
         'cm24_inner_return.h','cm24_log_pause.h','cm24_fs_sync.h')]
     source_paths += [ROOT/'src/save_service/cm24_namespace.h',Path(__file__)]
+    if len(binding['prefixes'])==3:source_paths.append(ROOT/'tools/si34_nest_layout.py')
     if a.capacity_parameter:source_paths.append(ROOT/'src/lifecycle/cm24_outer_config.c')
     sources = []
     for source in source_paths:

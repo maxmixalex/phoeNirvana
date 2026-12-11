@@ -22,7 +22,8 @@
 #define PNR_STACK_TOP 0x11100000u
 
 enum pnr_operation { PNR_READ=1, PNR_WRITE=2, PNR_SYNC=3,
-                     PNR_SHUTDOWN=4, PNR_INIT=5, PNR_STATUS=6 };
+                     PNR_SHUTDOWN=4, PNR_INIT=5, PNR_STATUS=6,
+                     PNR_NEST_READ=7, PNR_NEST_DESTINATION=8 };
 enum pnr_fault { PNR_HEALTHY=0, PNR_HEAP_CORRUPT=1, PNR_LOCK_FAULT=2,
                  PNR_LOWER_FAULT=3, PNR_DENIED_ENTRY=4, PNR_FILE_FAULT=5 };
 struct pnr_request {
@@ -44,6 +45,18 @@ struct pnr_stats {
     uint32_t heap_blocks, heap_blocks_peak, locks_live, locks_peak, diagnostics;
 };
 extern const struct pnr_config pnr_configuration;
+#if defined(PN_RESIDENT_NEST)
+#define PNR_NEST_AUTHORITY_MAGIC 0x414e4e50u
+/* Written only by trusted setup before entering the guest, in resident private
+ * memory. No gateway bind/root-setting operation exists. Zero is disabled. */
+struct pnr_nest_authority {
+    uint32_t magic,version,epoch,bytes;
+    char source_queue_native[256],destination_docs_native[256];
+};
+_Static_assert(sizeof(struct pnr_nest_authority)==528,"Nest private roots ABI");
+extern struct pnr_nest_authority pnr_nest_authority;
+extern const uint32_t pnr_nest_layout[5];
+#endif
 extern struct pnr_stats pnr_stats;
 #if defined(PN_RESIDENT_FORMAT3)
 extern struct pnr3_service pnr_format3;

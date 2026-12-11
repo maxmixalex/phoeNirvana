@@ -19,6 +19,7 @@ CM_POWER_EVIDENCE = {
     CM_POWER_WAKE_TUPLE: '20261210/source97-r5',
 }
 CM_POWER_TUPLES = tuple(CM_POWER_EVIDENCE)
+CM_NEST_TUPLE = 'cm-cas-si34-standard8192-power1852-nest-offline-r1'
 FIXED_SECTORS = (8192, 16384, 24576, 32768)
 STANDARD8192 = dict(format=3, transaction_protocol=1, sector_bytes=2048,
     sectors=8192, file_bytes=16799744, outer_sectors=59008,
@@ -339,14 +340,15 @@ def runtime_binding(platform, runtime):
     if platform['qualified_tuple_id']==LEGACY_TUPLE:
         require('storage_binding' not in runtime,'legacy tuple cannot silently acquire new storage')
         return None
-    expected_storage=(PYTHON_SAMPLES_OFF8192 if platform['qualified_tuple_id']==CM_POWER_WAKE_TUPLE
+    expected_storage=(PYTHON_SAMPLES_OFF8192 if platform['qualified_tuple_id'] in (CM_POWER_WAKE_TUPLE,CM_NEST_TUPLE)
                       else STANDARD8192)
-    require(platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES) and
+    require(platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE) and
             platform['requested']['storage']==expected_storage,'unsupported storage tuple')
-    if platform['qualified_tuple_id'] in CM_POWER_TUPLES:
+    if platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,CM_NEST_TUPLE):
         # A structurally valid earlier adapter cannot borrow a later adapter's
         # component evidence. The catalog has already checked these exact bytes.
-        generation = CM_POWER_EVIDENCE[platform['qualified_tuple_id']]
+        generation = CM_POWER_EVIDENCE[CM_POWER_WAKE_TUPLE if platform['qualified_tuple_id']==CM_NEST_TUPLE
+                                       else platform['qualified_tuple_id']]
         evidence_path=ROOT/f'evidence/si34-cm-power-functional/{generation}/MODULE.json'
         evidence=[p for p in platform.get('evidence_files',[]) if Path(p['path'])==evidence_path]
         modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-cm-power-adapter-v1']
@@ -355,6 +357,11 @@ def runtime_binding(platform, runtime):
         actual=pin(checked(modules[0]['manifest']))
         require(all(actual[k]==evidence[0][k] for k in ('bytes','sha256')),
                 'CM power runtime differs from the catalog component evidence')
+    if platform['qualified_tuple_id']==CM_NEST_TUPLE:
+        require(runtime.get('resident_reservation_kib')==1852 and
+                runtime.get('nest_gateway') is True and 'nest_authority' in runtime and
+                sum(m.get('id')=='native-nest-cm24-v1' for m in runtime.get('native_modules',[]))==1,
+                'Nest tuple requires the complete explicit source-retaining runtime variant')
     binding=verify_binding(checked(runtime['storage_binding']))
     require(binding['storage']==platform['requested']['storage'],'runtime storage/request differs')
     return binding

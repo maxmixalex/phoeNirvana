@@ -1,6 +1,19 @@
 #include "resident_init31_platform.h"
 #include "resident31.h"
 #include "rel31_file_service.h"
+#if defined(PN_RESIDENT_NEST)
+#if !defined(PN_RESIDENT_FORMAT3)
+#error PN_RESIDENT_NEST_requires_format3
+#endif
+#include "../nest/pn_nest_rel31.h"
+#include "../nest/pn_nest_stock31.h"
+struct pnr_nest_authority pnr_nest_authority;
+static struct pnnest_rel31 pnr_nest_source;
+static struct pnns_context pnr_nest_destination;
+const uint32_t pnr_nest_layout[5]={sizeof(struct pnr_nest_authority),
+ sizeof(struct pnnest_rel31),sizeof(struct pnns_context),
+ sizeof(struct pnnest_rel31_request),sizeof(struct pnns_request)};
+#endif
 #if defined(PNR_PHYSICAL31)
 #if !defined(PN_RESIDENT_FORMAT3)
 #error PNR_PHYSICAL31_requires_format3
@@ -275,6 +288,41 @@ static int32_t format3_lease(void *unused,uint32_t epoch)
         (lifecycle==PNR_INITIALIZING || lifecycle==PNR_LIVE) ? 0:PNSC_EPOCH;
 }
 #endif
+#if defined(PN_RESIDENT_NEST)
+static int nest_lease(void *unused,uint32_t epoch)
+{
+    (void)unused;
+    return epoch==pnr_configuration.epoch && pnr_stats.busy && pnr_stats.mounted &&
+        !pnr_stats.fault && (lifecycle==PNR_INITIALIZING||lifecycle==PNR_LIVE)?0:PNNEST_BUSY;
+}
+static void nest_bind(void)
+{
+    const struct pnr_nest_authority *a=&pnr_nest_authority;
+    if(a->magic!=PNR_NEST_AUTHORITY_MAGIC||a->version!=1||
+       a->epoch!=pnr_configuration.epoch||a->bytes!=sizeof(*a))return;
+    if(!pnnest_rel31_cm_api()||!pnns_cm31_api())return;
+    (void)pnnest_rel31_bind(&pnr_nest_source,pnnest_rel31_cm_api(),
+        a->source_queue_native,a->epoch,nest_lease,0);
+    (void)pnns_bind(&pnr_nest_destination,pnns_cm31_api(),
+        a->destination_docs_native,a->epoch,nest_lease,0);
+}
+static int nest_blocks_storage(void)
+{
+    return pnns_blocks_storage(&pnr_nest_destination)||
+        (pnr_nest_source.faulted&&pnr_nest_source.opened!=pnr_nest_source.closed);
+}
+static void nest_request(uint32_t op,void *payload)
+{
+    if(op==PNR_NEST_READ){
+        struct pnnest_rel31_request *q=payload;
+        if(pnr_nest_source.api){q->returned=0;q->status=pnnest_rel31_request(&pnr_nest_source,q);}
+        else {q->status=PNNEST_UNSUPPORTED;q->returned=0;}
+    }else{
+        struct pnns_request *q=payload;
+        (void)pnns_request(&pnr_nest_destination,q);
+    }
+}
+#endif
 int32_t pnr_initialize(void)
 {
     typedef int32_t (*call0)(void);
@@ -319,6 +367,9 @@ int32_t pnr_initialize(void)
        pnsc_bind(&binding,&pnr_container,pnr_configuration.epoch)) goto failed;
 #endif
     if(pnr_stats.fault) goto failed;
+#if defined(PN_RESIDENT_NEST)
+    nest_bind();
+#endif
     pnr_stats.initialized=1; pnr_stats.busy=0; lifecycle=PNR_LIVE; return 0;
 failed:
     pnr_stats.busy=0; return fault(PNR_FILE_FAULT);
@@ -336,6 +387,11 @@ int32_t pnr_service_entry(struct pnr_request *request)
         if(!r.count || r.count>4 || r.lba>=pnr_configuration.identity.sectors ||
            r.count>pnr_configuration.identity.sectors-r.lba ||
            r.payload!=pnr_configuration.payload_ptr) return PNSC_INVALID;
+#if defined(PN_RESIDENT_NEST)
+    } else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION){
+        uint32_t bytes=r.op==PNR_NEST_READ?sizeof(struct pnnest_rel31_request):sizeof(struct pnns_request);
+        if(r.lba||r.count!=bytes||r.payload!=pnr_configuration.payload_ptr)return PNSC_INVALID;
+#endif
     } else if(r.lba || r.count || r.payload || r.op<PNR_SYNC || r.op>PNR_STATUS) return PNSC_INVALID;
     if(r.op==PNR_INIT) {
         if(lifecycle!=PNR_COLD || pnr_stats.initialized || pnr_stats.mounted || pnr_stats.fault) result=PNSC_STATE;
@@ -344,6 +400,14 @@ int32_t pnr_service_entry(struct pnr_request *request)
         if(lifecycle!=PNR_LIVE || !pnr_stats.initialized || pnr_stats.fault) result=PNSC_STATE;
         else {
             pnr_stats.busy=1;
+#if defined(PN_RESIDENT_NEST)
+            if((r.op==PNR_WRITE||r.op==PNR_SYNC||r.op==PNR_SHUTDOWN)&&nest_blocks_storage())
+                result=PNNEST_BUSY;
+            else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION){
+                if(!pnr_stats.mounted)result=PNSC_STATE;
+                else {nest_request(r.op,(void *)r.payload);result=0;}
+            }else
+#endif
             if(r.op==PNR_READ || r.op==PNR_WRITE) {
 #if defined(PN_RESIDENT_FORMAT3)
                 result=r.op==PNR_READ ? pnr3_read(&pnr_format3,r.lba,(void *)r.payload,r.count) :
@@ -383,7 +447,11 @@ int32_t pnr_service_entry(struct pnr_request *request)
                 }
             } else result=0;
             pnr_stats.busy=0;
-            if(result) fault(PNR_FILE_FAULT);
+            if(result
+#if defined(PN_RESIDENT_NEST)
+               && result!=PNNEST_BUSY
+#endif
+              ) fault(PNR_FILE_FAULT);
         }
     }
     if(pnr_stats.fault && !result) result=PNSC_IO;

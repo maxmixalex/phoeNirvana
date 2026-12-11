@@ -64,7 +64,14 @@ def load_module(path):
     blob,symbols,loads=elf_data(m['elf']['path']);raw=Path(m['original']['path']).read_bytes()
     check(sha(raw)==RAW_SHA and blob==Path(m['pages']['path']).read_bytes(),'startup original or ELF differs')
     check(m['symbols']==symbols and m['loads']==loads and m['patches']==patches(raw,symbols),'startup metadata differs')
-    check(m['imports']=={n:ss[n]for n in IMPORTS} and all(symbols[n]==ss[n]for n in IMPORTS),'startup shared ABI binding')
+    imports={n:ss[n]for n in IMPORTS}
+    if m.get('nest_module'):
+        from build_si34_nest import load_module as load_nest
+        check(pin(m['nest_module']['path'])==m['nest_module'],'startup Nest pin changed')
+        nm,_,ns=load_nest(m['nest_module']['path'])
+        check(nm['save_module']==m['save_module'],'startup/Nest save pairing differs')
+        imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
+    check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
     check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
     return m,blob,symbols
 
@@ -108,11 +115,14 @@ def verify_module(row,image,used_end,reserved_end,save_path):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('raw','save-module','output'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--nest-module',type=Path,help='exact source-retaining Nest module; requires matched 0x700 launcher context')
     p.add_argument('--compiler',type=Path,default=Path('arm-none-eabi-gcc'));a=p.parse_args()
     sm,_,ss=load_save(a.save_module);raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24')
     check('pnq_cm24'in ss and 'pnft_cm24'in ss,'startup requires native queue and temp owner')
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir();sources=[]
-    for n in SOURCES:
+    source_names=list(SOURCES)
+    if a.nest_module:source_names+=['src/nest/pn_nest.h','src/nest/pn_nest_native_cm24.h']
+    for n in source_names:
         target=saved/n;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/n,target);sources.append(pin(target))
     helper=saved/Path(__file__).name;shutil.copyfile(__file__,helper);sources.append(pin(helper))
     for n in ('pn_save_replace.h','cm24_file_io.h','cm24_namespace.h','cm24_fs_sync.h'):
@@ -121,11 +131,17 @@ def main():
         check((original['bytes'],original['sha256'])==(current['bytes'],current['sha256']),'shared struct ABI header differs: '+n)
     compiler=Path(shutil.which(str(a.compiler))or a.compiler).resolve(strict=True);elf=out/'boot-recovery.elf'
     imports={n:ss[n]for n in IMPORTS}
+    if a.nest_module:
+        from build_si34_nest import load_module as load_nest
+        nm,_,ns=load_nest(a.nest_module)
+        check(nm['save_module']==pin(a.save_module),'Nest/startup save pairing differs')
+        imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
     cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
          '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
          '-I'+str(saved/'src/save_service'),'-I'+str(saved/'src/lifecycle'),
          '-Wl,-T,'+str(saved/'src/save_service/cm24_boot_recover.ld')]
+    if a.nest_module:cmd+=['-DPN_NEST_RUNTIME','-I'+str(saved/'src/nest')]
     cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
     cmd+=[str(saved/n)for n in SOURCES if n.endswith('.c')]+['-o',str(elf)]
     run=subprocess.run(cmd,capture_output=True);(out/'build.stdout').write_bytes(run.stdout);(out/'build.stderr').write_bytes(run.stderr);run.check_returncode()
@@ -138,6 +154,7 @@ def main():
         explicit_A_paths=True,native_path_max_canonical_bytes=253,
         original_native_watchdog_feed=True,watchdog_CONTROL_modified=False,
         uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,native_error_UI_implemented=False)
+    if a.nest_module:report['nest_module']=pin(a.nest_module)
     manifest=out/'boot-recovery.json';manifest.write_text(json.dumps(report,indent=2)+'\n')
     load_module(manifest);print(json.dumps(dict(manifest=pin(manifest),used_bytes=report['used_bytes'],reserved_bytes=len(blob))))
 

@@ -75,8 +75,8 @@ def verify_source_admission(audit):
           declared['inputs'] == platform['input_files'] and
           declared['declared_layout'] == platform['layout'],
           'source admission differs from current exact catalog/request/bytes')
-    from phoeplatform.storage import STANDARD_TUPLE,CM_POWER_TUPLES
-    if platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES):
+    from phoeplatform.storage import STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLE
+    if platform['qualified_tuple_id'] in (STANDARD_TUPLE,*CM_POWER_TUPLES,CM_NEST_TUPLE):
         check(audit.get('storage_binding_code')==file_pin(ROOT/'host/phoeplatform/storage.py'),
               'storage admission source differs')
     return platform
@@ -167,6 +167,7 @@ def normalized_identity(image, measure=False):
 def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experimental_resident_tail=False):
     """Verify actual initial bytes and exact private-table mapping semantics."""
     check(runtime.get('schema') == 'si3-native-resident-runtime/1', 'runtime schema')
+    check(not runtime.get('nest_prefix_only'), 'unlaunchable Nest service prefix is not a full candidate')
     check(runtime.get('physical_execution_allowed') is False and
           runtime.get('physical_backend') is True and runtime.get('cpu_instances') == 1 and
           runtime.get('physical_admission_version') == 2, 'runtime scope/admission metadata')
@@ -175,7 +176,7 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
     check(devices == device_regions(capsule), 'device map differs between runtime and capsule')
     start, end = runtime['reserved_start'], runtime['reserved_end']
     check(type(start) is int and type(end) is int and start == RESERVE and
-          runtime['resident_reservation_kib'] in ((1648,1792,1800,2048)if experimental_resident_tail else (1792,1800,2048)) and
+          runtime['resident_reservation_kib'] in ((1648,1792,1800,1852,2048)if experimental_resident_tail else (1792,1800,1852,2048)) and
           end == start + runtime['resident_reservation_kib'] * 1024 and end < OUTPUT_END,
           'resident reservation bounds')
     if runtime['resident_reservation_kib']==1648:
@@ -235,6 +236,14 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
     table_bytes = (16384 + len(sections) * 1024 + 4095) & ~4095
     check(runtime['table_bytes'] == table_bytes and min(used_pas) == RESERVE + table_bytes,
           'private table/page packing differs')
+    nest_primary_end=None
+    if runtime['resident_reservation_kib']==1852:
+        from si34_nest_layout import verify_mapping
+        nest_primary_end=verify_mapping(rows,runtime.get('capsule_page_banks'),
+                                        RESERVE+table_bytes,end)
+    else:
+        check('capsule_page_banks' not in runtime,
+              'other layouts cannot acquire Nest physical banks')
     tables = bytearray(table_bytes)
     coarse = {section: RESERVE + 16384 + i*1024 for i, section in enumerate(sections)}
     for section, pa in coarse.items():
@@ -286,9 +295,9 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
     for name in ('pnsg_ready', 'pnsg_busy', 'pnsg_fault', 'pnsg_closed', 'pnsg_calls'):
         check(struct.unpack_from('<I', image, symbols[name]-BASE)[0] == 0, 'gateway is not initial cold state')
     tail = runtime['tail_canary']
-    used_end=max(used_pas)+4096
+    used_end=nest_primary_end if nest_primary_end is not None else max(used_pas)+4096
     modules=runtime.get('native_modules',[])
-    check(type(modules) is list and len(modules)<=10,'unsupported native module count')
+    check(type(modules) is list and len(modules)<=11,'unsupported native module count')
     seen=set();return_manifest=None;save_manifest=None;inner_requested=False
     inner_rows=[m for m in modules if m.get('id')=='native-inner-return-cm24-v1']
     check(len(inner_rows)<=1,'duplicate inner module')
@@ -302,15 +311,40 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
     display_rows=[m for m in modules if m.get('id')=='native-boot-display-cm24-v1']
     check(len(display_rows)<=1,'duplicate native boot display module')
     power_rows=[m for m in modules if m.get('id')=='native-cm-power-adapter-v1']
-    check(len(power_rows)<=1 and bool(power_rows)==(runtime['resident_reservation_kib']==1800),
-          'CM power and its explicit 1800 KiB ownership must be paired')
+    nest_rows=[m for m in modules if m.get('id')=='native-nest-cm24-v1']
+    check(len(nest_rows)<=1 and bool(nest_rows)==(runtime['resident_reservation_kib']==1852),
+          'Nest and its explicit 1852 KiB ownership must be paired')
+    check(bool(nest_rows)==runtime.get('nest_gateway',False)==('nest_authority' in runtime),
+          'Nest candidate requires matched gateway, module and pre-guest private authority')
+    if nest_rows:
+        from si34_nest_authority import derive_authority
+        check(runtime['nest_authority']==derive_authority(capsule['initial_elf'],rows,image,capsule['epoch']),
+              'Nest authority differs from exact initial resident ELF/private mapping')
+        check(modules[-1] is nest_rows[0] and len(modules)==11,
+              'Nest must be the last module of the complete eleven-module candidate')
+        nest_pin=nest_rows[0]['manifest']
+        for identifier in ('native-inner-return-cm24-v1','native-boot-recovery-cm24-v1'):
+            matched=[m for m in modules if m.get('id')==identifier]
+            check(len(matched)==1 and read_json(pinned(matched[0]['manifest'],JSON_LIMIT)).get('nest_module')==nest_pin,
+                  'Nest lifecycle hook is absent or binds another module')
+        matched=[m for m in modules if m.get('id')=='native-return-cm24-v1']
+        check(len(matched)==1 and read_json(pinned(matched[0]['manifest'],JSON_LIMIT)).get('nest_enabled') is True,
+              'Nest requires the matched normal Return caller')
+    else:
+        for m in modules:
+            if m.get('id') in ('native-return-cm24-v1','native-inner-return-cm24-v1','native-boot-recovery-cm24-v1'):
+                manifest=read_json(pinned(m['manifest'],JSON_LIMIT))
+                check(not manifest.get('nest_enabled') and not manifest.get('nest_module'),
+                      'Nest lifecycle caller cannot exist without its complete owned module')
+    check(len(power_rows)<=1 and bool(power_rows)==(runtime['resident_reservation_kib'] in (1800,1852)),
+          'CM power and its explicit 1800/1852 KiB ownership must be paired')
     if power_rows:
-        check(display_rows and modules[-1] is power_rows[0] and len(modules)==10,
+        check(display_rows and modules[9] is power_rows[0] and len(modules)==(11 if nest_rows else 10),
               'CM power requires the exact complete production predecessor')
     if display_rows:
         ids=[m.get('id') for m in modules]
-        check(not oom_rows and runtime['resident_reservation_kib']==(1800 if power_rows else 1792) and
-              len(ids)==(10 if power_rows else 9) and
+        check(not oom_rows and runtime['resident_reservation_kib']==(1852 if nest_rows else 1800 if power_rows else 1792) and
+              len(ids)==(11 if nest_rows else 10 if power_rows else 9) and
               ids[:2]==['native-return-cm24-v1','native-outer-return-cm24-v1'] and
               ids[2] in ('native-python-arena-cm24-v1','native-python-arena-cm24-v2','native-python-arena-cm24-v3') and
               ids[3:9]==['native-font-pages-cm24-v1','native-inner-return-cm24-v1',
@@ -372,6 +406,9 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
         elif identifier=='native-cm-power-adapter-v1':
             from build_si34_cm_power_adapter import verify_module as verify_cm_power
             used_end=verify_cm_power(module,image,used_end,end)
+        elif identifier=='native-nest-cm24-v1':
+            from build_si34_nest import verify_module as verify_nest
+            used_end=verify_nest(module,image,used_end,end)
         elif identifier in oom_ids:
             check(save_manifest is not None,'OOM diagnostic lacks preceding paired save module')
             from build_si34_native_oom_probe import verify_oom_probe
@@ -380,6 +417,9 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
             raise ValueError('unsupported native module: '+str(identifier))
     check(inner_requested==('native-inner-return-cm24-v1' in seen),'inner menu/backend completeness differs')
     check(outer_requested==('native-outer-return-cm24-v1' in seen),'outer coordinator completeness differs')
+    if nest_rows:
+        from si34_nest_layout import final_extent
+        used_end=final_extent(used_end)
     check(runtime['used_resident_bytes']==used_end-RESERVE,'used resident extent differs')
     check(tail['address'] == used_end and tail['bytes'] == end-tail['address'] and
           image[tail['address']-BASE:] == bytes([tail['value']])*tail['bytes'], 'tail reservation differs')

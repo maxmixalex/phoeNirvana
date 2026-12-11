@@ -1,0 +1,87 @@
+{
+  "id": "cm-cas-si34-standard8192-power1852-nest-offline-r1",
+  "request": {
+    "schema": "phoe-platform-request/1",
+    "platform": "cm-cas",
+    "identity": {
+      "revision_scope": "observed-cm-cas-20261205",
+      "profile": "observed-cm-cas-20261205",
+      "product": 272,
+      "asic_user_flags": 3,
+      "asic_id": 268435713,
+      "asic_user_lo": 2,
+      "asic_user_hi": 2348817604,
+      "ram_bytes": 33554432
+    },
+    "firmware": {
+      "stock_os": "3.1-captured-main-image",
+      "target_os": "6.4-derived-CM24",
+      "stock31_raw_sha256": "c4adaaf100a51a015587ed788f32fad77c4452dca1cc94ca644db08de5a3477d",
+      "cm24_raw_sha256": "84fc9beb8e60ed643109bb264c8a538dc056142d425f3bf304d4919e5e3640bc",
+      "cm24_captured_raw_sha256": "047745463d18a1d9be561de5ff2ffdccf302b7f93985fb8f1b4427f489f1ff74"
+    },
+    "layout_id": "cm32-cm24-si34-standard8192-power1852-nest-v1",
+    "storage": {
+      "file_bytes": 16799744,
+      "format": 3,
+      "initial_container_sha256": "0001bf3f8f96736cc527f32157f92d5a03164704bb0d7176a6fcf8e4269164b0",
+      "logical_sha256": "ea0231c26a303db034df7dfb0ace2aff86a5de6ddaa9f2eb537c155da73e69ea",
+      "outer_sectors": 59008,
+      "profile": "Standard",
+      "resource_contract_sha256": "06b63602cdd5071b87714bae4f810b95270a0168ef4c841367c42168c378fefe",
+      "sector_bytes": 2048,
+      "sectors": 8192,
+      "transaction_protocol": 1,
+      "uuid": "20261210000000000000000000000110"
+    }
+  },
+  "input_files": {
+    "stock31_raw": {
+      "bytes": 11513568,
+      "sha256": "c4adaaf100a51a015587ed788f32fad77c4452dca1cc94ca644db08de5a3477d"
+    },
+    "cm24_raw": {
+      "bytes": 22249472,
+      "sha256": "84fc9beb8e60ed643109bb264c8a538dc056142d425f3bf304d4919e5e3640bc"
+    },
+    "cm24_captured_raw": {
+      "bytes": 22249472,
+      "sha256": "047745463d18a1d9be561de5ff2ffdccf302b7f93985fb8f1b4427f489f1ff74"
+    }
+  },
+  "layout": {
+    "id": "cm32-cm24-si34-standard8192-power1852-nest-v1",
+    "ram_base": 268435456,
+    "ram_bytes": 33554432,
+    "gateway_start": 290684928,
+    "gateway_end": 290701312,
+    "resident_start": 290701312,
+    "resident_end": 292597760,
+    "allocator_first_free_literal": 272805520,
+    "allocator_first_free_value": 292597760,
+    "resident_reservation_bytes": 1896448,
+    "resident_heap_capacity_bytes": 786432,
+    "resident_arena_VA_start": 285212672,
+    "resident_arena_VA_end": 286261248,
+    "unclassified_gap_start": 300875776,
+    "unclassified_gap_end": 300941312,
+    "unclassified_reclaimed_bytes": 0,
+    "cpu_instances": 1,
+    "native_power_module_start": 292536320,
+    "native_power_module_end": 292544512,
+    "native_nest_module_start": 292544512,
+    "native_nest_module_end": 292577280,
+    "resident_overflow_bank_start": 292577280,
+    "resident_overflow_bank_end": 292597760
+  },
+  "hardware_revision_scope": "Only the observed input identity tuple; no general physical board revision has been qualified.",
+  "storage_backend": "original-physical",
+  "scope": "Separate offline CM-C CAS Nest tree candidate. Exact existing v5 seeded16 resource and r5 power component identities are retained. Five additional resident pages use an explicit bank after a bounded32KiB Nest module; existing ten module locations remain fixed. New gateway, roots, lifecycle hooks, battery admission and source-retaining file/tree transfers require their own integrated qualification. No earlier installation, wake, memory, application, transaction durability or physical-device result is inherited. Source deletion is disabled until ordered lower persistence and stable object identity are proven.",
+  "schema": "phoe-public-nest-candidate-metadata/1",
+  "qualification_granted": false,
+  "physical_execution_qualified": false,
+  "full_functionality_qualified": false,
+  "source_delete_allowed": false,
+  "lower_barrier": false,
+  "note": "Identity and layout description only. The private catalog, evidence, firmware and generated artifacts are not distributed. This record is not accepted by private build admission."
+}

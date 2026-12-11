@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Build/bind optional CM24 Nest source-retaining native module; never run a guest."""
+import argparse
+import io
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+from elftools.elf.elffile import ELFFile
+from si34_cm24_return import pin, check, sha, RAW_SHA
+from build_si34_save_publish import load_module as load_save
+
+ROOT=Path(__file__).resolve().parents[1]
+BASE,START,END=0x10000000,0x116fe000,0x11706000
+RESERVED_END=0x1170b000
+ID='native-nest-cm24-v1'
+IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
+         'pnns_cm24_acquire','pnns_cm24_release','pnlog_cm24_pause','pnlog_cm24_resume')
+SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h',
+ 'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_cm24.c','pn_nest_cm24.h',
+ 'pn_nest_tree.c','pn_nest_tree.h',
+ 'pn_nest_native_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
+ 'pn_nest_rel31.h','pn_nest_stock31_protocol.h')]+[
+ 'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
+ 'src/save_service/cm24_namespace.h','src/lifecycle/cm24_fs_sync.h','src/lifecycle/cm24_log_pause.h',
+ 'src/si3_runtime/gateway.h','legacy/CM24/source/boot/compressed/memory.c']
+
+
+def gateway_binding(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Nest needs ARM gateway')
+    table={s.name:s for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
+    marker=table.get('pnsg_nest_protocol')
+    check(marker is not None and marker['st_size']==16,'Nest gateway feature marker absent')
+    section=elf.get_section(marker['st_shndx']);off=marker['st_value']-section['sh_addr']
+    check(section.data()[off:off+16]==struct.pack('<4I',0x474e4e50,2,1324,1324),
+          'Nest gateway wire protocol mismatch')
+    check(0x11538000<=marker['st_value']<=0x1153b000-16 and not(section['sh_flags']&1),
+          'Nest protocol marker is not readonly in gateway extent')
+    s=table.get('pnsg_nest_exchange')
+    check(s is not None and 0x11538000<=s['st_value']<s['st_value']+s['st_size']<=0x1153b000,'Nest gateway entry bounds')
+    section=elf.get_section(s['st_shndx']);off=s['st_value']-section['sh_addr']
+    code=section.data()[off:off+s['st_size']]
+    return dict(address=s['st_value'],bytes=len(code),sha256=sha(code))
+
+
+def elf_data(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Nest ARM32 LE ELF')
+    symbols={s.name:s['st_value'] for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
+    data=bytearray(END-START);used=bytearray(END-START);loads=[]
+    for segment in elf.iter_segments():
+        if segment['p_type']!='PT_LOAD' or not segment['p_memsz']:continue
+        a,n,f=(segment[k] for k in ('p_vaddr','p_memsz','p_filesz'))
+        check(START<=a<a+n<=END and 0<=f<=n and segment['p_flags'] in (5,6),'Nest load extent/permissions')
+        off=a-START;check(not any(used[off:off+n]),'Nest load overlap')
+        used[off:off+n]=b'\1'*n;data[off:off+f]=segment.data()
+        loads.append(dict(address=a,bytes=n,file_bytes=f,flags=segment['p_flags']))
+    check(elf['e_entry']==symbols['pnnest_native_entry']==START and START<symbols['__pnnest_end']<=END,'Nest entry/limit')
+    for name in ('pnnest_cm24_after_mount','pnnest_cm24_before_return','pnnest_cm24_directory_event','pnnest_tree_walk'):
+        a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
+    return bytes(data),symbols,loads
+
+
+def load_module(path):
+    m=json.loads(Path(path).read_text())
+    check(type(m.get('native_battery_adapter')) is bool and m['battery_reader_qualified'] is False and
+          m['unknown_battery_refuses_queue'] is True,'Nest battery qualification/scope differs')
+    check(m['schema']=='si34-native-nest-build/1' and m['physical_execution_allowed'] is False and
+          m['source_delete_allowed'] is False and m['lower_barrier'] is False and
+          m['native_crash_recovery_implemented'] is False and m['boot_context_bytes']==0x700 and
+          m['native_tree_support'] is True and m['tree_entries']==128 and m['tree_depth']==8,
+          'Nest scope/ABI differs')
+    for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
+    sm,_,ss=load_save(m['save_module']['path'])
+    data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'])
+    check(('pnnest_cm24_power_poll' in symbols)==m['native_battery_adapter'] and
+          ('pncm_power_last' in symbols)==m['native_battery_adapter'],'Nest battery adapter code/state mismatch')
+    if m['native_battery_adapter']:
+        battery=symbols['pnnest_cm24_power_poll']
+        check(any(x['flags']==5 and x['address']<=battery<x['address']+x['bytes'] for x in loads),
+              'Nest battery reader is not owned module RX code')
+    imports={name:ss[name] for name in IMPORTS};imports['pnsg_nest_exchange']=binding['address']
+    check(m['imports']==imports and all(symbols[n]==a for n,a in imports.items()),'Nest exact imported services changed')
+    check(m['gateway_binding']==binding and m['symbols']==symbols and m['loads']==loads and
+          Path(m['pages']['path']).read_bytes()==data,'Nest ELF/page/gateway mismatch')
+    check((m['module_start'],m['module_bytes'],m['reserved_end'])==(START,END-START,END),'Nest explicit 32KiB extent')
+    check(m['used_bytes']==symbols['__pnnest_end']-START and
+          m['bss_bytes']==symbols['__pnnest_bss_end']-symbols['__pnnest_bss_start'],'Nest memory accounting')
+    return m,data,symbols
+
+
+def apply_module(image,original,path,used_end,reserved_end):
+    check(sha(original)==RAW_SHA,'Nest exact original CM24 image')
+    check(used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,'Nest requires exact power1852 layout with separate capsule tail bank')
+    check(image[START-BASE:END-BASE]==bytes([0xa7])*(END-START),'Nest overlaps existing data')
+    m,data,symbols=load_module(path);g=m['gateway_binding']
+    check(sha(image[g['address']-BASE:g['address']-BASE+g['bytes']])==g['sha256'],'Nest gateway bytes differ')
+    image[START-BASE:END-BASE]=data
+    return dict(id=ID,physical_start=START,bytes=END-START,entry=START,
+        manifest=pin(path),pages=m['pages'],symbols=symbols,boot_context_bytes=0x700,
+        used_bytes=m['used_bytes'],bss_bytes=m['bss_bytes'],stack_usage=m['stack_usage'],
+        preceding_canary=dict(start=used_end,end=START,value=0xa7),
+        mapping='native-common-TTBR-identity',private_mapping=False,
+        source_delete_allowed=False,lower_barrier=False,whole_system_qualified=False)
+
+
+def verify_module(row,image,used_end,reserved_end):
+    check(row['id']==ID and row['physical_start']==START and row['bytes']==END-START and
+          row['entry']==START and used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,
+          'Nest runtime extent differs')
+    m,data,s=load_module(row['manifest']['path'])
+    check(pin(row['manifest']['path'])==row['manifest'] and row['pages']==m['pages'] and row['symbols']==s and
+          row['used_bytes']==m['used_bytes'] and row['bss_bytes']==m['bss_bytes'] and row['stack_usage']==m['stack_usage'] and
+          row['boot_context_bytes']==0x700 and row['source_delete_allowed'] is False and row['lower_barrier'] is False and
+          row['whole_system_qualified'] is False and row['mapping']=='native-common-TTBR-identity' and
+          row['private_mapping'] is False and row['preceding_canary']==dict(start=START,end=START,value=0xa7),
+          'Nest runtime identity/scope differs')
+    g=m['gateway_binding'];check(sha(image[g['address']-BASE:g['address']-BASE+g['bytes']])==g['sha256'],'Nest runtime gateway differs')
+    check(image[START-BASE:END-BASE]==data,'Nest runtime bytes differ')
+    return END
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('save-module','gateway-elf','compiler','output'):p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--native-battery',action='store_true',help='link candidate exact native battery command adapter; grants no execution qualification')
+    a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
+    _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf)
+    imports={n:ss[n] for n in IMPORTS};imports['pnsg_nest_exchange']=g['address']
+    sources=[]
+    build_sources=SOURCES+(['src/power/cm24_native_battery.c','src/power/cm24_native_battery.h'] if a.native_battery else [])
+    for name in build_sources:
+        dest=saved/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,dest);sources.append(pin(dest))
+    shutil.copyfile(__file__,saved/Path(__file__).name);sources.append(pin(saved/Path(__file__).name))
+    compiler=Path(shutil.which(str(a.compiler)) or a.compiler).resolve(strict=True);elf=out/'nest.elf'
+    cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',
+         '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-ffunction-sections','-fdata-sections',
+         '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
+         '-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
+         '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld'),
+         '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
+    if a.native_battery:cmd+=['-DPN_NEST_POWER_ADAPTER']
+    cmd+=['-Wl,--defsym='+n+'='+hex(v) for n,v in imports.items()]
+    cmd += [str(saved/n) for n in build_sources if n.endswith('.c')]+['-lgcc','-o',str(elf)]
+    result=subprocess.run(cmd,cwd=out,capture_output=True,text=True);(out/'build.stdout').write_text(result.stdout);(out/'build.stderr').write_text(result.stderr)
+    check(result.returncode==0,'Nest compilation failed; see '+str(out/'build.stderr'))
+    data,s,loads=elf_data(elf);pages=out/'nest.pages.bin';pages.write_bytes(data)
+    stack=[]
+    for path in out.rglob('*.su'):
+        for line in path.read_text().splitlines():
+            fields=line.split('\t');check(len(fields)>=3 and fields[1].isdigit(),'Nest stack report malformed')
+            stack.append(dict(function=fields[0].rsplit(':',1)[-1],bytes=int(fields[1]),kind=fields[2]))
+    check(stack and all(x['kind']=='static' for x in stack),'Nest variable/unmeasured stack')
+    stack=[x for x in stack if x['function'] in s]
+    check(stack,'Nest retained compiler frames absent')
+    m=dict(schema='si34-native-nest-build/1',elf=pin(elf),pages=pin(pages),gateway_elf=pin(a.gateway_elf),save_module=pin(a.save_module),
+        sources=sources,imports=imports,gateway_binding=g,symbols=s,loads=loads,command=cmd,
+        module_start=START,module_bytes=END-START,reserved_end=END,used_bytes=s['__pnnest_end']-START,
+        bss_bytes=s['__pnnest_bss_end']-s['__pnnest_bss_start'],stack_usage=stack,
+        stack_note='Per-function compiler frames for retained ELF symbols only; native/imported call chains still require matched ARM execution/stack-canary measurement.',
+        boot_context_bytes=0x700,source_delete_allowed=False,lower_barrier=False,
+        native_crash_recovery_implemented=False,physical_execution_allowed=False,
+        native_tree_support=True,tree_entries=128,tree_depth=8,
+        native_battery_adapter=a.native_battery,
+        battery_reader_qualified=False,unknown_battery_refuses_queue=True)
+    manifest=out/'nest.json';manifest.write_text(json.dumps(m,indent=2)+'\n');load_module(manifest)
+    print(json.dumps(dict(manifest=str(manifest),used_bytes=m['used_bytes'],bss_bytes=m['bss_bytes'],reserved_bytes=END-START)))
+
+if __name__=='__main__':main()

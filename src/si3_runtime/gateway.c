@@ -3,6 +3,11 @@
  * The resumed build must independently validate this revision.
  */
 #include "gateway.h"
+#if defined(PN_NEST_RUNTIME)
+#include "../nest/pn_nest_rel31.h"
+#include "../nest/pn_nest_stock31_protocol.h"
+const uint32_t pnsg_nest_protocol[4]={0x474e4e50u,2,sizeof(struct pnnest_rel31_request),sizeof(struct pnns_request)};
+#endif
 
 volatile struct pnsg_config pnsg_config = {PNSG_MAGIC, 0, 0, 0, 83, 15555};
 volatile struct pnsg_request pnsg_request;
@@ -49,7 +54,7 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
     pnsg_request.epoch = pnsg_config.epoch;
     pnsg_request.lba = lba;
     pnsg_request.count = count;
-    pnsg_request.payload = (op == 1 || op == 2) ? (uint32_t)pnsg_payload : 0;
+    pnsg_request.payload = (op == 1 || op == 2 || op == 7 || op == 8) ? (uint32_t)pnsg_payload : 0;
     pnsg_request.sequence = ++sequence;
     pnsg_request.status = -100;
     pnsg_request.completed = 0;
@@ -57,6 +62,9 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
     pnsg_last_lba = lba;
     rc = pnsg_enter(&pnsg_request);
     ++pnsg_calls;
+#if defined(PN_NEST_RUNTIME)
+    if (rc == PNNEST_BUSY && pnsg_request.status == PNNEST_BUSY) return PNNEST_BUSY;
+#endif
     if (rc || pnsg_request.status ||
         ((op == 1 || op == 2) && pnsg_request.completed != count)) return -101;
     return 0;
@@ -93,7 +101,11 @@ int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
         if (!rc && op == 1)
             for (uint32_t i = 0; i < bytes; ++i) p[i] = pnsg_payload[i];
     }
-    if (rc) pnsg_fault = 1;
+    if (rc
+#if defined(PN_NEST_RUNTIME)
+        && rc != PNNEST_BUSY
+#endif
+       ) pnsg_fault = 1;
     pnsg_busy = 0;
 done:
     restore_interrupts(saved);
@@ -114,10 +126,38 @@ int pnsg_shutdown(void)
         pnsg_ready = 0;
         pnsg_closed = 1;
     } else {
+#if defined(PN_NEST_RUNTIME)
+        if (rc != PNNEST_BUSY)
+#endif
         pnsg_fault = 1;
     }
     pnsg_busy = 0;
 done:
     restore_interrupts(saved);
     return rc;
+}
+
+int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
+{
+#if defined(PN_NEST_RUNTIME)
+    uint32_t saved;int rc=PNNEST_INVALID;
+    if(!record||!privileged()||
+       !((op==7&&bytes==sizeof(struct pnnest_rel31_request))||
+         (op==8&&bytes==sizeof(struct pnns_request)))||bytes>sizeof(pnsg_payload))return rc;
+    saved=exclude_interrupts();
+    if(!configuration_valid()||pnsg_busy||pnsg_fault||pnsg_closed)goto done;
+    pnsg_busy=1;rc=0;
+    if(!pnsg_ready){rc=enter(5,0,0);if(!rc)pnsg_ready=1;}
+    if(!rc){
+        unsigned char *p=record;
+        for(uint32_t i=0;i<bytes;i++)pnsg_payload[i]=p[i];
+        rc=enter(op,0,bytes);
+        if(!rc)for(uint32_t i=0;i<bytes;i++)p[i]=pnsg_payload[i];
+    }
+    if(rc&&rc!=PNNEST_BUSY)pnsg_fault=1;
+    pnsg_busy=0;
+done:restore_interrupts(saved);return rc;
+#else
+    (void)op;(void)record;(void)bytes;return -6106;
+#endif
 }

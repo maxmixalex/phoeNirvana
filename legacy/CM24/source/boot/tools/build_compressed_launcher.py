@@ -33,7 +33,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_layout():
+def read_layout(nest=False):
     source = (ROOT / "boot/include/pn_sram_layout.h").read_text()
     layout = {name: int(value, 16) for name, value in re.findall(
         r"^#define (PN_[A-Z0-9_]+) (0x[0-9a-f]+)$", source, re.M)}
@@ -41,9 +41,16 @@ def read_layout():
                 "PN_SRAM_STAGE", "PN_SRAM_STATIC_LIMIT", "PN_SRAM_STACK",
                 "PN_SRAM_STACK_BYTES", "PN_SRAM_STATUS", "PN_SRAM_STATUS_BYTES",
                 "PN_BOOT_CONTEXT_SRAM", "PN_BOOT_CONTEXT_BYTES", "PN_BOOT_RECORD",
-                "PN_BOOT_RECORD_BYTES", "PN_BOOT_CONTEXT_DRAM", "PN_FINAL_TRAMPOLINE"}
+                "PN_BOOT_RECORD_BYTES", "PN_BOOT_CONTEXT_DRAM", "PN_FINAL_TRAMPOLINE",
+                "PN_NEST_CONTEXT_OFFSET", "PN_NEST_CONTEXT_BYTES"}
     if set(layout) != required:
         raise ValueError("SRAM layout must contain the exact shared integer contract")
+    if (type(nest) is not bool or layout["PN_NEST_CONTEXT_OFFSET"] != 0x4e0 or
+            layout["PN_NEST_CONTEXT_BYTES"] != 0x220 or
+            re.findall(r"^#define PN_BOOT_CONTEXT_BYTES (0x[0-9a-f]+)$", source, re.M) !=
+                ["0x000004e0", "0x00000700"]):
+        raise ValueError("SRAM context variants differ from the exact reviewed ABI")
+    layout["PN_BOOT_CONTEXT_BYTES"] = 0x700 if nest else 0x4e0
     if (layout["PN_SRAM_WORK_BASE"] != 0xa4000000 or
             layout["PN_SRAM_WORK_BYTES"] != 0x13800 or
             layout["PN_SRAM_WORK_END"] != 0xa4013800 or

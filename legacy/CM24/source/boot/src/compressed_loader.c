@@ -12,6 +12,9 @@
 #include "pn_resource_prepare.h"
 #include "vendor/7zip/Sha256.h"
 #include "expected_image.h"
+#ifdef PN_LAUNCH_NEST
+#include "pn_nest_handoff.h"
+#endif
 #ifdef PN_LAUNCH_ANIMATION
 #include "pn_launcher_animation.h"
 #define ANIMATION(stage,done,total) pnla_progress(&animation.state,stage,done,total)
@@ -29,8 +32,15 @@ _Static_assert(PN_DIAGNOSTIC_OFFSET % _Alignof(struct pn_quiesce_diagnostic) == 
                "diagnostic record must be naturally aligned");
 _Static_assert(PN_LCD_BOOT_OFFSET + PN_LCD_BOOT_BYTES == PN_PLATFORM_IDENTITY_OFFSET,
                "platform identity must follow the complete private display record");
-_Static_assert(PN_PLATFORM_IDENTITY_OFFSET + PN_PLATFORM_IDENTITY_BYTES == PN_BOOT_CONTEXT_BYTES,
-               "platform identity must fit the explicitly extended boot context");
+_Static_assert(PN_PLATFORM_IDENTITY_OFFSET + PN_PLATFORM_IDENTITY_BYTES == PN_NEST_CONTEXT_OFFSET,
+               "platform identity must precede Nest without changing existing fields");
+#ifdef PN_LAUNCH_NEST
+_Static_assert(PN_NEST_CONTEXT_OFFSET + PN_NEST_CONTEXT_BYTES == PN_BOOT_CONTEXT_BYTES,
+               "Nest context extent must exactly fit the combined handoff");
+#else
+_Static_assert(PN_NEST_CONTEXT_OFFSET == PN_BOOT_CONTEXT_BYTES,
+               "baseline context must retain its original extent");
+#endif
 _Static_assert(PN_BOOT_CONTEXT_DRAM + PN_PLATFORM_IDENTITY_OFFSET == PN_PLATFORM_IDENTITY_DRAM,
                "platform identity handoff address differs");
 _Static_assert(PN_BOOT_CONTEXT_DRAM + PN_LCD_BOOT_OFFSET == PN_LCD_BOOT_DRAM,
@@ -498,6 +508,12 @@ int pn_main(int argc, char **argv) {
     PN_FILE *f = 0; char path[256]; uint8_t header[128];
     if (!scratch) { error = "Not enough memory for validation."; goto out; }
     copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
+#ifdef PN_LAUNCH_NEST
+    if(pnnest_handoff_capture_native((struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),
+        PN_BOOT_CONTEXT_BYTES,argv[0],signature)) {
+        error="Nest source and Documents paths could not be verified.";goto out;
+    }
+#endif
     struct pn_legacy_lcd_boot *display =
         (struct pn_legacy_lcd_boot *)(scratch + 8192 + PN_LCD_BOOT_OFFSET);
     struct pn_platform_identity *platform_identity =

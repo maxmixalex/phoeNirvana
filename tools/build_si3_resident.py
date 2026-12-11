@@ -31,8 +31,9 @@ PATCHES={
 def pin(p):
     p=Path(p);return {'path':str(p.resolve()),'bytes':p.stat().st_size,
                       'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
-def build(history,out,raw_path=None,compiler=None,container_format=2,physical=False,storage_binding=None,platform="cm-cas",reference_cm=None):
+def build(history,out,raw_path=None,compiler=None,container_format=2,physical=False,storage_binding=None,platform="cm-cas",reference_cm=None,nest=False):
     from elftools.elf.elffile import ELFFile
+    if nest and (platform!='cm-cas' or container_format!=3):raise ValueError('Nest original ABI is only pinned CM format3')
     if platform not in ('cm-cas','cx'):raise ValueError('unsupported original resident platform')
     if platform=='cx' and (not physical or container_format!=3 or reference_cm is None):
         raise ValueError('CX requires independent CM reference plus physical format3 selection')
@@ -63,6 +64,14 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
                     *[ROOT/'src/stock_container'/name for name in
                       ('pnsc_transaction.c','pnst_rel31_io.c','pnst_rel31_cycle.c')]]
     if physical:sources += [ROOT/'src/resident/resident_physical31.c',ROOT/'src/stock_container/pnst_rel31_flush.c']
+    nest_headers=[]
+    if nest:
+        legacy=ROOT/'legacy/CM24/source/boot/compressed'
+        sources += [ROOT/'src/nest'/name for name in ('pn_nest_path.c','pn_nest_rel31.c','pn_nest_stock31.c')]
+        sources += [legacy/'vendor/7zip/Sha256.c',legacy/'memory.c']
+        nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h')]
+        nest_headers += list((legacy/'vendor/7zip').glob('*.h'))+list((legacy/'freestanding').glob('*.h'))
+
     linker=ROOT/'src/resident/resident31.ld';elf_path=out/'resident31.elf'
     if compiler is not None:
         compiler=Path(compiler).resolve(strict=True)
@@ -86,6 +95,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         '-I'+str(ROOT/'src/resident'),'-I'+str(ROOT/'src/stock_container'),
         '-I'+str(ROOT/'src/virtual_disk'),
         *(['-DPN_RESIDENT_FORMAT3=1'] if container_format==3 else []),
+        *(['-DPN_RESIDENT_NEST=1','-DZ7_SFX','-I'+str(legacy),'-I'+str(legacy/'freestanding')] if nest else []),
         *(['-DPNR_PHYSICAL31=1','-DPNR_OUTER_SECTORS=59008'] if physical else []),
         *(['-include',str(generated)] if generated else []),
         *(['-include',str(platform_header)] if platform_header else []),*map(str,sources),'-o',str(elf_path)]
@@ -129,6 +139,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
     report=dict(schema='phoe-si3-resident-build/2',hardware=False,physical_execution_allowed=False,
         source=pin(raw_path),elf=pin(elf_path),profile_image=pin(profile),command=command,
         compiler=compiler_identity,container_format=container_format,
+        nest_gateway=bool(nest),native_root_authority='disabled until trusted preguest capture' if nest else None,
         physical_backend=physical,outer_sectors=59008 if physical else 32768,
         lower_barrier_qualified=False if physical else None,
         logical_transport_reachable=not physical,
@@ -138,7 +149,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         symbols=symbols,patches=patches,format3_layout=format3_layout,
         configuration_layout=dict(schema='phoe-si3-resident-config/2',bytes=56,
             request_ptr_offset=48,payload_ptr_offset=52,request_bytes=40,payload_bytes=8192),
-        source_files=[pin(p) for p in sources+[linker,ROOT/'src/resident/resident31.h',
+        source_files=[pin(p) for p in sources+nest_headers+[linker,ROOT/'src/resident/resident31.h',
                       ROOT/'src/resident/resident_init31_platform.h',ROOT/'src/resident/resident_stock31_platform.h',
                       ROOT/'src/stock_container/rel31_file_service.h',ROOT/'src/stock_container/stock_container.h',
                       ROOT/'src/virtual_disk/pnvb_block.h',Path(__file__)]+
@@ -150,6 +161,14 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
                      data_hi=symbols['__pnr_private_end'],stack_lo=0x110fc000,stack_hi=0x11100000,
                      shared_lo=0x11538000,shared_hi=0x1153c000),
         interpretation='Full original image only for access profiling. No omitted-page closure or CM physical layout claim.')
+    if nest:
+        address=symbols['pnr_nest_layout']
+        for segment in elf.iter_segments():
+            if segment['p_type']=='PT_LOAD' and segment['p_vaddr']<=address and address+20<=segment['p_vaddr']+segment['p_filesz']:
+                offset=address-segment['p_vaddr'];layout=struct.unpack('<5I',segment.data()[offset:offset+20]);break
+        else:raise ValueError('Nest memory layout absent')
+        report['nest_layout']=dict(zip(('authority_bytes','source_context_bytes','destination_context_bytes','source_request_bytes','destination_request_bytes'),layout))
+        report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3]),existing_shared_payload_bytes=8192,extra_threads=0)
     if platform_abi:
         report.update(platform='cx',platform_abi=platform_abi,generated_platform_header=pin(platform_header),
                       resident_execution_qualified=False,OS64_runtime_qualified=False)
@@ -179,11 +198,12 @@ def main():
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--container-format',type=int,choices=(2,3),default=2)
     ap.add_argument('--physical',action='store_true',help='original3.1 physical stack for model qualification; requires format3')
+    ap.add_argument('--nest',action='store_true',help='bounded source-retaining Nest services; trusted preguest roots required')
     ap.add_argument('--target',choices=('cm-cas','cx'),default='cm-cas')
     ap.add_argument('--reference-cm31',type=Path,help='exact independent CM source required for CX ABI derivation')
     ap.add_argument('--storage-binding',type=Path,help='exact new Standard8192 offline fixture only')
     a=ap.parse_args()
     if a.historical_root:sys.path.insert(0,str(a.historical_root/'recovery/review-python-deps'))
-    r=build(a.historical_root,a.output,a.raw,a.compiler,a.container_format,a.physical,a.storage_binding,a.target,a.reference_cm31)
+    r=build(a.historical_root,a.output,a.raw,a.compiler,a.container_format,a.physical,a.storage_binding,a.target,a.reference_cm31,a.nest)
     print(json.dumps({k:r[k] for k in ('elf','mapping')}))
 if __name__=='__main__':main()

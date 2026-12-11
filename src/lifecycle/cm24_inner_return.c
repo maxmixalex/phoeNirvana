@@ -3,6 +3,10 @@
  * is required before enabling this as a complete return backend.
  */
 #include "cm24_inner_return.h"
+#ifdef PN_NEST_RUNTIME
+#include "pn_nest_native_cm24.h"
+#include "pn_nest.h"
+#endif
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define VFS 0x114ccaf8u
 #define MOUNTS 0x114cc7d8u
@@ -62,6 +66,11 @@ int32_t pnret_cm24_inner_quiesce(struct pnret_cm24_inner_receipt *r){
     result=pnns_cm24_acquire(&r->lease);
     if(result)return failed(r,result);
     if(!context(r))return failed(r,PNINNER_CONTEXT);
+#ifdef PN_NEST_RUNTIME
+    result=pnnest_cm24_before_return(&r->lease);
+    if(result!=PNNEST_OK&&result!=PNNEST_ABSENT&&result!=PNNEST_PENDING_DURABILITY&&
+       result!=PNNEST_CONFLICT&&result!=PNNEST_LIMIT)return failed(r,result);
+#endif
     r->stage=2;return 0;
 }
 
