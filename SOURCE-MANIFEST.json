@@ -3191,10 +3191,11 @@
     },
     {
       "path": "tests/model/si34_archive_file_shim.c",
-      "bytes": 3293,
-      "sha256": "4132793c832a26d86dfbd7c2883b9f6443640649a4a4503d7d0dac4542b03063",
+      "bytes": 3441,
+      "sha256": "de89bb91e081b5065004ca061fc8002e9b0beb01e708506a77b75c97e00e969f",
       "previous_public_blob": "d397457fac90d222bb92d46b6f25c79e4b1eb350",
-      "private_source_blob": "d397457fac90d222bb92d46b6f25c79e4b1eb350"
+      "private_source_blob": "f86a7cdf4eca862e6fcee10231d883c078f3b583",
+      "private_source_commit": "6f0dc60eea656ba1e2f042a11f1c97fabd48f8c2"
     },
     {
       "path": "tests/model/si34_container_promote.c",
@@ -8858,5 +8859,16 @@
       "previous_public_blob": "c0915e06111e97a6e8e666423f0253636bb13a91",
       "private_source_blob": "c0915e06111e97a6e8e666423f0253636bb13a91"
     }
-  ]
+  ],
+  "source_only_followup": {
+    "private_commit": "6f0dc60eea656ba1e2f042a11f1c97fabd48f8c2",
+    "private_tree": "45f583627a9067cbfbc20b6aa2ef2220d1385492",
+    "public_parent_commit": "b7c95dd3f071151abbeca4f8eac1c7a5574fa12f",
+    "paths": [
+      "tests/model/si34_archive_file_shim.c"
+    ],
+    "reason": "Exact archive dialog title assertion follows existing product UI.",
+    "runtime_baseline_unchanged": "e0f46b478db731651f6c4001b3cb38147f14aa5f",
+    "new_firmware_build": false
+  }
 }

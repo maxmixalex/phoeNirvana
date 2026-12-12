@@ -45,9 +45,15 @@ void *pn_malloc(uint32_t n){return !strcmp(fault,"memory")?NULL:malloc(n);}
 void pn_free(void *p){free(p);}
 int pn_control_irqs(int mask){int previous=irq_mask;irq_mask=mask;return previous;}
 void pn_show_dialog(int kind,const void *title,const void *body,const char **descriptor) {
-    const uint16_t *t=title,*b=body;const char *expected=PNA_RESTORE?"Restore container":"Archive container";
+    const uint16_t *t=title,*b=body;const char *expected="phoeNirvana";
     if(kind||irq_mask||!descriptor||!descriptor[0]||strcmp(descriptor[0],"DLG")||descriptor[1])abort();
-    unsigned n=0;for(;expected[n];n++)if(t[n]!=(uint8_t)expected[n])abort();if(t[n])abort();
+    unsigned n=0;
+    for(;expected[n];n++)if(t[n]!=(uint8_t)expected[n]) {
+        fprintf(stderr,"archive dialog title mismatch at %u: got U+%04X, expected U+%04X\n",
+                n,(unsigned)t[n],(unsigned)(uint8_t)expected[n]);
+        abort();
+    }
+    if(t[n])abort();
     n=0;while(n<160&&b[n]){if(b[n]>127)abort();n++;}if(!n||n==160)abort();dialogs++;
 }
 extern int pn_main(int,char **);
