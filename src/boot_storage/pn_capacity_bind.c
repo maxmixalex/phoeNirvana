@@ -28,7 +28,13 @@ static int identity_extent(uint32_t offset,uint32_t image_bytes) {
     /* Mirror the builder's fixed two-bank ownership check. This build is
      * admitted only for that exact image, and a 24-byte identity may never
      * cross a private page. The descriptor and template remain byte-pinned. */
-    if(image_bytes!=PNCB_NEST_IMAGE_BYTES||(offset&3u)||
+    if(image_bytes!=
+#ifdef PN_LAUNCH_BROWSER
+       PNCB_BROWSER_IMAGE_BYTES
+#else
+       PNCB_NEST_IMAGE_BYTES
+#endif
+       ||(offset&3u)||
        offset>image_bytes-24u||(offset>>12)!=((offset+23u)>>12))return 0;
     return (offset>=PNCB_NEST_PRIMARY_START&&offset<=PNCB_NEST_PRIMARY_END-24u)||
            (offset>=PNCB_NEST_TAIL_START&&offset<=PNCB_NEST_TAIL_END-24u);

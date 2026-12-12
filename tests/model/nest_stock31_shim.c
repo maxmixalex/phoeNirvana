@@ -84,6 +84,18 @@ int main(int argc,char**argv){assert(argc==2);reset();
   for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){struct pnns_context fresh={0};assert(pnns_bind(&fresh,&api,bad[i],17,lease,0)==PNNEST_INVALID&&!fresh.api&&!fresh.epoch);}
   assert(!opens&&!attrs&&!writes&&!renames&&!mkdirs);
  }
+ else if(!strcmp(argv[1],"root-switch")){
+  c.last_sequence=7;assert(!pnns_select_root(&c,"A:\\documents\\nest\\"));
+  assert(!strcmp(c.root,"A:\\documents\\nest\\")&&c.last_sequence==7);
+  assert(pnns_select_root(&c,"A:\\documents\\..\\")==PNNEST_INVALID);
+  c.durable=1;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_BUSY);c.durable=0;
+  c.tree_active=1;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_BUSY);c.tree_active=0;
+  c.cursor_live=1;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_BUSY);c.cursor_live=0;
+  c.fd=7;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_BUSY);c.fd=-1;
+  lost=1;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_BUSY);lost=0;
+  c.state=PNNS_FAULT;assert(pnns_select_root(&c,"A:\\documents\\")==PNNEST_IO);
+  assert(!strcmp(c.root,"A:\\documents\\nest\\")&&c.last_sequence==7&&!opens&&!writes&&!renames);
+ }
  else if(!strcmp(argv[1],"tree")){strcpy(q.name,"章节 甲");q.total=2;assert(!run(PNNS_TREE_BEGIN)&&pnns_blocks_storage(&c));q.total=0;strcpy(q.name,"子目录");assert(!run(PNNS_TREE_MKDIR));strcpy(q.name,"子目录/笔记 1.tns");q.total=3;assert(!run(PNNS_BEGIN));q.total=0;write_all(3);assert(!verify());assert(!run(PNNS_PUBLISH));assert(verify()==PNNEST_PENDING_DURABILITY&&pnns_blocks_storage(&c));assert(run(PNNS_TREE_PUBLISH)==PNNEST_PENDING_DURABILITY&&!pnns_blocks_storage(&c)&&mkdirs==2&&renames==2);}
  else if(!strcmp(argv[1],"tree-empty")){strcpy(q.name,"empty");assert(!run(PNNS_TREE_BEGIN));assert(run(PNNS_TREE_PUBLISH)==PNNEST_PENDING_DURABILITY&&!pnns_blocks_storage(&c));}
  else if(!strcmp(argv[1],"tree-incomplete")){strcpy(q.name,"incomplete");q.total=1;assert(!run(PNNS_TREE_BEGIN));q.total=0;assert(run(PNNS_TREE_PUBLISH)==PNNEST_INVALID&&pnns_blocks_storage(&c));assert(run(PNNS_TREE_CANCEL)==PNNEST_CANCELLED&&!pnns_blocks_storage(&c)&&!renames);}

@@ -66,7 +66,10 @@ static SRes decode_chunks(Byte *dst,SizeT *out_size,const Byte *src,SizeT *in_si
   decoder.dic=dst;decoder.dicBufSize=raw;LzmaDec_Init(&decoder);
   while(decoder.dicPos<raw) {
     SizeT limit=raw-decoder.dicPos;
-    if(limit>262144u)limit=262144u;
+    /* Frequent bounded callbacks let the existing owned framebuffer update
+     * during slow literal-rich chunks; decoding and final verification stay
+     * unchanged, and no task or additional output buffer is introduced. */
+    if(limit>65536u)limit=65536u;
     limit+=decoder.dicPos;
     SizeT available=packed-consumed,before=decoder.dicPos;
     rc=LzmaDec_DecodeToDic(&decoder,limit,src+consumed,&available,

@@ -7,9 +7,9 @@ static void zero(void *a,uint32_t n){uint8_t *p=a;while(n--)*p++=0;}
 static uint32_t length(const char *s){if(!s)return 256;for(uint32_t i=0;i<256;i++)if(!s[i])return i;return 256;}
 static uint8_t lower(uint8_t x){return x>='A'&&x<='Z'?(uint8_t)(x+32):x;}
 static uint32_t le32(const uint8_t *p){return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
-static int root_valid(const char *s) {
+static int directory_valid(const char *s) {
     uint32_t n=length(s),start=3;
-    if(n<8||n>240||s[0]<'A'||s[0]>'Z'||s[1]!=':'||s[2]!='\\'||s[n-1]!='\\')return 0;
+    if(n<5||n>240||s[0]<'A'||s[0]>'Z'||s[1]!=':'||s[2]!='\\'||s[n-1]!='\\')return 0;
     for(uint32_t i=3;i<n;i++) {
         uint8_t c=(uint8_t)s[i];
         if(c<32||c==127||c=='/'||c==':'||c=='*'||c=='?')return 0;
@@ -20,13 +20,17 @@ static int root_valid(const char *s) {
             start=i+1;
         }
     }
+    return 1;
+}
+static int root_valid(const char*s){
+    uint32_t n=length(s);if(n<8||!directory_valid(s))return 0;
     return s[n-6]=='\\'&&lower((uint8_t)s[n-5])=='n'&&lower((uint8_t)s[n-4])=='e'&&
         lower((uint8_t)s[n-3])=='s'&&lower((uint8_t)s[n-2])=='t';
 }
-static int native_path(struct pnnest_rel31 *s,const char *relative,int pattern) {
-    uint32_t root=length(s->queue_root),n=length(relative);
+static int native_path(struct pnnest_rel31 *s,const char *read_root,const char *relative,int pattern) {
+    uint32_t root=length(read_root),n=length(relative);
     if(n==256||(n&&!pnnest_path_valid(relative))||(!pattern&&!n)||root+n+(pattern?(n?2u:1u):0u)>=256)return PNNEST_INVALID;
-    copy(s->native_path,s->queue_root,root);
+    copy(s->native_path,read_root,root);
     for(uint32_t i=0;i<n;i++)s->native_path[root+i]=relative[i]=='/'?'\\':relative[i];
     uint32_t used=root+n;
     if(pattern){if(n)s->native_path[used++]='\\';s->native_path[used++]='*';}
@@ -56,7 +60,7 @@ static int journal_name(const char *name) {
     if(!((name[75]>='0'&&name[75]<='3')||(name[75]>='a'&&name[75]<='p')))return 0;
     return name[76]=='.'&&name[77]=='j'&&name[78]=='r'&&name[79]=='n';
 }
-static int enumeration(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,const char *relative,int journals) {
+static int enumeration(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,const char *read_root,const char *relative,int journals) {
     if(q->cursor>=PNNEST_REL31_ENUM_LIMIT)return PNNEST_LIMIT;
     int rc=0;
     if(journals) {
@@ -67,7 +71,7 @@ static int enumeration(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,con
         if(!root_valid(s->queue_root))return PNNEST_INVALID;
         root-=5;copy(s->native_path,s->queue_root,root);
         s->native_path[root]='*';s->native_path[root+1]=0;
-    } else {rc=native_path(s,relative,1);if(rc)return rc;}
+    } else {rc=native_path(s,read_root,relative,1);if(rc)return rc;}
     uint32_t pattern=length(s->native_path)-2;
     if(journals&&pattern==2)++pattern; /* Keep the slash of a volume root. */
     char delimiter=s->native_path[pattern];s->native_path[pattern]=0;
@@ -111,10 +115,10 @@ static int enumeration(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,con
     }
     return rc;
 }
-static int read_chunk(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,const char *relative) {
+static int read_chunk(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,const char *read_root,const char *relative) {
     if(!q->bytes||q->bytes>PNNEST_BUFFER_BYTES||q->expected_size>PNNEST_MAX_FILE_BYTES||
        q->offset>q->expected_size)return PNNEST_INVALID;
-    int rc=native_path(s,relative,0);if(rc)return rc;
+    int rc=native_path(s,read_root,relative,0);if(rc)return rc;
     rc=path_kind(s,0);if(rc)return rc;
     if(s->lease(s->owner,s->epoch))return PNNEST_IO;
     int32_t fd=s->api->open(0,s->native_path,0,0x100);
@@ -149,9 +153,10 @@ static int read_chunk(struct pnnest_rel31 *s,struct pnnest_rel31_request *q,cons
     if(!rc){copy(q->data,s->bounce,q->returned);q->size=q->expected_size;}
     return rc;
 }
-int pnnest_rel31_request(struct pnnest_rel31 *s,struct pnnest_rel31_request *shared) {
+int pnnest_rel31_request_root(struct pnnest_rel31 *s,struct pnnest_rel31_request *shared,const char *read_root) {
     char path[256];struct pnnest_rel31_request q;
     if(!s||!shared||!s->epoch||!s->api||s->busy||s->faulted)return PNNEST_BUSY;
+    if(!directory_valid(read_root))return PNNEST_INVALID;
     /* Snapshot the small control block; bounce output is not shared native I/O. */
     q.operation=shared->operation;q.sequence=shared->sequence;q.cursor=shared->cursor;
     q.offset=shared->offset;q.bytes=shared->bytes;q.expected_size=shared->expected_size;
@@ -163,8 +168,8 @@ int pnnest_rel31_request(struct pnnest_rel31 *s,struct pnnest_rel31_request *sha
         q.operation!=PNNEST_REL31_JOURNALS))return PNNEST_INVALID;
     s->busy=1;int rc=s->lease(s->owner,s->epoch)?PNNEST_IO:0;
     q.returned=q.next_cursor=q.size=q.kind=0;q.path[0]=0;
-    if(!rc)rc=q.operation==PNNEST_REL31_READ?read_chunk(s,&q,path):
-        enumeration(s,&q,path,q.operation==PNNEST_REL31_JOURNALS);
+    if(!rc)rc=q.operation==PNNEST_REL31_READ?read_chunk(s,&q,read_root,path):
+        enumeration(s,&q,read_root,path,q.operation==PNNEST_REL31_JOURNALS);
     if(!rc&&s->lease(s->owner,s->epoch))rc=PNNEST_IO;
     if(!rc) {
         shared->returned=q.returned;shared->next_cursor=q.next_cursor;shared->size=q.size;shared->kind=q.kind;
@@ -173,6 +178,9 @@ int pnnest_rel31_request(struct pnnest_rel31 *s,struct pnnest_rel31_request *sha
     }
     if(rc==PNNEST_IO)s->faulted=1;
     s->last_sequence=q.sequence;s->busy=0;shared->status=rc;return rc;
+}
+int pnnest_rel31_request(struct pnnest_rel31*s,struct pnnest_rel31_request*q){
+    return pnnest_rel31_request_root(s,q,s?s->queue_root:0);
 }
 /* This private record is never supplied by a gateway caller. Counters are
  * monotonic across scopes; status/kind are invalidated before every call.

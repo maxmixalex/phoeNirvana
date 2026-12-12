@@ -9,7 +9,10 @@ def array(data):return '{'+','.join(str(x) for x in data)+'}'
 
 def expected_header(new,old,intent):
     token=hashlib.sha256(intent).hexdigest()[:20]
-    directory='/phoe-install-'+token
+    # Fresh installs keep their small recovery record in the ordinary browser.
+    # Existing-container migration retains its historical path and contract;
+    # this does not move or grant authority over any earlier record.
+    directory=('/documents/' if old is None else '/')+'phoe-install-'+token
     def spec(name,d):
         return 'static const struct pni_expected '+name+'={'+str(d['bytes'])+'u,'+str(d['sectors'])+'u,'+array(bytes.fromhex(d['uuid']))+','+array(bytes.fromhex(d['sha256']))+'};\n'
     absent=dict(bytes=0,sectors=0,uuid='00'*16,sha256='00'*32)

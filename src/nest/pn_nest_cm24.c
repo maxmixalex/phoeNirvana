@@ -28,14 +28,21 @@ static int directory_kind(const struct pnnest_cm24_source *guard,
     int result=read_kind(owner,path,&kind);rc=guard->lease(guard->owner);if(rc)return rc;
     return result?result:kind==PNNEST_DIRECTORY?0:PNNEST_CONFLICT;
 }
-int pnnest_cm24_queue_path(const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES]) {
+static int queue_path(const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES],const char *suffix) {
     uint32_t n;
     if(!queue||!directory(docs,&n))return PNNEST_INVALID;
-    if(n+(n!=1)+4>CM24_CANONICAL_PATH_MAX_BYTES||n+(n!=1)+5>PNNEST_CM24_QUEUE_BYTES)return PNNEST_LIMIT;
+    uint32_t m=length(suffix);
+    if(n+(n!=1)+m>CM24_CANONICAL_PATH_MAX_BYTES||n+(n!=1)+m+1>PNNEST_CM24_QUEUE_BYTES)return PNNEST_LIMIT;
     copy(queue,docs,n);
     if(n!=1)queue[n++]='/';
-    copy(queue+n,"nest",5);
+    copy(queue+n,suffix,m+1);
     return 0;
+}
+int pnnest_cm24_queue_path(const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES]) {
+    return queue_path(docs,queue,"phoeNirvana/nest");
+}
+int pnnest_cm24_legacy_queue_path(const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES]) {
+    return queue_path(docs,queue,"nest");
 }
 int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char *docs,char queue[PNNEST_CM24_QUEUE_BYTES],
     int (*read_kind)(void *,const char *,uint32_t *),
@@ -45,13 +52,13 @@ int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char 
        !make_directory||!native_sync||!created||!queue||
        !directory(docs,&n))return PNNEST_INVALID;
     *created=0;
-    if(n+(n!=1)+4>CM24_CANONICAL_PATH_MAX_BYTES||n+(n!=1)+5>PNNEST_CM24_QUEUE_BYTES)return PNNEST_LIMIT;
+    int rc=pnnest_cm24_queue_path(docs,queue);if(rc)return rc;
     copy(queue,docs,n);queue[n]=0;
-    int rc=directory_kind(guard,read_kind,owner,queue);if(rc)return rc==PNNEST_ABSENT?PNNEST_IO:rc;
-    rc=pnnest_cm24_queue_path(docs,queue);if(rc)return rc;
-    rc=directory_kind(guard,read_kind,owner,queue);
-    if(rc!=PNNEST_ABSENT){if(rc)return rc;}
-    else {
+    rc=directory_kind(guard,read_kind,owner,queue);if(rc)return rc==PNNEST_ABSENT?PNNEST_IO:rc;
+    for(uint32_t part=0;part<2;part++) {
+        rc=queue_path(docs,queue,part?"phoeNirvana/nest":"phoeNirvana");if(rc)return rc;
+        rc=directory_kind(guard,read_kind,owner,queue);
+        if(rc!=PNNEST_ABSENT){if(rc)return rc;continue;}
         rc=guard->poll(guard->owner);if(rc)return rc;
         rc=guard->lease(guard->owner);if(rc)return rc;
         rc=make_directory(owner,queue);
@@ -59,8 +66,8 @@ int pnnest_cm24_prepare_queue(const struct pnnest_cm24_source *guard,const char 
         if(rc)return rc;
         ++*created;
         rc=directory_kind(guard,read_kind,owner,queue);if(rc)return rc==PNNEST_ABSENT?PNNEST_IO:rc;
-    }
-    if(*created) {
+        /* Commit each created component before a later poll may defer the
+         * child. Never rename/delete an existing legacy directory. */
         rc=guard->lease(guard->owner);if(rc)return rc;
         rc=native_sync(owner);if(rc)return rc<0?rc:PNNEST_IO;
         rc=guard->lease(guard->owner);if(rc)return rc;

@@ -22,6 +22,12 @@ static int native_ok(struct pnns_context*c,int32_t v){c->native_status=v;return 
 static void hex8(char*p,uint32_t v){static const char h[]="0123456789abcdef";for(unsigned i=0;i<8;i++)p[i]=h[(v>>(28-4*i))&15];}
 static int file_active(const struct pnns_context*c){return c->fd>=0||c->state==PNNS_WRITING||c->state==PNNS_VERIFYING||c->state==PNNS_SEALED||c->state==PNNS_PUBLISHED_VERIFY;}
 int pnns_blocks_storage(const struct pnns_context*c){return c&&c->api&&(file_active(c)||c->tree_active||c->cursor_live);}
+int pnns_select_root(struct pnns_context*c,const char*root){
+ if(!held(c)||c->busy||pnns_blocks_storage(c)||c->durable)return PNNEST_BUSY;
+ if(c->state==PNNS_FAULT)return PNNEST_IO;
+ if(!root_ok(root))return PNNEST_INVALID;
+ copy(c->root,root,length(root)+1);return 0;
+}
 static int close_once(struct pnns_context*c){
  if(c->fd<0)return PNNEST_OK;
  if(c->close_attempted||!held(c))return PNNEST_IO;

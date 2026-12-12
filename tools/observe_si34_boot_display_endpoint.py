@@ -52,9 +52,10 @@ def observe(run_path, runtime_path, expect_released):
     state_address = symbols['pnna_state']
     elf = ELFFile(io.BytesIO(checked(module['elf']).read_bytes()))
     state_symbols = elf.get_section_by_name('.symtab').get_symbol_by_name('pnna_state')
-    require(len(state_symbols) == 1 and state_symbols[0]['st_size'] == 4*len(FIELDS),
+    fields = FIELDS+('animation_frame',) if module.get('ABI') == 2 else FIELDS
+    require(len(state_symbols) == 1 and state_symbols[0]['st_size'] == 4*len(fields),
             'native state ABI differs')
-    state_size = 4*len(FIELDS)
+    state_size = 4*len(fields)
     require(START <= state_address < state_address+state_size <= END,
             'state outside compiled display module')
     actual = bytes(data[START-BASE:END-BASE])
@@ -66,7 +67,7 @@ def observe(run_path, runtime_path, expect_released):
         address = hook['address']
         require(data[address-BASE:address-BASE+4] == bytes.fromhex(hook['after']),
                 'active native display hook differs')
-    state = dict(zip(FIELDS, struct.unpack_from('<'+str(len(FIELDS))+'I',
+    state = dict(zip(fields, struct.unpack_from('<'+str(len(fields))+'I',
                                                data, state_address-BASE)))
     require(state['phase'] in range(5), 'invalid display phase')
     temporary = bytes(data[FRAME-BASE:FRAME-BASE+FRAME_BYTES])

@@ -15,6 +15,7 @@ ROOT=Path(__file__).resolve().parents[1]
 BASE,START,END=0x10000000,0x116d5000,0x116d6800
 FRAME,FRAME_END,FRAME_BYTES=END,0x116fc000,153600
 ID='native-boot-display-cm24-v1'
+DISPLAY_ABI=2
 SOURCES=('src/boot_display/pn_boot_display_handoff.h','src/boot_display/pn_native_animation.c',
          'src/boot_display/pn_native_animation.S','src/boot_display/pn_native_animation.ld',
          'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h')
@@ -154,7 +155,8 @@ def main():
            temporary_frame=FRAME,temporary_frame_bytes=FRAME_BYTES,reserved_end=FRAME_END,
            startup_error_display=True,error_display_contract='owned-frame-only-no-write-after-Home-v1',
            temporary_frame_policy='Verified decoder alone acquires A7 extent; native LCD queries retain it; actual native on entry stops its scan before native allocation; success copies into native allocated framebuffer; failure releases while off; explicit off stops and releases; same-frame native VCOMP ORR 0x3000 is accepted with exact timing; original full-frame copies always execute; only verified native zero backbuffer copies are redrawn; content or unknown copies end animation.',
-           decoder_frame=0x11810000,entry=START,ABI=1,**SCOPE)
+           decoder_frame=0x11810000,entry=START,ABI=DISPLAY_ABI,
+           animation_clock_handoff='last-frame-tick16-and-phase16',**SCOPE)
     (out/'BUILD.json').write_text(json.dumps(m,indent=2)+'\n');load_module(out/'BUILD.json')
     print(json.dumps(dict(build=pin(out/'BUILD.json'),pages=pin(pages),used_bytes=m['used_bytes'],patches=m['patches'])))
 

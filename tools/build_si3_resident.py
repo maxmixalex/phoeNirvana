@@ -124,7 +124,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
             'pnr_lower_buffer','pnr_physical31_rebuild','pnr_physical31_complete',
             'pnr_physical31_deny_format','pnnest_rel31_first_lower','pnnest_rel31_next_lower',
             'pnr3_layout','pnr_nest_layout','pnnest_rel31_observer_bytes','pnnest_rel31_observer_protocol',
-            'pnr_nest_destination_queue','pnr_nest_commit_protocol','pnr_nest_journal_bytes','pnr_nest_session_bytes',
+            'pnr_nest_destination_queue','pnr_nest_route','pnr_nest_commit_protocol','pnr_nest_journal_bytes','pnr_nest_session_bytes',
             'pnr_nest_tree_peak_bytes',
             'pnr_physical31_barrier_kind'}
         command=command[:source_at]+['-Wl,--gc-sections']+['-Wl,--undefined='+n for n in sorted(retained)]+[
@@ -217,8 +217,11 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
                     return list(struct.unpack('<'+str(count)+'I',segment.data()[offset:offset+count*4]))
             raise ValueError('Nest observer identity absent from resident ELF')
         observer_bytes=elf_words('pnnest_rel31_observer_bytes',1)[0]
-        if elf_words('pnr_nest_destination_queue',1)!=[1]:
-            raise ValueError('Nest destination must use the captured Launcher queue')
+        if elf_words('pnr_nest_destination_queue',1)!=[2]:
+            raise ValueError('Nest destination must use the paired fixed-route policy')
+        report['nest_routes']={'policy':2,'state':symbols['pnr_nest_route'],
+            'new_source':'Documents/phoeNirvana/nest','new_target':'captured host Documents',
+            'legacy_pending_route_retained':True,'legacy_fresh_items_target_host_documents':True}
         if physical:
             if elf_words('pnr_nest_commit_protocol',1)!=[3]:
                 raise ValueError('Nest publication commit protocol differs')
@@ -246,7 +249,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         report['nest_layout'].update(authority=symbols['pnr_nest_authority'],static_bytes=sum(layout[:3])+observer_bytes+durability_bytes,
             observer_address=symbols['pnnest_rel31_observer'],observer_bytes=observer_bytes,
             observer_protocol=observer_protocol,existing_shared_payload_bytes=8192,extra_threads=0,
-            destination_root_policy='captured-launcher-sibling-nest')
+            destination_root_policy='fixed-captured-routes-v2')
     if platform_abi:
         report.update(platform='cx',platform_abi=platform_abi,generated_platform_header=pin(platform_header),
                       resident_execution_qualified=False,OS64_runtime_qualified=False)

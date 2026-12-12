@@ -11,17 +11,17 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from build_si3_resident import RAW_SHA,pin
 
-def validate_instruction_budget(stage,large_inventory,instructions,archived_inventory=False):
-    if (large_inventory or archived_inventory) and stage!='inventory':
+def validate_instruction_budget(stage,large_inventory,instructions,archived_inventory=False,full_inventory=False):
+    if (large_inventory or archived_inventory or full_inventory) and stage!='inventory':
         raise ValueError('large read budget is inventory-only')
-    if large_inventory and archived_inventory:raise ValueError('select one explicit inventory budget')
-    limit=(12000000000 if archived_inventory else 8000000000 if large_inventory else 6000000000)if stage=='inventory' else \
+    if sum(map(bool,(large_inventory,archived_inventory,full_inventory)))>1:raise ValueError('select one explicit inventory budget')
+    limit=(14000000000 if full_inventory else 12000000000 if archived_inventory else 8000000000 if large_inventory else 6000000000)if stage=='inventory' else \
         600000000 if stage in ('cycle','write','fresh-read','write-direct','write-complete','write-flush')else 300000000
     if type(instructions)is not int or not 1<=instructions<=limit:raise ValueError('native instruction budget exceeded')
     return limit
 
-def validate_inventory_wall(stage,seconds,archived_inventory=False):
-    maximum=480 if archived_inventory and stage=='inventory' else 360
+def validate_inventory_wall(stage,seconds,archived_inventory=False,full_inventory=False):
+    maximum=(600 if full_inventory else 480 if archived_inventory else 360) if stage=='inventory' else 360
     if type(seconds)is not int or not 120<=seconds<=maximum:
         raise ValueError('native inventory wall budget exceeded')
     if stage!='inventory' and seconds!=120:raise ValueError('extended wall is inventory-only')
@@ -58,6 +58,8 @@ def main():
         help='explicit inventory-only ceiling8B for the measured67.2MB staged+old-container workload; default ceiling remains6B')
     p.add_argument('--inventory-archived-read-budget',action='store_true',
         help='explicit inventory-only ceiling12B/480s for the measured91.7MB retained-backup media; default6B and large8B remain unchanged')
+    p.add_argument('--inventory-full-read-budget',action='store_true',
+        help='explicit inventory-only ceiling14B/600s for the observed116.3MB r11f file inventory; no write-stage budget change')
     p.add_argument('--inventory-wall-seconds',type=int,default=120,
         help='bounded inventory timeout120..360 seconds, or480 only with explicit archived-read budget')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
@@ -65,7 +67,7 @@ def main():
     assert hashlib.sha256(raw).hexdigest()==RAW_SHA==build['source']['sha256']
     assert pin(Path(build['elf']['path']))['sha256']==build['elf']['sha256']
     assert pin(Path(build['profile_image']['path']))['sha256']==build['profile_image']['sha256']
-    validate_inventory_wall(a.stage,a.inventory_wall_seconds,a.inventory_archived_read_budget)
+    validate_inventory_wall(a.stage,a.inventory_wall_seconds,a.inventory_archived_read_budget,a.inventory_full_read_budget)
     assert not a.qualified_file_flush or a.stage=='write-flush'
     assert not a.nest_publication or a.stage in ('write-flush','fresh-read')
     assert not(a.nest_publication and a.stage=='write-flush')or a.qualified_file_flush
@@ -87,7 +89,7 @@ def main():
     assert not(a.nest_cleanup_cut_before_final or a.nest_completed_recover)or completed_protocol
     assert all(0x11e00000<=pc<0x11e10000 for pc in journal_exports.values())
     assert not a.observe_outer_capacity or a.stage=='inventory'
-    validate_instruction_budget(a.stage,a.inventory_large_read_budget,a.max_instructions,a.inventory_archived_read_budget)
+    validate_instruction_budget(a.stage,a.inventory_large_read_budget,a.max_instructions,a.inventory_archived_read_budget,a.inventory_full_read_budget)
     original=pin(a.nand);assert original['bytes']==138412032
     cfg=None;prefix=0
     if a.device_config:
@@ -398,6 +400,7 @@ def main():
     report=dict(schema='phoe-si34-stock31-native-controller-probe/1',stage=a.stage,
         inventory_large_read_budget=a.inventory_large_read_budget,
         inventory_archived_read_budget=a.inventory_archived_read_budget,
+        inventory_full_read_budget=a.inventory_full_read_budget,
         qualified_file_flush_wrapper=a.qualified_file_flush,
         nest_directory_publication_probe=a.nest_publication,
         native_session_journal_probe=a.nest_journal,native_session_journal_cleanup=a.nest_journal_cleanup,

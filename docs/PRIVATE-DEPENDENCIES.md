@@ -56,3 +56,23 @@ The model/launcher inspection import is deferred until actual snapshot
 validation. That execution path still requires the excluded `build_si3_runtime`
 dependency and keeps all of its original checks. The optional synthetic module
 is separate from the default standard-library public suite.
+
+The bounded native browser adds a separate fixed 16 KiB reservation to the
+explicit 1868 KiB product layout. Its portable file/tree engine is source-only
+testable. The original browser prologue trampolines and native builder remain
+private; `verify_browser_function_imports.py` therefore needs that private
+builder and an actual paired module. Existing application clipboard memory
+guards are not replaced by the portable component tests.
+
+The optional Nest startup progress import requires the exact original project
+display module manifest and executable ARM function. Boot recovery requires
+the same display manifest; runtime checks compare its actual module bytes.
+The old Nest modules without this optional dependency remain readable. No
+unpaired fixed-address display fallback is supplied.
+
+Retained storage/capacity recovery helpers additionally require their exact
+private initial containers, immutable baseline receipts and source-checked
+dependency pages. They recheck retained bytes and explicitly do not claim to
+regenerate their original seeds or inherit new-candidate execution approval.
+The frame-only capture wrapper requires the unchanged private ordinary-runner
+inputs and records model framebuffer samples, not physical panel refresh.

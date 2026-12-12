@@ -60,8 +60,12 @@ def main():
     check(build['runtime'] == family['runtime'], 'paired runtime differs')
     runtime = json.loads(checked(build['runtime']).read_text())
     source_pins.append(build['runtime'])
-    check(runtime['nest_gateway'] is True and runtime['reserved_end'] == 0x1170b000,
-          'exact fixed Nest runtime required')
+    from si34_capacity_family import verify as verify_family
+    check(verify_family(args.family) == family, 'full current family pairing differs')
+    browser = runtime['resident_reservation_kib'] == 1868
+    check(runtime['nest_gateway'] is True and
+          runtime['reserved_end'] == (0x1170f000 if browser else 0x1170b000),
+          'exact fixed Nest/browser runtime required')
     artifacts = {Path(x['path']).name: x for x in build['artifacts']}
     elf_pin, binary_pin = [artifacts[x] for x in ('compressed-sram.elf', 'compressed-sram.bin')]
     elf = ELFFile(io.BytesIO(checked(elf_pin).read_bytes()))
@@ -95,8 +99,8 @@ def main():
     raw_layout = struct.pack('<7I', layout['magic'], layout['version'], layout['image_bytes'],
                              *layout['sector_offsets'], layout['resident_identity_offset'])
     raw_layout += bytes.fromhex(layout['template_identity_hex'])
-    check(len(raw_layout) == 52 and layout['resident_identity_offset'] == 0x170a67c,
-          'actual split-bank identity required')
+    check(len(raw_layout) == 52 and 0x1706000 <= layout['resident_identity_offset'] <= 0x170b000-24,
+          'actual verified split-bank identity required')
     check(layout['sector_offsets'] == [0x1538d48, 0x1538d60, 0x16c3b74], 'actual scalar pins differ')
     capacities = family['capacities']
     check([x['storage']['sectors'] for x in capacities] == [8192, 16384, 24576, 32768],
@@ -122,7 +126,11 @@ def main():
     check(bytes(cpu.mem_read(SRAM, len(blob))) == blob, 'actual ELF and SRAM binary differ')
     check(bytes(cpu.mem_read(symbols['pncb_expected_layout'], 52)) == raw_layout,
           'actual linked layout differs from family')
-    check(bytes(cpu.mem_read(symbols['pn_resource_sha'], 32)) == identities[0],
+    selected = [identity for row, identity in zip(capacities, identities)
+                if row['binding'] == build['capacity_binding']]
+    check(len(selected) == 1, 'one exact linked capacity member required')
+    paired_identity = selected[0]
+    check(bytes(cpu.mem_read(symbols['pn_resource_sha'], 32)) == paired_identity,
           'paired SRAM wrapper identity differs')
     stack_top = build['sram']['stack_top'] - 0x100
     stack_bottom = build['sram']['stack_bottom']
@@ -137,6 +145,8 @@ def main():
     def run(name, identity=identities[0], descriptor=raw_layout, expected=0,
             corrupt_image=None, wrapper=False, cpsr=0xd3, control=0x51078,
             alias=None):
+        if wrapper:
+            identity = paired_identity
         before = bytearray(image)
         if corrupt_image is not None:
             before[corrupt_image] ^= 1

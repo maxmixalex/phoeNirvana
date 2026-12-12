@@ -4,6 +4,9 @@
  * full crash/foreign-client qualification remain separate integration gates.
  */
 #include "cm24_boot_recover.h"
+#ifdef PN_BROWSER_RUNTIME
+extern void pnbc_cm24_directory_event(uint32_t,int32_t);
+#endif
 #ifdef PN_NEST_RUNTIME
 #include "pn_nest_native_cm24.h"
 #include "pn_nest.h"
@@ -86,12 +89,18 @@ NATIVE_ARM int32_t pnbr_cm24_find_first_lower(uint32_t volume,const char *patter
 #ifdef PN_NEST_RUNTIME
     pnnest_cm24_directory_event(1,rc);
 #endif
+#ifdef PN_BROWSER_RUNTIME
+    pnbc_cm24_directory_event(1,rc);
+#endif
     lower_result(1,rc);return rc;
 }
 NATIVE_ARM int32_t pnbr_cm24_find_next_lower(void *info){
     int32_t rc=FN(int32_t (*)(void *),0x104d325cu)(info);
 #ifdef PN_NEST_RUNTIME
     pnnest_cm24_directory_event(2,rc);
+#endif
+#ifdef PN_BROWSER_RUNTIME
+    pnbc_cm24_directory_event(2,rc);
 #endif
     lower_result(2,rc);return rc;
 }

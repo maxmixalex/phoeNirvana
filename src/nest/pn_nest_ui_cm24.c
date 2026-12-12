@@ -41,17 +41,18 @@ static int selection(char relative[256],uint32_t *kind,uint32_t *bytes,uint32_t 
     return 0;
 }
 static void status(void *parent,int result) {
+    if(!result)return;
     int zh=chinese();const uint16_t *body;uint16_t english[192];
-    if(!result)body=zh?u"已移入 nest。返回原厂系统时传输队列。":
-        pnnest_cm24_english(english,"Moved to nest. Return to Original OS transfers the queue.");
-    else if(result==PNNEST_CONFLICT)body=zh?u"nest 同名冲突或选择已变化。未覆盖。":
-        pnnest_cm24_english(english,"Name conflict or selection changed. Nothing overwritten.");
-    else if(result==PNNEST_LOW_BATTERY)body=zh?u"电量偏低或未知。原项目已保留。":
-        pnnest_cm24_english(english,"Low or unknown battery. The original is kept.");
-    else if(result==PNNEST_NO_SPACE||result==PNNEST_NO_MEMORY)body=zh?u"空间或内存不足。原项目已保留。":
-        pnnest_cm24_english(english,"Storage or memory is low. The original is kept.");
-    else body=zh?u"请选择已关闭的文档或普通文件夹。nest 及受保护项目不能移动。":
-        pnnest_cm24_english(english,"Select a closed document or ordinary folder outside nest.");
+    if(result==PNNEST_CONFLICT)body=zh?u"已存在同名文件，或所选文件已改变。文件未移动。":
+        pnnest_cm24_english(english,"A file with this name already exists, or the selection changed. Nothing was moved.");
+    else if(result==PNNEST_LOW_BATTERY)body=zh?u"电量不足或无法读取电量。文件未移动。":
+        pnnest_cm24_english(english,"Battery is low or unavailable. Nothing was moved.");
+    else if(result==PNNEST_NO_SPACE)body=zh?u"空间不足。文件未移动。":
+        pnnest_cm24_english(english,"Not enough storage space. Nothing was moved.");
+    else if(result==PNNEST_NO_MEMORY)body=zh?u"内存不足。文件未移动。":
+        pnnest_cm24_english(english,"Not enough memory. Nothing was moved.");
+    else body=zh?u"请先关闭文档，再选择文件或文件夹。":
+        pnnest_cm24_english(english,"Close the document first, then select a file or folder.");
     static const char id[]="DLG PHOE - Nest queue action";const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
     FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
         (parent,zh?u"移到 Nest":u"Move to Nest",body,config);

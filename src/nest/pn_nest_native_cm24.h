@@ -21,6 +21,10 @@ int pnnest_cm24_before_return(struct pnns_cm24_lease *);
 int pnnest_cm24_startup_result(int);
 /* Calls the original first-UI initializer before consuming a queued notice. */
 void pnnest_cm24_home_ready(void);
+/* Calls the original logger level initializer before the component policy. */
+void pnnest_cm24_log_levels(uint32_t);
+/* Single exact original varargs callsite; ARM register/stack forwarding. */
+void pnnest_cm24_stream_log(void);
 /* Trusted BootRecovery may register one ARM callback in its own RX extent.
  * No callback runs before original Home initialization or with a Nest lease. */
 int pnnest_cm24_set_home_notice(void (*)(void));

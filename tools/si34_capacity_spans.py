@@ -3,7 +3,7 @@
 BASE = 0x10000000
 
 
-def check_capacity_spans(scalars, identity, image_bytes, nest=False):
+def check_capacity_spans(scalars, identity, image_bytes, nest=False, browser=False):
     """Keep sector words below power; admit identity only in owned capsule banks.
 
     The caller separately verifies the full page mapping, read-only ownership,
@@ -11,7 +11,8 @@ def check_capacity_spans(scalars, identity, image_bytes, nest=False):
     write or permit changing any code, page permission or live filesystem.
     """
     if (type(image_bytes) is not int or type(identity) is not int or
-            len(scalars) != 3 or any(type(x) is not int for x in scalars)):
+            len(scalars) != 3 or any(type(x) is not int for x in scalars) or
+            type(nest) is not bool or type(browser) is not bool or (browser and not nest)):
         raise ValueError('invalid typed capacity spans')
     spans = [(x, x + 4) for x in scalars] + [(identity, identity + 24)]
     for i, (lo, hi) in enumerate(spans):
@@ -23,7 +24,8 @@ def check_capacity_spans(scalars, identity, image_bytes, nest=False):
     lo, hi = spans[-1]
     if nest:
         from si34_nest_layout import PRIMARY_START, PRIMARY_END, NEST_END, OVERFLOW_END
-        if image_bytes != OVERFLOW_END - BASE or (lo >> 12) != ((hi - 1) >> 12):
+        expected_end=0x1170f000 if browser else OVERFLOW_END
+        if image_bytes != expected_end - BASE or (lo >> 12) != ((hi - 1) >> 12):
             raise ValueError('Nest capacity identity crosses its fixed image/page')
         if not any(a - BASE <= lo < hi <= b - BASE for a, b in (
                 (PRIMARY_START, PRIMARY_END), (NEST_END, OVERFLOW_END))):

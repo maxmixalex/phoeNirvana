@@ -22,9 +22,15 @@ struct pnnj31 {
  uint8_t record[PNNEST_RECORD_BYTES],readback[PNNEST_RECORD_BYTES];
  int32_t writer,reader;
  uint32_t opened,closed,removed,authorization_mask,cleanup_only;
+ uint32_t route;
+ uint8_t route_roots[32];
 };
 int pnnj31_bind(struct pnnj31 *,const struct pnns_api *,const char *,const uint8_t[16],
  uint32_t,int (*)(void *,uint32_t),int (*)(void *,int32_t),int (*)(void *),void *);
+/* Trusted resident calls this only between transactions with one of its fixed
+ * captured roots. Route 0 preserves old bytes; nonzero routes bind the actual
+ * host target and the distinct guest source queue domain in every new record. */
+int pnnj31_select_route(struct pnnj31 *,uint32_t,const char *);
 int pnnj31_begin(struct pnnj31 *,const char *,uint32_t,uint32_t,uint32_t,uint32_t,
  uint32_t,const uint8_t[16]);
 /* sequence == 0 performs the same complete pending-chain inspection without

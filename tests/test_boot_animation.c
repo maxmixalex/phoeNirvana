@@ -30,8 +30,10 @@ int main(void) {
     for (unsigned y=0;y<240;y++) for (unsigned x=0;x<STRIDE;x++)
         if (!(y>=120 && y<127 && x>=79 && x<239)) assert(p[y*STRIDE+x]==old[y*STRIDE+x]);
     assert(pnba_step(&s,1,62000,2,UINT32_MAX/2u,UINT32_MAX));
-    for (unsigned y=120;y<127;y++) for (unsigned x=0;x<160;x++)
-        assert(p[y*STRIDE+79+x]==(x<79 ? 0x04bf : 0));
+    memcpy(old,p,COUNT*sizeof(uint16_t));
+    /* Stage counts must not replace the pulse with a solid progress bar. */
+    pnba_pulse(old,STRIDE,PNBA_RGB565,s.frame);
+    assert(!memcmp(old,p,COUNT*sizeof(uint16_t)));
     memcpy(old,p,COUNT*sizeof(uint16_t));
     assert(!pnba_step(&s,1,60000,2,3,2));
     assert(!memcmp(old,p,COUNT*sizeof(uint16_t)));
@@ -45,19 +47,28 @@ int main(void) {
     assert(!memcmp(old,p,COUNT*sizeof(uint16_t)));
     assert(pnba_begin(&s,p,COUNT,STRIDE,PNBA_BGR565,3,100));
     assert(pnba_step(&s,3,100,1,1,1));
-    const uint16_t rgb=0x04bf;
-    assert(p[120*STRIDE+79]==(uint16_t)((rgb&0x07e0)|((rgb&31)<<11)|((rgb>>11)&31)));
-    pnba_release(&s,3);assert(pnba_begin(&s,p,COUNT,STRIDE,PNBA_RGB565,1,100));
-    uint32_t random=0x71f350a9u;
-    for(unsigned n=0;n<1000;n++) {
-        random=random*1664525u+1013904223u;uint32_t total=random|1u;
-        random=random*1664525u+1013904223u;
-        uint32_t done=n%3u==0?total:(n%3u==1?0:random%total);
-        assert(pnba_step(&s,1,100,n+1u,done,total));
-        unsigned width=(unsigned)(((uint64_t)done*160u)/total);
-        for(unsigned x=0;x<160;x++)assert(p[120*STRIDE+79+x]==(x<width?0x04bf:0));
+    pnba_pulse(old,STRIDE,PNBA_RGB565,s.frame);
+    for(unsigned y=120;y<127;y++) for(unsigned x=79;x<239;x++) {
+        uint16_t rgb=old[y*STRIDE+x];
+        assert(p[y*STRIDE+x]==(uint16_t)((rgb&0x07e0)|((rgb&31)<<11)|((rgb>>11)&31)));
     }
+    pnba_release(&s,3);assert(pnba_begin(&s,p,COUNT,STRIDE,PNBA_RGB565,1,100));
+    /* Frequent stage changes retain fractional time rather than repeatedly
+     * restarting the clock. Compare against independently accumulated time. */
+    uint32_t ticks=100u,elapsed=0;
+    for(unsigned n=0;n<100;n++) {
+        ticks=(ticks-501u)&65535u;elapsed+=501u;
+        assert(pnba_step(&s,1,ticks,n+1u,n,100));
+        assert(s.frame==(elapsed/PNBA_FRAME_TICKS)%PNBA_FRAMES);
+        assert(s.last_tick==((100u-(elapsed/PNBA_FRAME_TICKS)*PNBA_FRAME_TICKS)&65535u));
+    }
+    /* Sparse calls catch up once; a long callback is not a slow-motion frame. */
+    uint32_t previous=s.frame,previous_tick=s.last_tick;
+    assert(pnba_step(&s,1,(previous_tick-7u*PNBA_FRAME_TICKS-71u)&65535u,101u,0,0));
+    assert(s.frame==(previous+7u)%PNBA_FRAMES);
+    assert(s.last_tick==((previous_tick-7u*PNBA_FRAME_TICKS)&65535u));
+    assert(!pnba_step(&s,1,(s.last_tick-71u)&65535u,101u,0,0));
     for (unsigned i=0;i<GUARD;i++) assert(allocation[i]==0xface && allocation[GUARD+COUNT+i]==0xface);
-    printf("PASS: bounds, stride padding, RGB/BGR565, counter wrap, cadence, real progress overflow, error stop and ownership handoff\n");
+    printf("PASS: bounds, RGB/BGR565, timer wrap, fractional cadence, delayed callback catch-up, continuous pulse, error stop and ownership\n");
     free(old);free(allocation);return 0;
 }

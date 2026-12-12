@@ -99,12 +99,17 @@ class PromotionFileBoundaryTests(unittest.TestCase):
         self.assertEqual((self.root/'phoe-os.pnsc').read_bytes(),self.new)
         self.assertEqual(backup.read_bytes(),b'older Full user backup')
         self.assertEqual((backup.stat().st_ino,backup.stat().st_mtime_ns),(before.st_ino,before.st_mtime_ns))
+        self.assertFalse(list(self.root.glob('phoe-install-*')))
+        records=list((self.root/'documents').glob('phoe-install-*/intent'))
+        self.assertEqual(len(records),1)
+        self.assertEqual(records[0].read_bytes(),b'exact test intent')
     def test_fresh_still_refuses_an_existing_user_container(self):
         (self.root/'phoe-os.previous.pnsc.tns').write_bytes(b'older independent backup')
         self.assertEqual(self.run_fresh('backup-read'),-5603)
         self.assertEqual((self.root/'phoe-os.pnsc').read_bytes(),self.old)
         self.assertEqual((self.root/'documents/phoe-os.pnsc.tns').read_bytes(),self.new)
         self.assertFalse(list(self.root.glob('phoe-install-*')))
+        self.assertFalse(list((self.root/'documents').glob('phoe-install-*')))
     def test_fresh_interrupted_publication_preserves_backup_and_retries(self):
         (self.root/'phoe-os.pnsc').unlink()
         backup=self.root/'phoe-os.previous.pnsc.tns';backup.write_bytes(b'older Full backup')

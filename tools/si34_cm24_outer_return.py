@@ -80,12 +80,18 @@ def bindings(runtime_path, inner_path):
     banks = runtime.get('capsule_page_banks')
     if banks is not None:
         from si34_nest_layout import verify_mapping, PRIMARY_END, NEST_END, OVERFLOW_END
-        check(runtime['resident_reservation_kib']==1852 and runtime['nest_gateway'] is True and
-              runtime['reserved_end']==OVERFLOW_END and len(image)==OVERFLOW_END-BASE and
+        browser_prefix=runtime['resident_reservation_kib']==1868
+        expected_end=OVERFLOW_END+(16384 if browser_prefix else 0)
+        check(runtime['resident_reservation_kib'] in (1852,1868) and runtime['nest_gateway'] is True and
+              runtime['reserved_end']==expected_end and len(image)==expected_end-BASE and
               runtime['private_ttbr']==runtime['reserved_start']==0x1153c000,
-              'outer requires the exact Nest1852 split-bank identity')
+              'outer requires the exact fixed Nest split-bank identity')
+        if browser_prefix:
+            check(runtime.get('nest_prefix_only') is True and runtime.get('diagnostic_only') is True and
+                  runtime.get('native_modules')==[] and image[OVERFLOW_END-BASE:]==bytes([0xa7])*16384,
+                  'browser outer binding requires the unlaunchable1868 prefix with untouched suffix')
         page_start=runtime['private_ttbr']+runtime['table_bytes']
-        verify_mapping(runtime['physical_pages'],banks,page_start,runtime['reserved_end'])
+        verify_mapping(runtime['physical_pages'],banks,page_start,OVERFLOW_END)
         check(runtime['capsule_bytes']==sum(bank['pages']*4096 for bank in banks),
               'outer split-bank capsule byte count differs')
         spans += [(runtime['reserved_start'],PRIMARY_END-runtime['reserved_start']),

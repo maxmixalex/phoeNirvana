@@ -15,7 +15,7 @@ from verify_nest_resident_authorization import pin
 
 STACK,STOP,SCRATCH=0x1800f000,0x19000000,0x18000000
 
-def execute(build,name,direction,phase,gap=False):
+def execute(build,name,direction,phase,gap=False,route=0):
     b=json.loads(build.read_text());assert pin(b['elf']['path'])==b['elf']
     e=ELFFile(io.BytesIO(Path(b['elf']['path']).read_bytes()));s=b['symbols']
     u=uc.Uc(uc.UC_ARCH_ARM,uc.UC_MODE_ARM);u.ctl_set_cpu_model(ar.UC_CPU_ARM_926)
@@ -26,16 +26,19 @@ def execute(build,name,direction,phase,gap=False):
     def word(a):return struct.unpack('<I',u.mem_read(a,4))[0]
     def text(a):return bytes(u.mem_read(a,256)).split(b'\0')[0].decode('utf-8')
     def ret(v):u.reg_write(ar.UC_ARM_REG_R0,v&0xffffffff);u.reg_write(ar.UC_ARM_REG_PC,u.reg_read(ar.UC_ARM_REG_LR))
-    journal=s['pnr_nest_journal'];assert word(s['pnr_nest_journal_bytes'])==2452
+    journal=s['pnr_nest_journal'];journal_bytes=word(s['pnr_nest_journal_bytes'])
+    assert journal_bytes==(2488 if 'pnnj31_select_route'in s else 2452)
     assert word(s['pnr_nest_commit_protocol'])==3
     epoch=word(s['pnr_configuration']+20);api=SCRATCH;root=SCRATCH+256
     leaf=SCRATCH+544;digest=SCRATCH+832;stamp=SCRATCH+896;q=SCRATCH+4096
-    native_root='A:\\documents\\nest\\';host=native_root+'recover.tns'
+    native_root='A:\\documents\\nest\\';docs_root='A:\\documents\\'
+    host=(docs_root if direction==2 and route else native_root)+'recover.tns'
     u.mem_write(root,native_root.encode()+b'\0');u.mem_write(leaf,b'recover.tns\0')
     content=hashlib.sha256(b'complete target validated by paired consumer').digest()
     u.mem_write(digest,content);u.mem_write(stamp,struct.pack('<4I',epoch,7,2,0))
     u.mem_write(s['pnr_nest_authority'],struct.pack('<4I',0x414e4e50,1,epoch,528))
     u.mem_write(s['pnr_nest_authority']+16,native_root.encode()+b'\0')
+    u.mem_write(s['pnr_nest_authority']+272,docs_root.encode()+b'\0')
     put(s['lifecycle'],1);put(s['pnr_stats']+4,1);put(s['pnr_stats']+8,1)
     put(s['pnr_format3']+b['format3_layout']['state_offset'],2)
     callbacks={k:STOP+0x100+i*0x10 for i,k in enumerate(('open','read','write','seek','flush','close','rename','mkdir','first','end','attributes','capacity','commit','unlink','transaction'))}
@@ -98,17 +101,20 @@ def execute(build,name,direction,phase,gap=False):
         assert u.reg_read(ar.UC_ARM_REG_PC)==STOP and u.reg_read(ar.UC_ARM_REG_SP)==STACK
         assert all(u.reg_read(getattr(ar,'UC_ARM_REG_R'+str(i)))==0x69000000+i for i in range(4,12))
         return struct.unpack('<i',struct.pack('<I',u.reg_read(ar.UC_ARM_REG_R0)))[0]
+    assert call('pnns_bind',(s['pnr_nest_destination'],api,root,epoch,s['nest_lease'],0))==0
     assert call('pnnj31_bind',(journal,api,root,s['pnr_configuration']+24,epoch,s['nest_lease'],s['nest_journal_commit'],s['nest_journal_finish_barrier'],0))==0
+    if route:assert call('pnnj31_select_route',(journal,route,s['pnr_nest_authority']+272))==0
     assert call('pnnj31_begin',(journal,leaf,direction,1,8192,1,7,stamp))==0
     for n in range(2,phase+1):assert call('pnnj31_phase',(journal,n,digest))==0
     if gap:
         for p in list(files):
             if p.endswith(('-0.jrn','-1.jrn','-2.jrn')):del files[p]
     slot='3'if phase==4 else'0';path=next(p for p in files if p.endswith('-'+slot+'.jrn'))
-    initial=dict(files);u.mem_write(journal,bytes(2452));testing[0]=True
+    initial=dict(files);u.mem_write(journal,bytes(journal_bytes));testing[0]=True
     def request(op,sequence,name_bytes,d=b'',offset=direction):
         u.mem_write(q,bytes(1324));u.mem_write(q,struct.pack('<5I',op,sequence,offset,0,0));u.mem_write(q+20,name_bytes+b'\0');u.mem_write(q+276,d)
         return call('nest_inbound',(q,))
+    if route:assert request(38,7,b'',offset=route)==0 and word(q+1316)==route
     if name=='initial_unmounted':put(s['pnr_stats']+4,0)
     if name=='source_present' and direction==1:files[host]=b'current new source'
     if name=='target_kind':attributes[host]=16
@@ -138,7 +144,7 @@ def execute(build,name,direction,phase,gap=False):
         assert all(files.get(p)==data for p,data in initial.items() if name!='corrupt_marker' or p!=path) or name=='barrier_error'
     assert all(files[p]==data for p,data in protected.items())
     assert word(q+1320)==0
-    return dict(name=name,direction=direction,phase=phase,completed_gap=gap,passed=True,
+    return dict(name=name,direction=direction,phase=phase,route=route,completed_gap=gap,passed=True,
         inspect_result=inspect,finish_result=finish,source_delete_allowed=0,
         protected_source_target_unchanged=True,events=events,
         original_files_and_qualified_commits_are_fixtures=True)
@@ -149,6 +155,10 @@ def main():
     cases=[]
     for direction in (1,2):
         for phase,gap in ((3,False),(4,False),(4,True)):cases.append(execute(a.build,'normal',direction,phase,gap))
+    if json.loads(a.build.read_text()).get('nest_routes',{}).get('policy')==2:
+        for route in(1,2):
+            for phase,gap in((3,False),(4,False),(4,True)):
+                cases.append(execute(a.build,'normal',2,phase,gap,route))
     for name in ('initial_unmounted','source_present','native_io','lease_lost','corrupt_marker','source_appeared','wrong_name','wrong_digest','active_source','wrong_epoch','stale_sequence','commit_error','close_error','barrier_error'):
         cases.append(execute(a.build,name,1,4,True))
     cases.append(execute(a.build,'target_kind',2,4,True))

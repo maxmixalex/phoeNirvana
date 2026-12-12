@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/bind optional CM24 Nest source-retaining native module; never run a guest."""
+"""Build/bind the optional CM24 Nest native module; never run a guest."""
 import argparse
 import io
 import json
@@ -18,15 +18,26 @@ RESERVED_END=0x1170b000
 ID='native-nest-cm24-v1'
 HOME_SITE,HOME_CALLEE=0x10300920,0x1002e0a0
 HOME_GUARDS=((0x10300780,0x10300940),(0x1002e0a0,0x1002e13c))
+LOG_SITE,LOG_CALLEE=0x100b1438,0x100ad8a8
+LOG_GUARDS=((0x100b1410,0x100b153c),(0x100ad878,0x100ad8ec))
+STREAM_LOG_SITE,STREAM_LOG_CALLEE=0x100df178,0x100cf68c
+STREAM_LOG_GUARDS=((0x100def90,0x100df204),(0x100de5d8,0x100de6d0),
+                  (0x100ded5c,0x100ded88),(0x10b1cd24,0x10b1cd40),
+                  (0x10b1cfa8,0x10b1cfc4))
 MENU_SITE,MENU_CALLEE=0x105fc6d0,0x105fc460
 MENU_GUARDS=((0x105fc460,0x105fc6f4),)
+APP_SITE,APP_CALLEE=0x103370ec,0x10337b7c
+APP_GUARDS=((0x10337028,0x103370f4),(0x10337b7c,0x103381cc),
+            (0x1150007c,0x11500298),(0x11501ca0,0x11502514),
+            (0x11533068,0x115330c0),(0x1153553c,0x11535848))
 # Only portable project code uses Thumb-1. Exact native callbacks, entry and
 # original-service veneers stay ARM, inside the unchanged 32 KiB reservation.
 LEGACY_THUMB_SOURCES={'src/nest/'+n for n in (
  'pn_nest_path.c','pn_nest_handoff.c','pn_nest_retained.c','pn_nest_tree.c','pn_nest_capacity.c',
  'pn_nest_cm24.c')}
 THUMB_SOURCES=LEGACY_THUMB_SOURCES|{'src/nest/pn_nest_native_cm24.c','src/nest/pn_nest_ui_cm24.c',
-    'src/nest/pn_nest_sha256.c','legacy/CM24/source/boot/compressed/memory.c','src/power/cm24_native_battery.c'}
+    'src/nest/pn_nest_sha256.c','src/native_app/pn_native_app_cm24.c',
+    'legacy/CM24/source/boot/compressed/memory.c','src/power/cm24_native_battery.c'}
 IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
          'pnns_cm24_acquire','pnns_cm24_release','pnlog_cm24_pause','pnlog_cm24_resume')
 SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h','pn_nest_sha256.c','pn_nest_utf8.h',
@@ -38,6 +49,7 @@ SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h'
  'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
  'src/save_service/cm24_namespace.h','src/lifecycle/cm24_fs_sync.h','src/lifecycle/cm24_log_pause.h',
  'src/si3_runtime/gateway.h','legacy/CM24/source/boot/compressed/memory.c']
+SOURCES+=['src/native_app/pn_native_app_cm24.c']
 
 
 def gateway_binding(path,capacity=False):
@@ -69,6 +81,19 @@ def gateway_binding(path,capacity=False):
                        protocol_sha256=sha(marker_data),protocol_version=3)
     return binding
 
+def resident_routes_binding(path,required):
+    check(required==2,'unsupported Nest fixed-route policy')
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Nest needs ARM resident')
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name('pnr_nest_destination_queue')or[]
+    check(len(rows)==1 and rows[0]['st_size']==4 and type(rows[0]['st_shndx'])is int,
+          'Nest resident fixed-route marker absent')
+    marker=rows[0];section=elf.get_section(marker['st_shndx']);off=marker['st_value']-section['sh_addr']
+    check(section['sh_type']=='SHT_PROGBITS' and section['sh_flags']&2 and not(section['sh_flags']&1) and
+          0<=off<=section['sh_size']-4 and section.data()[off:off+4]==struct.pack('<I',required),
+          'Nest resident fixed-route policy mismatch')
+    return marker['st_value']
+
 
 def elf_data(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -86,6 +111,9 @@ def elf_data(path):
     lifecycle=['pnnest_cm24_after_mount','pnnest_cm24_before_return','pnnest_cm24_directory_event','pnnest_tree_walk']
     if 'pnnest_cm24_startup_transfer'in symbols:lifecycle.append('pnnest_cm24_startup_transfer')
     if 'pnnest_cm24_home_ready'in symbols:lifecycle.append('pnnest_cm24_home_ready')
+    if 'pnnest_cm24_log_levels'in symbols:lifecycle.append('pnnest_cm24_log_levels')
+    if 'pnnest_cm24_stream_log'in symbols:lifecycle.append('pnnest_cm24_stream_log')
+    if 'pnapp_cm24_open_command'in symbols:lifecycle.append('pnapp_cm24_open_command')
     if 'pnnest_cm24_context_menu'in symbols:lifecycle+=['pnnest_cm24_context_menu','pnnest_cm24_move_activate','pnnest_cm24_stage_selection']
     for name in lifecycle:
         a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
@@ -98,6 +126,23 @@ def home_notice_patch(symbols):
                 after=branch(HOME_SITE,symbols['pnnest_cm24_home_ready'],True).hex(),
                 reason='original-first-UI-initializer-then-one-shot-Nest-notice')
 
+def log_policy_patch(symbols):
+    if 'pnnest_cm24_log_levels' not in symbols:return None
+    check(not(symbols['pnnest_cm24_log_levels']&3),'Nest native logger wrapper must be ARM')
+    return dict(address=LOG_SITE,before=branch(LOG_SITE,LOG_CALLEE,True).hex(),
+                after=branch(LOG_SITE,symbols['pnnest_cm24_log_levels'],True).hex(),
+                reason='original-all-component-level-initializer-then-component6-INFO-policy')
+
+def stream_log_patch(symbols):
+    if 'pnnest_cm24_stream_log' not in symbols:return None
+    check(not(symbols['pnnest_cm24_stream_log']&3),'stream logger wrapper must be ARM')
+    return dict(address=STREAM_LOG_SITE,before=branch(STREAM_LOG_SITE,STREAM_LOG_CALLEE,True).hex(),
+                after=branch(STREAM_LOG_SITE,symbols['pnnest_cm24_stream_log'],True).hex(),
+                reason='only-original-level1-plus-DISCONNECT-minus4-plus-original-CLOSING2-becomes-INFO',
+                error_name=0x10b1cfa8,listener_register=4,listener_state_offset=8,
+                closing_state=2,running_state=3,manual_stack_bytes=12,
+                tail_call_restores_original_stack=True,ordinary_performance_qualified=False)
+
 def browser_move_patch(symbols):
     if 'pnnest_cm24_context_menu' not in symbols:return None
     for name in ('pnnest_cm24_context_menu','pnnest_cm24_move_activate','pnnest_cm24_stage_selection'):
@@ -105,6 +150,16 @@ def browser_move_patch(symbols):
     return dict(address=MENU_SITE,before=branch(MENU_SITE,MENU_CALLEE,True).hex(),
                 after=branch(MENU_SITE,symbols['pnnest_cm24_context_menu'],True).hex(),
                 reason='original-browser-menu-then-same-volume-Move-to-Nest')
+
+def native_app_patch(symbols):
+    if 'pnapp_cm24_open_command' not in symbols:return None
+    check(not(symbols['pnapp_cm24_open_command']&3),'native application command entry must be ARM')
+    return dict(address=APP_SITE,before=branch(APP_SITE,APP_CALLEE,True).hex(),
+                after=branch(APP_SITE,symbols['pnapp_cm24_open_command'],True).hex(),
+                reason='recognized-native-program-before-document-close-via-existing-guarded-loader',
+                original_command=APP_CALLEE,command=0x1b59,
+                guarded_initializer=0x1153553c,existing_loader=0x115023f0,
+                physical_execution_qualified=False,python_coexistence_qualified=False)
 
 def retained_layout(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -114,6 +169,38 @@ def retained_layout(path):
     check(not(section['sh_flags']&1) and section.data()[off:off+12]==
           struct.pack('<3I',0x116d3dc0,576,83),'Nest retained layout is not the exact readonly ABI')
     return dict(address=0x116d3dc0,bytes=576,epoch=83,layout_symbol=s['st_value'])
+
+def boot_progress_binding(path):
+    from build_si34_boot_display import load_module as load_display
+    m,_,symbols=load_display(path)
+    elf=ELFFile(io.BytesIO(Path(m['elf']['path']).read_bytes()))
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name('pnna_tick')or[]
+    check(len(rows)==1,'one actual display progress function required')
+    s=rows[0];address=s['st_value'];size=s['st_size']
+    check(s['st_info']['type']=='STT_FUNC' and type(s['st_shndx'])is int and
+          address%4==0 and size>0 and symbols['pnna_tick']==address and
+          m['module_start']<=address<address+size<=symbols['__pnna_end'],
+          'display progress must be actual bounded ARM function code')
+    section=elf.get_section(s['st_shndx'])
+    check(section['sh_flags']&4 and section['sh_addr']<=address and
+          address+size<=section['sh_addr']+section['sh_size'],
+          'display progress is not executable')
+    return dict(manifest=pin(path),elf=m['elf'],entry=address,bytes=size,state='ARM',
+                contract='existing-owner-tick-at-native-Nest-return-boundaries-v1')
+
+def verify_boot_progress_import(path,binding):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name('pnna_tick')or[]
+    check(len(rows)==1 and rows[0]['st_info']['type']=='STT_FUNC' and
+          rows[0]['st_value']==binding['entry'] and rows[0]['st_size']==binding['bytes'],
+          'Nest display import lost its actual ARM function ABI')
+
+def check_boot_progress_image(image,m):
+    if not m.get('boot_progress'):return
+    from build_si34_boot_display import load_module as load_display
+    dm,blob,_=load_display(m['boot_progress']['manifest']['path'])
+    off=dm['module_start']-BASE
+    check(image[off:off+len(blob)]==blob,'Nest display progress module bytes differ')
 
 
 def load_module(path):
@@ -136,10 +223,20 @@ def load_module(path):
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
     data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
+    routes=m.get('fixed_queue_routes',0)
+    check(type(routes)is int and routes in(0,2) and
+          bool(routes)==('pnnest_cm24_legacy_queue_path'in symbols),
+          'Nest fixed-route implementation/declaration differs')
     check(m.get('home_notice_patch')==home_notice_patch(symbols),
           'Nest first-UI notice hook declaration differs')
+    check(m.get('log_policy_patch')==log_policy_patch(symbols),
+          'Nest initial log policy hook declaration differs')
+    check(m.get('stream_log_patch')==stream_log_patch(symbols),
+          'closing-listener log hook declaration differs')
     check(m.get('browser_move_patch')==browser_move_patch(symbols),
           'Nest browser move hook declaration differs')
+    check(m.get('native_app_patch')==native_app_patch(symbols),
+          'native application dispatch declaration differs')
     if m.get('instruction_sets'):
         declared={str(Path(x['path']).relative_to(Path(m['elf']['path']).parent/'source'))
                   for x in m['sources'] if x['path'].endswith('.c')}
@@ -166,6 +263,13 @@ def load_module(path):
     if capacity:
         imports.update(binding['capacity_imports'])
         check('pnnest_capacity_check' in symbols,'Nest native capacity implementation absent')
+    progress=m.get('boot_progress')
+    check(bool(progress)==('pnna_tick'in symbols),'Nest progress import/declaration differs')
+    if progress:
+        check(progress==boot_progress_binding(progress['manifest']['path']),
+              'Nest display progress pairing changed')
+        imports['pnna_tick']=progress['entry']
+        verify_boot_progress_import(m['elf']['path'],progress)
     check(m['imports']==imports and all(symbols[n]==a for n,a in imports.items()),'Nest exact imported services changed')
     check(m['gateway_binding']==binding and m['symbols']==symbols and m['loads']==loads and
           Path(m['pages']['path']).read_bytes()==data,'Nest ELF/page/gateway mismatch')
@@ -187,7 +291,26 @@ def apply_module(image,original,path,used_end,reserved_end):
     check(sha(original)==RAW_SHA,'Nest exact original CM24 image')
     check(used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,'Nest requires exact power1852 layout with separate capsule tail bank')
     check(image[START-BASE:END-BASE]==bytes([0xa7])*(END-START),'Nest overlaps existing data')
-    m,data,symbols=load_module(path);check_gateway_image(image,m)
+    m,data,symbols=load_module(path);check_gateway_image(image,m);check_boot_progress_image(image,m)
+    if m.get('stream_log_patch'):
+        for lo,hi in STREAM_LOG_GUARDS:
+            check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
+                  'original listener lifecycle or error mapping differs')
+        p=m['stream_log_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'closing-listener log callsite occupied')
+    if m.get('native_app_patch'):
+        for lo,hi in APP_GUARDS:
+            check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
+                  'native application dispatcher or existing loader code differs')
+        p=m['native_app_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'native application command callsite occupied')
+    if m.get('log_policy_patch'):
+        for lo,hi in LOG_GUARDS:
+            check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
+                  'Nest original logger initialization code differs')
+        p=m['log_policy_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'Nest initial log policy callsite occupied')
+        image[a:a+4]=bytes.fromhex(p['after'])
     if m.get('home_notice_patch'):
         for lo,hi in HOME_GUARDS:
             check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
@@ -202,6 +325,12 @@ def apply_module(image,original,path,used_end,reserved_end):
         p=m['browser_move_patch'];a=p['address']-BASE
         check(image[a:a+4]==bytes.fromhex(p['before']),'Nest browser menu callsite occupied')
         image[a:a+4]=bytes.fromhex(p['after'])
+    if m.get('native_app_patch'):
+        p=m['native_app_patch'];a=p['address']-BASE
+        image[a:a+4]=bytes.fromhex(p['after'])
+    if m.get('stream_log_patch'):
+        p=m['stream_log_patch'];a=p['address']-BASE
+        image[a:a+4]=bytes.fromhex(p['after'])
     image[START-BASE:END-BASE]=data
     row=dict(id=ID,physical_start=START,bytes=END-START,entry=START,
         manifest=pin(path),pages=m['pages'],symbols=symbols,boot_context_bytes=0x700,
@@ -212,8 +341,13 @@ def apply_module(image,original,path,used_end,reserved_end):
     if m.get('session_durability_consumer'):
         row.update(session_durability_consumer=True,
                    required_resident_nest_commit_protocol=m['required_resident_nest_commit_protocol'])
+    if m.get('fixed_queue_routes'):row['fixed_queue_routes']=m['fixed_queue_routes']
     if m.get('home_notice_patch'):row['home_notice_patch']=m['home_notice_patch']
+    if m.get('log_policy_patch'):row['log_policy_patch']=m['log_policy_patch']
+    if m.get('stream_log_patch'):row['stream_log_patch']=m['stream_log_patch']
     if m.get('browser_move_patch'):row['browser_move_patch']=m['browser_move_patch']
+    if m.get('native_app_patch'):row['native_app_patch']=m['native_app_patch']
+    if m.get('boot_progress'):row['boot_progress']=m['boot_progress']
     return row
 
 
@@ -231,7 +365,18 @@ def verify_module(row,image,used_end,reserved_end):
     check(row.get('session_durability_consumer',False)==m.get('session_durability_consumer',False) and
           row.get('required_resident_nest_commit_protocol',0)==m.get('required_resident_nest_commit_protocol',0),
           'Nest runtime resident commit requirement differs')
-    check_gateway_image(image,m)
+    check(row.get('fixed_queue_routes',0)==m.get('fixed_queue_routes',0),
+          'Nest runtime fixed-route requirement differs')
+    check_gateway_image(image,m);check_boot_progress_image(image,m)
+    check(row.get('boot_progress')==m.get('boot_progress'),'Nest runtime progress pairing differs')
+    check(row.get('log_policy_patch')==m.get('log_policy_patch'),'Nest runtime log policy binding differs')
+    if m.get('log_policy_patch'):
+        p=m['log_policy_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'Nest initial log policy callsite differs')
+    check(row.get('stream_log_patch')==m.get('stream_log_patch'),'closing-listener log binding differs')
+    if m.get('stream_log_patch'):
+        p=m['stream_log_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'closing-listener log callsite differs')
     check(row.get('home_notice_patch')==m.get('home_notice_patch'),'Nest runtime notice binding differs')
     if m.get('home_notice_patch'):
         p=m['home_notice_patch'];a=p['address']-BASE
@@ -240,6 +385,10 @@ def verify_module(row,image,used_end,reserved_end):
     if m.get('browser_move_patch'):
         p=m['browser_move_patch'];a=p['address']-BASE
         check(image[a:a+4]==bytes.fromhex(p['after']),'Nest browser menu callsite differs')
+    check(row.get('native_app_patch')==m.get('native_app_patch'),'native application dispatch binding differs')
+    if m.get('native_app_patch'):
+        p=m['native_app_patch'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'native application command callsite differs')
     check(image[START-BASE:END-BASE]==data,'Nest runtime bytes differ')
     return END
 
@@ -248,10 +397,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('save-module','gateway-elf','compiler','output'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--native-battery',action='store_true',help='link candidate exact native battery command adapter; grants no execution qualification')
+    p.add_argument('--boot-display-module',type=Path,help='exact existing display owner; optional guarded foreground progress only')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
     _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf,True)
     imports={n:ss[n] for n in IMPORTS};imports['pnsg_nest_exchange']=g['address']
     imports.update(g['capacity_imports'])
+    progress=boot_progress_binding(a.boot_display_module)if a.boot_display_module else None
+    if progress:imports['pnna_tick']=progress['entry']
     sources=[]
     build_sources=SOURCES+(['src/power/cm24_native_battery.c','src/power/cm24_native_battery.h'] if a.native_battery else [])
     for name in build_sources:
@@ -263,6 +415,7 @@ def main():
          '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fstack-usage','-Wall','-Wextra','-Werror',
          '-I'+str(saved/'legacy/CM24/source/boot/compressed'),'-I'+str(saved/'src/save_service')]
     if a.native_battery:common+=['-DPN_NEST_POWER_ADAPTER']
+    if progress:common+=['-DPN_NEST_BOOT_PROGRESS']
     common+=['-DPN_NEST_SHA256_SHARED','-DPN_NEST_SHARED_BUFFER']
     commands=[];objects=[];instruction_sets={};stdout=[];stderr=[]
     for n in build_sources:
@@ -274,21 +427,35 @@ def main():
         (out/'build.stdout').write_text(''.join(stdout));(out/'build.stderr').write_text(''.join(stderr))
         check(result.returncode==0,'Nest compilation failed; see '+str(out/'build.stderr'))
         commands.append(cmd);objects.append(pin(obj));instruction_sets[n]='thumb1' if thumb else 'arm'
+    if progress:
+        # Preserve STT_FUNC and ARM state; an untyped linker-script address
+        # must never choose the interworking veneer for this external call.
+        assembly=saved/'boot-progress-import.S'
+        assembly.write_text('.syntax unified\n.global pnna_tick\n.type pnna_tick, %%function\n'
+            '.set pnna_tick, 0x%08x\n.size pnna_tick, %d\n'%(progress['entry'],progress['bytes']))
+        sources.append(pin(assembly));obj=out/'boot-progress-import.o'
+        command=[str(compiler),'-mcpu=arm926ej-s','-marm','-c',str(assembly),'-o',str(obj)]
+        subprocess.run(command,cwd=out,check=True,capture_output=True)
+        commands.append(command);objects.append(pin(obj))
     cmd=common+['-marm','-nostdlib','-Wl,--build-id=none','-Wl,--gc-sections','-Wl,--undefined=pnnest_cm24_directory_event',
          '-Wl,--undefined=pnnest_cm24_startup_result',
          '-Wl,--undefined=pnnest_cm24_startup_transfer',
          '-Wl,--undefined=pnnest_cm24_home_ready',
+         '-Wl,--undefined=pnnest_cm24_log_levels',
+         '-Wl,--undefined=pnnest_cm24_stream_log',
+         '-Wl,--undefined=pnapp_cm24_open_command',
          '-Wl,--undefined=pnnest_cm24_set_home_notice',
          '-Wl,--undefined=pnnest_cm24_context_menu',
          '-Wl,--undefined=pnnest_retained_layout',
          '-Wl,-T,'+str(saved/'src/nest/pn_nest_native_cm24.ld')]
-    cmd+=['-Wl,--defsym='+n+'='+hex(v) for n,v in imports.items()]
+    cmd+=['-Wl,--defsym='+n+'='+hex(v) for n,v in imports.items()if n!='pnna_tick']
     cmd += [x['path'] for x in objects]+['-lgcc','-o',str(elf)]
     result=subprocess.run(cmd,cwd=out,capture_output=True,text=True)
     stdout.append(result.stdout);stderr.append(result.stderr)
     (out/'build.stdout').write_text(''.join(stdout));(out/'build.stderr').write_text(''.join(stderr))
     check(result.returncode==0,'Nest compilation failed; see '+str(out/'build.stderr'))
     data,s,loads=elf_data(elf);pages=out/'nest.pages.bin';pages.write_bytes(data)
+    if progress:verify_boot_progress_import(elf,progress)
     stack=[]
     for path in out.rglob('*.su'):
         for line in path.read_text().splitlines():
@@ -302,12 +469,14 @@ def main():
         compile_commands=commands,objects=objects,instruction_sets=instruction_sets,
         module_start=START,module_bytes=END-START,reserved_end=END,used_bytes=s['__pnnest_end']-START,
         bss_bytes=s['__pnnest_bss_end']-s['__pnnest_bss_start'],stack_usage=stack,
-        stack_note='Per-function compiler frames for retained ELF symbols only; native/imported call chains still require matched ARM execution/stack-canary measurement.',
+        stack_note='Per-function compiler frames for retained ELF symbols only. The naked stream-log tail wrapper additionally uses 12 bytes explicitly recorded in stream_log_patch; native/imported call chains still require matched ARM execution/stack-canary measurement.',
         boot_context_bytes=0x700,source_delete_allowed=True,lower_barrier=False,
         session_durability_consumer=True,required_resident_nest_commit_protocol=3,
         pending_recopy_files_implemented=True,
         explicit_pending_file_recovery=True,explicit_pending_tree_recovery=True,
         recovery_requires_new_confirmation=True,
+        quiet_success_ui=True,
+        fixed_queue_routes=2,
         shared_sha256=True,home_notice_callback_range=[0x116d2000,0x116d3000],
         source_delete_policy='current uninterrupted native lease plus exact destination journal receipt only',
         native_crash_recovery_implemented=False,physical_execution_allowed=False,
@@ -315,10 +484,14 @@ def main():
         native_capacity_preflight=True,
         startup_uses_logger_pause=True,
         home_notice_patch=home_notice_patch(s),
+        log_policy_patch=log_policy_patch(s),
+        stream_log_patch=stream_log_patch(s),
         browser_move_patch=browser_move_patch(s),
+        native_app_patch=native_app_patch(s),
         retained_handoff=retained_layout(elf),
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)
+    if progress:m['boot_progress']=progress
     manifest=out/'nest.json';manifest.write_text(json.dumps(m,indent=2)+'\n');load_module(manifest)
     print(json.dumps(dict(manifest=str(manifest),used_bytes=m['used_bytes'],bss_bytes=m['bss_bytes'],reserved_bytes=END-START)))
 

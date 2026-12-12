@@ -2,6 +2,9 @@
 #ifndef PHOE_CAPACITY_BIND_H
 #define PHOE_CAPACITY_BIND_H
 #include <stdint.h>
+#if defined(PN_LAUNCH_BROWSER) && !defined(PN_LAUNCH_NEST)
+#error "The bounded browser layout requires its matching Nest banks"
+#endif
 #define PNCB_MAGIC 0x31424350u
 #define PNCB_VERSION 1u
 #define PNCB_REGION_START 0x1538000u
@@ -9,6 +12,7 @@
 /* Exact resident data banks of the separately admitted CM Nest image.
  * These bounds never extend the three sector-word publication extents. */
 #define PNCB_NEST_IMAGE_BYTES 0x170b000u
+#define PNCB_BROWSER_IMAGE_BYTES 0x170f000u
 #define PNCB_NEST_PRIMARY_START 0x1543000u
 #define PNCB_NEST_PRIMARY_END 0x16c2000u
 #define PNCB_NEST_TAIL_START 0x1706000u

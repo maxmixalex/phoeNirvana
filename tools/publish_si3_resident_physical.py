@@ -59,16 +59,126 @@ class PinnedResolver:
         if record not in self.records:self.records.append(record)
         return resolved
 
+def checked_profile(build, resolver):
+    """Recreate an initial stock image using only the build's named patches."""
+    source=resolver.resolve(build['source']);raw=source.read_bytes()
+    if build['source']['sha256']!=RAW_SHA:
+        raise ValueError('capsule basis uses a different original stock image')
+    patched=bytearray(raw);occupied=set()
+    for patch in build['patches']:
+        offset=patch['address']-OLD_LO
+        before,after=(bytes.fromhex(patch[key]) for key in ('before','after'))
+        span=set(range(offset,offset+len(before)))
+        if (not before or len(before)!=len(after) or offset<0 or
+            offset+len(before)>len(raw) or occupied&span or
+            raw[offset:offset+len(before)]!=before):
+            raise ValueError('capsule basis contains an invalid stock patch')
+        occupied.update(span);patched[offset:offset+len(after)]=after
+    profile=resolver.resolve(build['profile_image'])
+    if profile.read_bytes()!=patched:
+        raise ValueError('initial profile differs outside the named stock patches')
+    return bytes(patched)+bytes(OLD_HI-OLD_LO-len(patched)),source,profile
+
+def checked_basis(path, build, resolver):
+    """Reuse audited dependency selection, never runtime snapshot contents.
+
+    The complete old capsule must still match its original stock image, its
+    explicit patch list and its initial ELF. The new build may move the named
+    patch targets but cannot silently add a stock hook to this reuse path.
+    """
+    from elftools.elf.elffile import ELFFile
+    path=resolver.path(path).resolve(strict=True);basis=json.loads(path.read_text())
+    if (basis.get('schema')!='phoe-si3-resident-capsule/2' or
+        basis.get('source_sha256')!=RAW_SHA or basis.get('page_bytes')!=4096 or
+        basis.get('physical_backend') is not True or basis.get('container_format')!=3 or
+        basis.get('retained_code_ranges')!=[list(row) for row in CODE_RANGES]):
+        raise ValueError('unsupported initial capsule basis')
+    old_build_path=resolver.resolve(basis['build_receipt'])
+    old=json.loads(old_build_path.read_text())
+    if (old.get('schema')!='phoe-si3-resident-build/2' or
+        basis['initial_profile_image']!=old['profile_image'] or
+        basis['initial_elf']!=old['elf'] or basis['build_elf_sha256']!=old['elf']['sha256']):
+        raise ValueError('capsule basis initial build pairing differs')
+    profile,source,profile_path=checked_profile(old,resolver)
+    checked_profile(build,resolver)
+    def patch_identity(row):
+        return {key:value for key,value in row.items() if key not in ('after','target_address')}
+    if [patch_identity(row) for row in old['patches']]!=[patch_identity(row) for row in build['patches']]:
+        raise ValueError('new stock hook set needs fresh dependency qualification')
+    if old.get('device_regions')!=build.get('device_regions'):
+        raise ValueError('capsule basis device map differs')
+    observed={}
+    for name in ('execute','read','write'):
+        values=basis['observed_pages'][name]
+        if values!=sorted(set(values)) or any(type(va) is not int or va&4095 or
+                not OLD_LO<=va<OLD_HI for va in values):
+            raise ValueError('invalid capsule basis dependency pages')
+        observed[name]=set(values)
+    devices=set(basis['observed_device_pages'])
+    if any(type(va) is not int or va&4095 or not any(region['va']<=va<region['va']+region['bytes']
+            for region in build['device_regions']) for va in devices):
+        raise ValueError('invalid capsule basis device dependency')
+    initial={};permissions={};segments=[]
+    elf_path=resolver.resolve(old['elf']);elf=ELFFile(io.BytesIO(elf_path.read_bytes()))
+    for segment in elf.iter_segments():
+        if segment['p_type']!='PT_LOAD' or not segment['p_memsz']:continue
+        va,filesz,memsz=(segment[key] for key in ('p_vaddr','p_filesz','p_memsz'))
+        flags=segment['p_flags'];perms=''.join(c for mask,c in ((4,'r'),(2,'w'),(1,'x')) if flags&mask)
+        end=(va+memsz+4095)&~4095
+        if va&4095 or filesz>memsz or perms not in ('rw','rx'):
+            raise ValueError('invalid capsule basis initial ELF segment')
+        data=segment.data()+bytes(end-va-filesz)
+        for page in range(va,end,4096):
+            if page in initial:raise ValueError('overlapping capsule basis ELF segments')
+            initial[page]=data[page-va:page-va+4096];permissions[page]=perms
+        segments.append(dict(va=va,file_bytes=filesz,memory_bytes=memsz,rounded_end=end,permissions=perms))
+    if segments!=basis['elf_segments']:
+        raise ValueError('capsule basis initial ELF layout differs')
+    for va in range(0x110fc000,0x11100000,4096):
+        if va in initial:raise ValueError('capsule basis stack overlaps initial ELF')
+        initial[va]=bytes(4096);permissions[va]='rw'
+    selected=set.union(*observed.values(),set(initial))
+    for lo,hi in CODE_RANGES:selected.update(range(lo,hi,4096))
+    selected.update(row['address']&~4095 for row in old['patches'])
+    image=basis['image'];image_path=path.parent/image['file']
+    if Path(image['file']).name!=image['file']:
+        raise ValueError('capsule basis image must be a sibling file')
+    blob=resolver.resolve(dict(path=str(image_path),bytes=image['bytes'],sha256=image['sha256'])).read_bytes()
+    if len(blob)!=len(selected)*4096 or [row['va'] for row in basis['pages']]!=sorted(selected):
+        raise ValueError('capsule basis page selection differs')
+    for index,row in enumerate(basis['pages']):
+        va=row['va'];offset=index*4096
+        if va in initial:
+            expected=initial[va];perms=permissions[va];kind='resident-code' if 'x' in perms else 'private'
+        else:
+            if not OLD_LO<=va<OLD_HI:raise ValueError('capsule basis contains unknown page')
+            expected=profile[va-OLD_LO:va-OLD_LO+4096]
+            execute=va in observed['execute'] or any(lo<=va<hi for lo,hi in CODE_RANGES)
+            perms='r'+('w' if va in observed['write'] else '')+('x' if execute else '')
+            kind='original-code' if execute else 'original-data'
+        if (row!=dict(va=va,offset=offset,bytes=4096,permissions=perms,kind=kind,
+                     sha256=hashlib.sha256(expected).hexdigest()) or blob[offset:offset+4096]!=expected):
+            raise ValueError('capsule basis page is not the verified initial image')
+    return observed,devices,dict(capsule=pin(path),image=pin(image_path),build=pin(old_build_path),
+        initial_elf=pin(elf_path),stock_source=pin(source),initial_profile=pin(profile_path),
+        inherited_profile_records=basis['profile_records'],
+        inherited_logical_dependencies=basis['additional_logical_dependencies'],
+        dependency_selection_reused=True,runtime_snapshot_used=False,
+        initial_pages_rebuilt_from_new_ELF_and_checked_stock_patches=True)
+
 def main():
     from elftools.elf.elffile import ELFFile
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--build',type=Path,required=True)
-    p.add_argument('--profile',type=Path,action='append',required=True)
+    p.add_argument('--profile',type=Path,action='append',default=[])
+    p.add_argument('--basis-capsule',type=Path,
+        help='reuse fully checked initial-capsule dependency selection; rebuild content from the new ELF and original stock image')
     p.add_argument('--logical-capsule',type=Path,action='append',default=[])
     p.add_argument('--relocate-prefix',action='append',default=[],metavar='OLD=NEW',
         help='explicit path-prefix relocation; saved receipt bytes and SHA pins remain unchanged')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args();resolver=PinnedResolver(a.relocate_prefix)
+    if not a.profile and not a.basis_capsule:p.error('at least one --profile or --basis-capsule is required')
     build_path=resolver.path(a.build).resolve(strict=True)
     b=json.loads(build_path.read_text());out=a.output.resolve()
     assert b['schema']=='phoe-si3-resident-build/2' and b['physical_backend'] and b['container_format']==3
@@ -77,6 +187,9 @@ def main():
     image=profile_path.read_bytes();assert len(image)<=OLD_HI-OLD_LO
     image+=bytes(OLD_HI-OLD_LO-len(image))
     observed={name:set() for name in ('execute','read','write')};devices=set();records=[]
+    basis_record=None
+    if a.basis_capsule:
+        observed,devices,basis_record=checked_basis(a.basis_capsule,b,resolver)
     for path in a.profile:
         path=resolver.path(path).resolve(strict=True)
         r=json.loads(path.read_text());result_path=resolver.resolve(r['source_result'])
@@ -203,6 +316,7 @@ def main():
     if storage:
         capsule.update(storage_binding=storage['manifest'],storage_identity=storage['storage'],
                        compiled_storage_identity_hex=identity.hex())
+    if basis_record:capsule['dependency_basis']=basis_record
     (out/'capsule.json').write_text(json.dumps(capsule,indent=2)+'\n')
     print(json.dumps(dict(capsule=str(out/'capsule.json'),pages=len(rows),bytes=len(blob),complete_static_closure=False)))
 if __name__=='__main__':main()

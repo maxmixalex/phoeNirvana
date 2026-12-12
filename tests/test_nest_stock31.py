@@ -11,7 +11,7 @@ class Stock31Destination(unittest.TestCase):
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def test_capability_and_faults(self):
-  for case in ('complete','empty','conflict','preflight','preflight-error','preflight-lease','exclusive','short','corrupt','close','lease','cancel','paths','sequence','utf8','root-utf8','tree','tree-empty','tree-incomplete','tree-path','tree-conflict','tree-preflight-error','tree-lease','tree-cancel','tree-race','capacity-low','capacity-error','capacity-query',
+  for case in ('complete','empty','conflict','preflight','preflight-error','preflight-lease','exclusive','short','corrupt','close','lease','cancel','paths','sequence','utf8','root-utf8','root-switch','tree','tree-empty','tree-incomplete','tree-path','tree-conflict','tree-preflight-error','tree-lease','tree-cancel','tree-race','capacity-low','capacity-error','capacity-query',
                'recover-complete','recover-empty','recover-different','recover-low-space','recover-lease','recover-no-intent',
                'restart-phase1','restart-phase2','restart-collisions','restart-no-space','restart-published-missing','restart-temp-limit','restart-digest-differs','restart-readback-corrupt',
                'tree-recover-subset','tree-restart-empty','tree-recover-incomplete'):

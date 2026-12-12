@@ -31,7 +31,7 @@ def execute(build,name,blocked):
         cpu.reg_write(ar.UC_ARM_REG_R0,v&0xffffffff)
         cpu.reg_write(ar.UC_ARM_REG_PC,cpu.reg_read(ar.UC_ARM_REG_LR))
     journal=s['pnr_nest_journal'];journal_bytes=word(s['pnr_nest_journal_bytes'])
-    assert journal_bytes==(2452 if 'pnnj31_inspect_completed'in s else 2448)
+    assert journal_bytes==(2488 if 'pnnj31_select_route'in s else 2452 if 'pnnj31_inspect_completed'in s else 2448)
     # Versioned 32-bit pnnj31 layout, additionally checked against its pinned
     # compiled sizeof marker. The scope is a symbol, never a guessed offset.
     active=lambda:word(journal+28)

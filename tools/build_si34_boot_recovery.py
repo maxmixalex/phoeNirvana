@@ -113,6 +113,9 @@ def load_module(path):
         check(pin(m['nest_module']['path'])==m['nest_module'],'startup Nest pin changed')
         nm,_,ns=load_nest(m['nest_module']['path'])
         check(nm['save_module']==m['save_module'],'startup/Nest save pairing differs')
+        if nm.get('boot_progress'):
+            check(nm['boot_progress']['manifest']==m.get('boot_display_module'),
+                  'startup/Nest progress display pairing differs')
         if nm.get('retained_handoff'):
             slot=retained_slot(m['elf']['path'])
             check(m.get('retained_handoff')==slot and
@@ -128,6 +131,15 @@ def load_module(path):
             check(address%4==0 and any(x['flags']==5 and x['address']<=address<x['address']+x['bytes'] for x in nm['loads']),
                   'pending-save callback setter is outside exact Nest ARM RX')
             imports['pnnest_cm24_set_home_notice']=address
+    if m.get('browser_module'):
+        from build_si34_browser import load_module as load_browser
+        check(pin(m['browser_module']['path'])==m['browser_module'],'startup browser module changed')
+        bm,_,bs=load_browser(m['browser_module']['path'])
+        check(bm['save_module']==m['save_module'] and bm['nest_module']==m.get('nest_module'),
+              'startup/browser save and Nest pairing differs')
+        imports['pnbc_cm24_directory_event']=bs['pnbc_cm24_directory_event']
+    check(('pnbc_cm24_directory_event' in symbols)==bool(m.get('browser_module')),
+          'startup browser observation declaration differs')
     check(m['imports']==imports and all(symbols[n]==v for n,v in imports.items()),'startup shared ABI binding')
     check(m['module_start']==START and m['module_bytes']==len(blob) and m['reserved_end']==START+len(blob),'startup reserved extent')
     return m,blob,symbols
@@ -194,6 +206,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('raw','save-module','output'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--nest-module',type=Path,help='exact source-retaining Nest module; requires matched 0x700 launcher context')
+    p.add_argument('--browser-module',type=Path,help='exact bounded browser module; forwards the original lower status without changing it')
     p.add_argument('--boot-display-module',type=Path,help='exact owned-frame fatal-error display; no automatic return or storage writes')
     p.add_argument('--compiler',type=Path,default=Path('arm-none-eabi-gcc'));a=p.parse_args()
     sm,_,ss=load_save(a.save_module);raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24')
@@ -215,6 +228,9 @@ def main():
     if a.nest_module:
         from build_si34_nest import load_module as load_nest
         nm,_,ns=load_nest(a.nest_module)
+        if nm.get('boot_progress'):
+            check(a.boot_display_module and nm['boot_progress']['manifest']==pin(a.boot_display_module),
+                  'startup/Nest progress needs the same exact display module')
         check(nm['save_module']==pin(a.save_module),'Nest/startup save pairing differs')
         imports.update({n:ns[n] for n in ('pnnest_cm24_after_mount','pnnest_cm24_directory_event')})
         check(nm.get('startup_uses_logger_pause')is True,'new startup requires acknowledged logger pause')
@@ -224,6 +240,12 @@ def main():
         check(address%4==0 and any(x['flags']==5 and x['address']<=address<x['address']+x['bytes'] for x in nm['loads']),
               'Nest lacks the exact ARM one-shot Home notice setter')
         imports['pnnest_cm24_set_home_notice']=address
+    if a.browser_module:
+        from build_si34_browser import load_module as load_browser
+        bm,_,bs=load_browser(a.browser_module)
+        check(a.nest_module and bm['save_module']==pin(a.save_module) and bm['nest_module']==pin(a.nest_module),
+              'browser/startup dependencies differ')
+        imports['pnbc_cm24_directory_event']=bs['pnbc_cm24_directory_event']
     cmd=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-mthumb'if a.nest_module else'-marm','-mthumb-interwork','-ffreestanding','-fno-builtin',
          '-fno-stack-protector','-fno-pic','-fno-pie','-fno-lto','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
          '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
@@ -231,6 +253,7 @@ def main():
          '-Wl,-T,'+str(saved/'src/save_service/cm24_boot_recover.ld')]
     if a.nest_module:cmd+=['-DPN_NEST_RUNTIME','-I'+str(saved/'src/nest')]
     if a.boot_display_module:cmd+=['-DPN_BOOT_ERROR_DISPLAY']
+    if a.browser_module:cmd+=['-DPN_BROWSER_RUNTIME']
     if a.nest_module and nm.get('native_capacity_preflight'):cmd+=['-DPN_NEST_CAPACITY']
     cmd+=['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]
     walker=None;walk_command=None
@@ -260,6 +283,7 @@ def main():
         uncertain_error_stops_before_ready=True,physical_execution_allowed=False,whole_system_qualified=False,
         native_error_UI_implemented=bool(a.boot_display_module))
     if a.boot_display_module:report['boot_display_module']=pin(a.boot_display_module)
+    if a.browser_module:report['browser_module']=pin(a.browser_module)
     if a.nest_module:
         report['nest_module']=pin(a.nest_module)
         report.update(nest_post_documents=True,walker_instruction_set='Thumb-1 ARM926 interworking',

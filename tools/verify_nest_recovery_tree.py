@@ -37,7 +37,7 @@ def tree_hash(fs,direction):
     walk(TOP);return h.digest()
 
 class Recovery(Fixture):
-    def __init__(self,module,direction,case):
+    def __init__(self,module,direction,case,queue_route=1):
         super().__init__(module);self.direction=direction;self.case=case
         full={TOP:None,TOP+'/empty':None,TOP+'/inner space':None,
               TOP+'/inner space/中文.tns':PAYLOAD,TOP+'/old.tns':b'older'}
@@ -66,8 +66,13 @@ class Recovery(Fixture):
             if case in('cleanup_missing','cleanup_file_missing'):target={}
         self.host=source if direction==1 else target
         guest_relative=target if direction==1 else source
-        self.guest={'/documents':None,'/documents/nest':None}
-        prefix='/documents/'if direction==1 else'/documents/nest/'
+        self.routed=bool(self.m.get('fixed_queue_routes'));self.route=0;self.expected_route=queue_route
+        assert queue_route==1 or(self.routed and direction==2)
+        self.queue='/documents/phoeNirvana/nest'if self.routed and queue_route==1 else'/documents/nest'
+        self.guest={'/documents':None,self.queue:None}
+        if self.routed:
+            self.guest['/documents/phoeNirvana']=None;self.guest['/documents/phoeNirvana/nest']=None
+        prefix='/documents/'if direction==1 else self.queue+'/'
         self.guest.update({prefix+k:v for k,v in guest_relative.items()})
         self.source_initial=dict(source);self.target_initial=dict(target)
         self.fds={};self.nextfd=3;self.iterator=None;self.callback=None
@@ -134,12 +139,14 @@ class Recovery(Fixture):
             name='.pnnest-'+str(self.direction)+'-'+'a'*64+'-3.jrn'
             self.u.mem_write(q+24,name.encode()+b'\0');self.put(q+284,1);self.put(q+288,544);self.put(q+292,1);self.put(q+296,0)
         elif op==1:
+            if self.routed and self.direction==2:assert self.route==self.expected_route
             rows=children(self.host,path)
             if index>=len(rows):self.put(q+296,ABSENT);return
             name,value=rows[index];full=(path+'/'if path else'')+name
             self.u.mem_write(q+24,full.encode()+b'\0');self.put(q+284,index+1)
             self.put(q+288,0 if value is None else len(value));self.put(q+292,2 if value is None else 1);self.put(q+296,0)
         elif op==2:
+            if self.routed and self.direction==2:assert self.route==self.expected_route
             assert path in self.host and self.host[path]is not None,(path,list(self.host))
             value=self.host[path];assert len(value)==expected
             data=value[offset:offset+size];self.u.mem_write(q+300,data);self.put(q+280,len(data));self.put(q+296,0)
@@ -159,8 +166,17 @@ class Recovery(Fixture):
         op,sequence,offset,size,total=struct.unpack('<5I',self.u.mem_read(q,20));name=self.string(q+20)
         data=bytes(self.u.mem_read(q+276,1024));self.events.append('op'+str(op));self.counts[op]=self.counts.get(op,0)+1
         self.reply(q)
+        if op==38:
+            assert self.routed and offset in(0,1,2)and not name and not size and not total
+            self.route=offset;self.put(q+1316,offset);return
+        if op==39:
+            assert self.routed and self.direction==2 and self.route==0 and name==TOP
+            assert self.expected_route in(0,2)and not size and not total
+            if self.expected_route==0:self.reply(q,PENDING,8);self.put(q+1316,self.phase)
+            return
         if op==36:
             assert self.cleanup and name.startswith('.pnnest-')and offset==self.direction
+            if self.routed and self.direction==2 and self.route!=self.expected_route:return
             if self.direction==2 and TOP not in self.host:self.reply(q,CONFLICT);return
             self.reply(q,PENDING,8);self.put(q+8,self.record_kind);self.put(q+12,self.oldentries)
             self.put(q+16,self.oldbytes);self.put(q+1316,self.phase);self.u.mem_write(q+276,self.expected)
@@ -299,16 +315,92 @@ class Recovery(Fixture):
                 self.deleted.append(path);del self.guest[path];self.ret();return
         if pc==(s['storage_stop']&~1):raise AssertionError('unexpected terminal')
 
+class Transfer(Recovery):
+    """Fresh flat transfers with explicit resident publication-receipt fixtures."""
+    def __init__(self,module,case):
+        super().__init__(module,2,case)
+        assert self.routed
+        self.host={'keep.tns':b'UNCHANGED'}
+        self.guest={'/documents':None,'/documents/keep.tns':b'UNCHANGED',
+            '/documents/phoeNirvana':None,'/documents/phoeNirvana/nest':None,'/documents/nest':None,
+            '/documents/phoeNirvana/nest/中文 file.tns':PAYLOAD}
+        if case=='mixed':
+            self.guest['/documents/phoeNirvana/nest/empty.tns']=b''
+            self.guest['/documents/nest/old queue.tns']=b'legacy source'
+        if case=='cross_queue_conflict':self.guest['/documents/nest/中文 file.tns']=b'other source'
+        self.initial_guest=dict(self.guest);self.published=False;self.file=None;self.sequence=0;self.routes=[]
+        self.put(self.s['recovery_request'],0)
+
+    def gateway_destination(self,q):
+        op,sequence,offset,size,total=struct.unpack('<5I',self.u.mem_read(q,20));name=self.string(q+20)
+        assert sequence>self.sequence;self.sequence=sequence
+        self.counts[op]=self.counts.get(op,0)+1;self.reply(q)
+        if op==38:
+            assert offset in(0,1,2)and not name and not size and not total
+            self.route=offset;self.put(q+1316,offset);return
+        if op==39:
+            assert self.route==0 and name in('old queue.tns','中文 file.tns')
+            return
+        assert self.route in(1,2),'fresh transfer attempted legacy queue destination'
+        if op==1:
+            if name in self.host:self.reply(q,CONFLICT);return
+            self.file=name;self.file_bytes=total;self.resident_written=bytearray();self.published=False
+            self.authorized=False;self.routes.append((self.route,name));self.reply(q,0,1);return
+        if op==2:
+            assert self.file and offset==len(self.resident_written)
+            self.resident_written+=bytes(self.u.mem_read(q+276,size));self.reply(q,0,1);return
+        if op==3:
+            assert self.file and len(self.resident_written)==self.file_bytes
+            if self.published:
+                assert self.host[self.file]==bytes(self.resident_written)
+                self.authorized=self.case!='no_delete_receipt';self.reply(q,0,5,int(self.authorized))
+            else:self.reply(q,0,3)
+            return
+        if op==4:
+            assert self.file not in self.host
+            self.host[self.file]=bytes(self.resident_written);self.published=True;self.reply(q,0,4);return
+        if op==12:
+            root='/documents/phoeNirvana/nest'if self.route==1 else'/documents/nest'
+            assert self.authorized and root+'/'+self.file not in self.guest
+            self.finished=True;self.file=None;return
+        raise AssertionError(('fresh resident op',op))
+
+def fresh_transfers(module):
+    rows=[]
+    for case in('mixed','cross_queue_conflict','no_delete_receipt'):
+        f=Transfer(module,case);result=f.call_run()
+        assert f.host['keep.tns']==b'UNCHANGED'and f.guest['/documents/keep.tns']==b'UNCHANGED'
+        assert f.host['中文 file.tns']==PAYLOAD and not f.fds
+        if case=='mixed':
+            assert result==0 and len(f.deleted)==3
+            assert not children(f.guest,'/documents/phoeNirvana/nest')and not children(f.guest,'/documents/nest')
+            assert f.routes==[(1,'empty.tns'),(1,'中文 file.tns'),(2,'old queue.tns')]
+            assert f.host['old queue.tns']==b'legacy source'and f.host['empty.tns']==b''
+        elif case=='cross_queue_conflict':
+            assert result==0 and len(f.deleted)==1 and f.guest['/documents/nest/中文 file.tns']==b'other source'
+            assert not children(f.guest,'/documents/phoeNirvana/nest')
+        else:assert result==-6105 and not f.deleted and f.guest==f.initial_guest
+        rows.append(dict(case=case,result=result,passed=True,source_deletions=len(f.deleted),
+            published_routes=f.routes,old_source_conflict_preserved=case=='cross_queue_conflict',
+            resident_receipts_and_original_file_APIs_are_fixtures=True))
+    return rows
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--module',required=True,type=Path);p.add_argument('--output',required=True,type=Path)
-    p.add_argument('--case');p.add_argument('--direction',type=int,choices=(1,2));a=p.parse_args();rows=[]
+    p.add_argument('--case');p.add_argument('--direction',type=int,choices=(1,2))
+    p.add_argument('--queue-route',type=int,choices=(0,1,2),default=1);a=p.parse_args();rows=[]
+    if a.case=='fresh_transfers':
+        rows=fresh_transfers(a.module)
+        out=dict(schema='nest-fresh-routes-component/1',passed=True,module=pin(a.module),tool=pin(Path(__file__)),
+            cases=rows,native_storage_or_whole_UI_qualified=False)
+        a.output.write_text(json.dumps(out,indent=2)+'\n');print(json.dumps(dict(passed=True,cases=len(rows),output=str(a.output))));return
     cases=('subset','phase4_subset','empty_subset','target_extra','target_missing','target_changed','source_extra',
            'source_changed','no_confirmation','low_power','commit_failure','early1','early2','phase3_missing',
            'recopy_low_space','recopy_commit_failure','cleanup_tree','cleanup_file','cleanup_changed','cleanup_file_changed',
            'cleanup_missing','cleanup_file_missing','cleanup_no_confirmation','cleanup_commit_failure','cleanup_phase2')
     for direction in((a.direction,)if a.direction else(1,2)):
         for case in((a.case,)if a.case else cases):
-            f=Recovery(a.module,direction,case)
+            f=Recovery(a.module,direction,case,a.queue_route)
             try:
                 result=f.call_run();success=case in('subset','phase4_subset','empty_subset','early1','early2','cleanup_tree','cleanup_file')
                 assert f.finished==success,(result,f.events,f.deleted)
@@ -321,7 +413,7 @@ def main():
                 failed=dict(schema='nest-recovery-tree-component/1',passed=False,module=pin(a.module),direction=direction,
                     case=case,error=str(e),events=f.events,deleted=f.deleted,pc=hex(f.u.reg_read(ar.UC_ARM_REG_PC)))
                 a.output.write_text(json.dumps(failed,indent=2)+'\n');raise
-            rows.append(dict(direction=direction,case=case,result=result,passed=True,new_authorizations=f.new_authorizations,
+            rows.append(dict(direction=direction,queue_route=a.queue_route,case=case,result=result,passed=True,new_authorizations=f.new_authorizations,
               deletions=len(f.deleted),source_reads=len(f.source_reads),target_reads=len(f.target_reads),gateway_operations=f.counts))
     out=dict(schema='nest-recovery-tree-component/1',passed=True,module=pin(a.module),tool=pin(Path(__file__)),cases=rows,
       scope=__doc__,native_storage_or_whole_UI_qualified=False)

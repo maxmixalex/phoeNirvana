@@ -5,14 +5,21 @@
 #include "pn_nest_journal31.h"
 static struct pnnj31 journal;
 struct item {unsigned present,bytes;unsigned char data[545];};
-static struct item files[20];
+static struct item files[80];
+static char keys[4][256];
 struct handle {unsigned live,index,pos,written;};
 static struct handle handles[16];
 static unsigned writes,commits,unlinks,barriers,opens,closes;
 static int lost,bad_commit,bad_remove,attribute_error,source_removed,bad_barrier;
 static const uint8_t uuid[16]={1,2,3},stamp[16]={17,5,9},hash[32]={34,66,99};
 static int lease(void*o,uint32_t e){(void)o;return lost||e!=17;}
-static unsigned index_of(const char*p){size_t n=strlen(p);assert(n>5&&!strcmp(p+n-4,".jrn"));char c=p[n-5];unsigned i=(unsigned)(c>='a'?c-'a'+4:c-'0');assert(i<20);return i;}
+static unsigned index_of(const char*p){size_t n=strlen(p);assert(n>5&&!strcmp(p+n-4,".jrn"));char c=p[n-5];unsigned i=(unsigned)(c>='a'?c-'a'+4:c-'0');assert(i<20);
+ for(unsigned bank=0;bank<4;bank++){
+  if(!keys[bank][0]){memcpy(keys[bank],p,n-5);keys[bank][n-5]=0;}
+  if(strlen(keys[bank])==n-5&&!memcmp(keys[bank],p,n-5))return bank*20+i;
+ }
+ assert(0);return 0;
+}
 static int32_t attributes(uint8_t*a,const char*p){unsigned i=index_of(p);if(attribute_error)return -55;*a=32;return files[i].present?0:-3024;}
 static int32_t open_file(uint32_t unused,const char*p,uint32_t flags,uint32_t mode){
  assert(!unused&&mode==0x100);unsigned i=index_of(p);
@@ -88,10 +95,48 @@ int main(int argc,char**argv){assert(argc==2);bind();
  else if(!strcmp(argv[1],"discover-completed")||!strcmp(argv[1],"discover-published")||!strcmp(argv[1],"discover-wrong-name")){
   int completed=!strcmp(argv[1],"discover-completed");ready(completed?4:3);char file[81];
   const char*base=journal.base+strlen(journal.root)-5;memcpy(file,base,75);memcpy(file+75,completed?"3.jrn":"0.jrn",6);
-  if(!strcmp(argv[1],"discover-wrong-name"))file[10]=file[10]=='0'?'1':'0';
+  if(!strcmp(argv[1],"discover-wrong-name")){
+   file[10]=file[10]=='0'?'1':'0';char path[256];
+   snprintf(path,sizeof path,"%.*s%s",(int)strlen(journal.root)-5,journal.root,file);
+   files[index_of(path)]=files[0];
+  }
   bind();unsigned before=writes;int rc=pnnj31_discover(&journal,file,2);
   assert(rc==(!strcmp(argv[1],"discover-wrong-name")?PNNEST_CORRUPT:PNNEST_PENDING_DURABILITY));
   assert(!journal.active&&writes==before&&!unlinks);
+ }
+ else if(!strcmp(argv[1],"routes-separated")){
+  ready(3);uint8_t roots[32];memcpy(roots,journal.roots,32);assert(!files[0].data[28]);
+  bind();assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));
+  assert(!begin(0,8192)&&!journal.phase&&memcmp(roots,journal.roots,32));
+  assert(!begin(6,8192));assert(files[20].data[28]==1&&files[0].present);
+  assert(pnnj31_select_route(&journal,2,"A:\\documents\\")==PNNEST_BUSY);
+  assert(pnnj31_cancel(&journal)==PNNEST_PENDING_DURABILITY);
+  assert(!pnnj31_select_route(&journal,2,"A:\\documents\\")&&!journal.phase&&!journal.direction);
+  assert(!begin(7,8192)&&files[40].data[28]==2);
+  bind();assert(begin(0,8192)==PNNEST_PENDING_DURABILITY&&journal.phase==3&&!journal.active);
+  assert(!memcmp(roots,journal.roots,32)&&!unlinks);
+ }
+ else if(!strcmp(argv[1],"route-recovery-proof")){
+  assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));ready(3);
+  char file[81];const char*base=journal.base+strlen(journal.root)-5;memcpy(file,base,75);memcpy(file+75,"0.jrn",6);
+  bind();assert(!pnnj31_discover(&journal,file,2)&&!journal.phase&&!journal.active);
+  assert(!pnnj31_select_route(&journal,2,"A:\\documents\\"));assert(!pnnj31_discover(&journal,file,2));
+  assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));
+  assert(pnnj31_discover(&journal,file,2)==PNNEST_PENDING_DURABILITY&&journal.phase==3&&!journal.active);
+  assert(pnnj31_finish(&journal)==PNNEST_INVALID&&!unlinks);
+  assert(!pnnj31_select_route(&journal,2,"A:\\documents\\"));
+  assert(pnnj31_adopt(&journal,hash,stamp)==PNNEST_INVALID&&!journal.active&&!unlinks);
+  assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));
+  assert(begin(0,8192)==PNNEST_PENDING_DURABILITY&&!journal.active);
+  assert(!pnnj31_adopt(&journal,hash,stamp)&&journal.active);
+  source_removed=1;assert(!pnnj31_phase(&journal,4,hash)&&!pnnj31_finish(&journal));
+ }
+ else if(!strcmp(argv[1],"route-invalid")){
+  assert(pnnj31_select_route(&journal,3,"A:\\documents\\")==PNNEST_INVALID);
+  assert(pnnj31_select_route(&journal,1,"bad")==PNNEST_INVALID);
+  journal.reader=0;assert(pnnj31_select_route(&journal,1,"A:\\documents\\")==PNNEST_BUSY);
+  journal.reader=-1;lost=1;assert(pnnj31_select_route(&journal,1,"A:\\documents\\")==PNNEST_BUSY);
+  assert(!writes&&!unlinks&&!journal.route);
  }
  else return 2;
  puts("ok");return 0;

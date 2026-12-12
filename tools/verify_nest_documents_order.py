@@ -244,7 +244,10 @@ def home_notice_fixtures(nest_module):
     from build_si34_nest import load_module as load_nest
     nm,blob,s=load_nest(nest_module);rows=[]
     assert nm['home_notice_patch'] and 'pnnest_cm24_home_ready' in s
-    for name in ('english','chinese','no_notice','active_transfer','active_lease','reentrant','large_counts'):
+    names=('english','chinese','no_notice','active_transfer','active_lease','reentrant','large_counts')
+    if nm.get('quiet_success_ui'):names+=('successful_transfer',)
+    if nm.get('fixed_queue_routes'):names+=('legacy_with_conflict',)
+    for name in names:
         u=uc.Uc(uc.UC_ARCH_ARM,uc.UC_MODE_ARM);u.ctl_set_cpu_model(ar.UC_CPU_ARM_926)
         u.mem_map(BASE,0x2000000);u.mem_map(0x18000000,0x10000);u.mem_map(STOP,4096)
         u.mem_write(nm['module_start'],blob);events=[];bodies=[];modal_return=[None]
@@ -256,6 +259,8 @@ def home_notice_fixtures(nest_module):
             b=bytes(u.mem_read(a,384));end=next(i for i in range(0,384,2) if b[i:i+2]==b'\0\0')
             return b[:end].decode('utf-16le')
         put(report+44,int(name!='no_notice'));put(report+12,1);put(report+24,1)
+        if name=='successful_transfer':put(report+24,0);put(report+80,1)
+        if name=='legacy_with_conflict':put(s['legacy_completed'],1);put(report+20,1)
         if name=='active_transfer':put(report,1)
         if name=='active_lease':put(s['active_lease'],0x18000200)
         if name=='large_counts':
@@ -265,6 +270,10 @@ def home_notice_fixtures(nest_module):
             cpu.reg_write(ar.UC_ARM_REG_PC,cpu.reg_read(ar.UC_ARM_REG_LR))
         def hook(cpu,pc,size,unused):
             if pc==0x1002e0a0:events.append('original_first_UI');ret(cpu);return
+            if pc==0x100ad878:
+                assert events[-1]=='original_first_UI'
+                assert cpu.reg_read(ar.UC_ARM_REG_R0)==6 and cpu.reg_read(ar.UC_ARM_REG_R1)==2
+                events.append('connector_info_off');ret(cpu);return
             if pc==0x10061c3c:events.append('language');ret(cpu,language);return
             if pc==0x10041648:
                 assert events[0]=='original_first_UI' and not word(report+44)
@@ -286,15 +295,18 @@ def home_notice_fixtures(nest_module):
             u.emu_start(s['pnnest_cm24_home_ready'],STOP,count=100000,timeout=3000000)
             assert u.reg_read(ar.UC_ARM_REG_PC)==STOP and u.reg_read(ar.UC_ARM_REG_SP)==STACK
             assert all(u.reg_read(getattr(ar,'UC_ARM_REG_R'+str(i)))==0x5c000000+i for i in range(4,12))
-        call();suppressed=name in ('no_notice','active_transfer','active_lease')
+        call();suppressed=name in ('no_notice','active_transfer','active_lease','successful_transfer')
         assert len(bodies)==int(not suppressed)
         if name in ('active_transfer','active_lease'):
             assert word(report+44)==1;put(report,0);put(s['active_lease'],0)
         call()
-        assert len(bodies)==int(name!='no_notice') and not word(report+44)
+        assert len(bodies)==int(name not in ('no_notice','successful_transfer')) and not word(report+44)
         if bodies:
             prefix=('已移交 ' if name=='chinese' else 'Moved ')if nm.get('session_durability_consumer')else(
                 '源文件和未完成队列已保留。' if name=='chinese' else 'Source files and pending queues are kept.')
+            if nm.get('quiet_success_ui'):
+                prefix='A name is already in use'if name=='large_counts'else'传输未完成。'if name=='chinese'else'Transfer is incomplete.'
+            if name=='legacy_with_conflict':prefix='A legacy transfer finished.'
             assert bodies[0].startswith(prefix)
             assert len(bodies[0])<=191
         rows.append(dict(name=name,events=events,modal_count=len(bodies),body=bodies[0] if bodies else None,

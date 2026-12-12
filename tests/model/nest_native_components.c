@@ -155,11 +155,11 @@ static void inbound_tests(void) {
         assert(!compared.faulted&&!fd_live&&!unlinks&&writes==previous_writes);
     }
 }
-static uint32_t setup_kind[2],setup_stats,setup_mkdirs,setup_syncs;
+static uint32_t setup_kind[3],setup_stats,setup_mkdirs,setup_syncs;
 static int setup_error,setup_bad_return,setup_fail_make,setup_fail_sync;
-static const char *const setup_paths[]={"/native-user-docs","/native-user-docs/nest"};
+static const char *const setup_paths[]={"/native-user-docs","/native-user-docs/phoeNirvana","/native-user-docs/phoeNirvana/nest"};
 static unsigned setup_index(const char *path) {
-    for(unsigned i=0;i<2;i++)if(!strcmp(path,setup_paths[i]))return i;
+    for(unsigned i=0;i<3;i++)if(!strcmp(path,setup_paths[i]))return i;
     assert(0);return 0;
 }
 static int setup_read_kind(void *unused,const char *path,uint32_t *kind) {
@@ -177,7 +177,7 @@ static int setup_make(void *unused,const char *path) {
 }
 static int setup_sync(void *unused){(void)unused;assert(!busy);++setup_syncs;return setup_fail_sync?PNNEST_IO:0;}
 static void setup_init(void) {
-    init(0);setup_kind[0]=0x4000;setup_kind[1]=0;
+    init(0);setup_kind[0]=0x4000;setup_kind[1]=setup_kind[2]=0;
     setup_stats=setup_mkdirs=setup_syncs=0;setup_error=setup_bad_return=setup_fail_make=setup_fail_sync=0;
 }
 static int setup_call(char *path,uint32_t *created) {
@@ -189,16 +189,17 @@ static int choice_result,choice_calls;
 static int choose_return(void *unused){(void)unused;++choice_calls;return choice_result;}
 static void setup_and_return_tests(void) {
     char path[256];uint32_t created,ready;
-    assert(!pnnest_cm24_queue_path("/",path)&&!strcmp(path,"/nest"));
-    assert(!pnnest_cm24_queue_path("/中文 Notes/",path)&&!strcmp(path,"/中文 Notes/nest"));
+    assert(!pnnest_cm24_queue_path("/",path)&&!strcmp(path,"/phoeNirvana/nest"));
+    assert(!pnnest_cm24_queue_path("/中文 Notes/",path)&&!strcmp(path,"/中文 Notes/phoeNirvana/nest"));
+    assert(!pnnest_cm24_legacy_queue_path("/中文 Notes/",path)&&!strcmp(path,"/中文 Notes/nest"));
     assert(pnnest_cm24_queue_path("/docs/../other",path)==PNNEST_INVALID);
     assert(pnnest_cm24_queue_path("A:\\documents",path)==PNNEST_INVALID);
     setup_init();assert(!setup_call(path,&created));unsigned boundaries=lease_calls;
-    assert(created==1&&setup_mkdirs==1&&setup_syncs==1&&!strcmp(path,setup_paths[1]));
+    assert(created==2&&setup_mkdirs==2&&setup_syncs==2&&!strcmp(path,setup_paths[2]));
     setup_mkdirs=setup_syncs=poll_calls=0;low_battery=1;
     assert(!setup_call(path,&created)&&!created&&!setup_mkdirs&&!setup_syncs&&!poll_calls);
-    for(unsigned kind=0;kind<2;kind++) {
-        setup_init();setup_kind[1]=0x4000;setup_kind[kind]=0x8000;
+    for(unsigned kind=0;kind<3;kind++) {
+        setup_init();setup_kind[1]=setup_kind[2]=0x4000;setup_kind[kind]=0x8000;
         assert(setup_call(path,&created)==PNNEST_CONFLICT&&!setup_mkdirs&&!setup_syncs);
     }
     for(unsigned code=0;code<3;code++) {
@@ -209,6 +210,8 @@ static void setup_and_return_tests(void) {
     assert(setup_call(path,&created)==PNNEST_LOW_BATTERY&&!setup_mkdirs&&!setup_syncs);
     setup_init();setup_fail_make=1;
     assert(setup_call(path,&created)==PNNEST_IO&&!created&&!setup_kind[1]);
+    setup_init();setup_fail_make=2;
+    assert(setup_call(path,&created)==PNNEST_IO&&created==1&&setup_kind[1]==0x4000&&!setup_kind[2]&&setup_syncs==1);
     setup_init();setup_fail_sync=1;
     assert(setup_call(path,&created)==PNNEST_IO&&created==1&&setup_kind[1]==0x4000);
     for(unsigned cut=1;cut<=boundaries;cut++) {

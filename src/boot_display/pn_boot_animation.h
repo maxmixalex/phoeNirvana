@@ -10,7 +10,7 @@
 #define PNBA_BAR_Y 120u
 #define PNBA_BAR_WIDTH 160u
 #define PNBA_BAR_HEIGHT 7u
-#define PNBA_FRAME_TICKS 1638u /* Our approximately 50 ms cadence at 32768 Hz. */
+#define PNBA_FRAME_TICKS 1638u /* Project cadence; native OS scheduling is not inferred from LDF. */
 #define PNBA_FRAMES 44u
 #define PNBA_OWNER_LAUNCHER 1u
 #define PNBA_OWNER_DECODER 2u
@@ -32,6 +32,11 @@ int pnba_step(struct pnba_state *, uint32_t owner, uint32_t tick,
               uint32_t stage, uint32_t done, uint32_t total);
 int pnba_error(struct pnba_state *, uint32_t owner, uint32_t error);
 void pnba_release(struct pnba_state *, uint32_t owner);
+/* Advance a bounded animation clock by all elapsed whole frames and retain
+ * its fractional ticks. The 16-bit down-counter must be sampled at intervals
+ * shorter than its two-second wrap; no software clock can recover missed wraps.
+ * The caller keeps frame in [0, PNBA_FRAMES), and owns both state words. */
+unsigned pnba_advance(uint32_t *last_tick, uint32_t *frame, uint32_t tick);
 /* Shared row-local renderer for verified display owners. The caller must
  * validate its framebuffer extent, stride and format before calling, and
  * owns cache synchronization. Sequence is reduced to our 44-frame cycle. */

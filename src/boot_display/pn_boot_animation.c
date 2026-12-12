@@ -40,8 +40,8 @@ static const uint8_t glyphs[][5] = {
     {0x7f,0x02,0x04,0x08,0x7f}  /* N */
 };
 
-/* The two callers have quotient at most128: frame*128/43 and a masked
- * 16-bit elapsed count/1638. Eight fixed steps avoid an external div helper. */
+/* Callers have quotient at most255. Eight fixed steps avoid an external
+ * division helper in the small nonrelocating native display module. */
 static unsigned small_quotient(uint32_t value,uint32_t divisor) {
     unsigned quotient=0;
     for(unsigned bit=128u;bit;bit>>=1) {
@@ -51,21 +51,17 @@ static unsigned small_quotient(uint32_t value,uint32_t divisor) {
     return quotient;
 }
 
-/* Exact floor(done*160/total) for done<=total, without a 64-bit division
- * helper in the small nonrelocating ARM PRG. Keep remainder<total after
- * each multiply/add; subtraction comparisons avoid intermediate overflow. */
-static unsigned progress_width(uint32_t done,uint32_t total) {
-    uint32_t quotient=0,remainder=0;
-    for (unsigned bit=128u;bit;bit>>=1) {
-        quotient<<=1;
-        if (remainder>=total-remainder) {remainder-=total-remainder;++quotient;}
-        else remainder+=remainder;
-        if (PNBA_BAR_WIDTH&bit) {
-            if (remainder>=total-done) {remainder-=total-done;++quotient;}
-            else remainder+=done;
-        }
+unsigned pnba_advance(uint32_t *last_tick,uint32_t *frame,uint32_t tick) {
+    unsigned elapsed=(*last_tick-tick)&0xffffu;
+    unsigned frames=small_quotient(elapsed,PNBA_FRAME_TICKS);
+    if (frames) {
+        /* Consume only complete intervals. Resetting last_tick to tick would
+         * slow the animation whenever callbacks arrive between frame edges. */
+        *last_tick=(*last_tick-frames*PNBA_FRAME_TICKS)&0xffffu;
+        *frame+=frames; /* at most43+40, since elapsed is 16 bits. */
+        if (*frame>=PNBA_FRAMES) *frame-=PNBA_FRAMES;
     }
-    return quotient;
+    return frames;
 }
 
 static uint16_t color(uint32_t format, uint16_t rgb) {
@@ -88,31 +84,37 @@ void pnba_pulse(volatile uint16_t *pixels, uint32_t stride, uint32_t format,
      * helper, extra framebuffer or retained animation state is needed. */
     for (uint32_t divisor=PNBA_FRAMES<<26; divisor>=PNBA_FRAMES; divisor>>=1)
         if (sequence>=divisor) sequence-=divisor;
-    unsigned position=small_quotient(sequence*128u,PNBA_FRAMES-1u);
+    /* Independent procedural artwork: a thin rounded rail and a blue glow
+     * that grows, crosses it, contracts, then returns in the other direction.
+     * These shapes use no proprietary bitmap or per-pixel reference table.
+     * The 44-frame trajectory follows the native reference's bidirectional
+     * motion; the project's timer period remains independently specified. */
+    unsigned reverse=sequence>=PNBA_FRAMES/2u;
+    if (reverse) sequence-=PNBA_FRAMES/2u;
+    static const uint8_t growth[]={2,5,10,21,31,42,52};
+    unsigned edge=sequence<11u?sequence:21u-sequence;
+    unsigned width=edge<sizeof growth?growth[edge]:62u;
+    unsigned head=sequence<3u ? sequence*sequence+3u*sequence+3u :
+                  sequence<15u ? 13u+(sequence-2u)*12u : 157u;
+    unsigned tail=head-width+1u,peak=192u+(width<32u?width:32u)*2u;
     for (unsigned x=0; x<PNBA_BAR_WIDTH; ++x) {
-        uint16_t c=0;
-        if (x>=position && x<position+32u) {
-            unsigned d=x-position;
-            unsigned intensity=d<16u ? d+1u : 32u-d;
-            c=color(format,(uint16_t)(((12u+intensity*2u)<<5) | (10u+intensity)));
+        unsigned position=reverse?159u-x:x,intensity=0;
+        if (position>=tail && position<=head) {
+            unsigned t=small_quotient(((position-tail)*2u+1u)*128u,width);
+            intensity=t<192u?small_quotient(t*4u,3u):256u-((t-192u)>>2);
+            intensity=(intensity*peak)>>8;
         }
-        for (unsigned y=0; y<PNBA_BAR_HEIGHT; ++y)
+        for (unsigned y=0; y<PNBA_BAR_HEIGHT; ++y) {
+            uint16_t c=0;
+            if (y>=2u && y<=4u && x>=2u && x<=157u) {
+                unsigned v=y==3u?intensity:(intensity*236u)>>8;
+                unsigned r=5u+((6u*v)>>8),g=11u+((30u*v)>>8),b=5u+((21u*v)>>8);
+                if (y!=3u && (x==2u || x==157u)) {r>>=1;g>>=1;b>>=1;}
+                c=color(format,(uint16_t)((r<<11)|(g<<5)|b));
+            }
             pixels[(PNBA_BAR_Y+y)*stride+PNBA_BAR_X+x]=c;
-    }
-}
-static void bar(struct pnba_state *s, unsigned width, unsigned indeterminate) {
-    if (indeterminate) {
-        pnba_pulse(s->pixels,s->stride,s->format,s->frame);
-        ++s->updates;return;
-    }
-    uint16_t filled=color(s->format,s->error ? 0xb904u : 0x04bfu);
-    for (unsigned y=0; y<PNBA_BAR_HEIGHT; ++y) {
-        for (unsigned x=0; x<PNBA_BAR_WIDTH; ++x) {
-            s->pixels[(PNBA_BAR_Y+y)*s->stride+PNBA_BAR_X+x]=
-                (s->error || x<width) ? filled : 0;
         }
     }
-    ++s->updates;
 }
 int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
                uint32_t stride, uint32_t format, uint32_t owner, uint32_t tick) {
@@ -128,6 +130,7 @@ int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
     unsigned x=0,y=0;
     for (unsigned i=0; i<sizeof(pn_logo_runs); ++i) {
         unsigned token=pn_logo_runs[i],count=(token&15u)+1u;
+        if (count==16u) count+=pn_logo_runs[++i];
         uint16_t shade=pn_logo_gray[token>>4]; /* Neutral in RGB and BGR565. */
         while (count--) {
             if (y>=PNBA_LOGO_HEIGHT) return 0;
@@ -142,17 +145,13 @@ int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
 int pnba_step(struct pnba_state *s, uint32_t owner, uint32_t tick,
               uint32_t stage, uint32_t done, uint32_t total) {
     if (!s || !s->active || s->owner!=owner || s->error || (total && done>total)) return 0;
-    tick&=0xffffu;
-    unsigned elapsed=(s->last_tick-tick)&0xffffu; /* Down-counter, modulo wrap. */
-    if (s->stage==stage && elapsed<PNBA_FRAME_TICKS) return 0;
-    if (elapsed>=PNBA_FRAME_TICKS) {
-        s->frame+=small_quotient(elapsed,PNBA_FRAME_TICKS); /* at most43+40 */
-        if(s->frame>=PNBA_FRAMES)s->frame-=PNBA_FRAMES;
-    }
-    s->last_tick=tick;s->stage=stage;
-    unsigned width=0;
-    if (total) width=progress_width(done,total);
-    bar(s,width,!total);
+    unsigned advanced=pnba_advance(&s->last_tick,&s->frame,tick);
+    if (s->stage==stage && !advanced) return 0;
+    s->stage=stage;
+    /* The same loading animation spans all boot phases. A hash/decode byte
+     * count describes just one stage, not the progress of the whole boot. */
+    pnba_pulse(s->pixels,s->stride,s->format,s->frame);
+    ++s->updates;
     return 1;
 }
 static void stop_text(struct pnba_state *s,const char *text,unsigned x,unsigned y) {

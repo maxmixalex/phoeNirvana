@@ -59,13 +59,25 @@ def runtime_layout(path, *, source_relocation=None):
     require(identity==bytes.fromhex(binding['storage']['uuid'])+struct.pack('<II',1,8192),
             'resident identity does not match template storage')
     nest=r.get('nest_gateway') is True
+    browser_rows=[row for row in r.get('native_modules',[]) if row.get('id')=='native-bounded-browser-cm24-v1']
+    browser=bool(browser_rows)
+    require(len(browser_rows)<=1 and browser==(r['resident_reservation_kib']==1868),
+            'browser capacity binding needs its exact1868 module/layout')
+    if browser:
+        from build_si34_browser import verify_module as verify_browser
+        require(nest and len(r['native_modules'])==12 and r['native_modules'][10]['id']=='native-nest-cm24-v1' and
+                r['native_modules'][11]==browser_rows[0] and r['reserved_end']==0x1170f000,
+                'browser must follow the unchanged Nest module and capsule banks')
+        require(verify_browser(browser_rows[0],image,0x1170b000,0x1170f000)==r['reserved_end'],
+                'browser capacity extension bytes differ')
     if nest:
-        from si34_nest_layout import verify_mapping,PRIMARY_START,RESERVATION_KIB
-        require(r['resident_reservation_kib']==RESERVATION_KIB,
+        from si34_nest_layout import verify_mapping,PRIMARY_START,RESERVATION_KIB,OVERFLOW_END
+        require(r['resident_reservation_kib']==(1868 if browser else RESERVATION_KIB) and
+                r['reserved_end']==(0x1170f000 if browser else OVERFLOW_END),
                 'Nest capacity binding needs the exact owned reservation')
-        verify_mapping(r['physical_pages'],r['capsule_page_banks'],PRIMARY_START,r['reserved_end'])
+        verify_mapping(r['physical_pages'],r['capsule_page_banks'],PRIMARY_START,OVERFLOW_END)
     from si34_capacity_spans import check_capacity_spans
-    check_capacity_spans(offsets,identity_offset,len(image),nest)
+    check_capacity_spans(offsets,identity_offset,len(image),nest,browser)
     # This contract binds configuration to the decompressed image. The
     # Launcher builder separately verifies the complete paired PNCZ stream,
     # including a bounded decode and its hash. Re-encoding here would add no

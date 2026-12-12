@@ -22,7 +22,8 @@ CM_POWER_EVIDENCE = {
 CM_POWER_TUPLES = tuple(CM_POWER_EVIDENCE)
 CM_NEST_TUPLE = 'cm-cas-si34-standard8192-power1852-nest-offline-r1'
 CM_NEST_PROTOCOL3_TUPLE = 'cm-cas-si34-standard8192-power1852-nest-protocol3-offline-r1'
-CM_NEST_TUPLES = (CM_NEST_TUPLE, CM_NEST_PROTOCOL3_TUPLE)
+CM_BROWSER_TUPLE = 'cm-cas-si34-standard8192-power1868-browser-offline-r1'
+CM_NEST_TUPLES = (CM_NEST_TUPLE, CM_NEST_PROTOCOL3_TUPLE, CM_BROWSER_TUPLE)
 FIXED_SECTORS = (8192, 16384, 24576, 32768)
 STANDARD8192 = dict(format=3, transaction_protocol=1, sector_bytes=2048,
     sectors=8192, file_bytes=16799744, outer_sectors=59008,
@@ -112,6 +113,18 @@ def verify_binding(path, *, source_relocation=None):
     """
     manifest = pin(path)
     record = json.loads(Path(path).read_text())
+    if record.get('schema') == 'si34-offline-retained-capacity-binding/1':
+        require(source_relocation is None,'retained capacity uses its immutable native family')
+        from .retained_capacity import verify_retained_capacity
+        verified=verify_retained_capacity(record)
+        require(pin(path)==manifest,'retained capacity manifest changed')
+        return dict(manifest=manifest,inputs=record['inputs'],**verified)
+    if record.get('schema') == 'si34-offline-retained-storage-binding/1':
+        require(source_relocation is None,'retained binding uses its explicit immutable baseline inputs')
+        from .retained_storage import verify_retained
+        verified=verify_retained(record)
+        require(pin(path)==manifest,'retained storage manifest changed')
+        return dict(manifest=manifest,inputs=record['inputs'],**verified)
     if source_relocation is not None:
         sys.path.insert(0,str(ROOT/'tools'))
         from si34_capacity_binding_relocation import CapacitySourceRelocation
@@ -404,8 +417,9 @@ def runtime_binding(platform, runtime):
     if platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,*CM_NEST_TUPLES):
         # A structurally valid earlier adapter cannot borrow a later adapter's
         # component evidence. The catalog has already checked these exact bytes.
-        generation = CM_POWER_EVIDENCE[CM_POWER_WAKE_TUPLE if platform['qualified_tuple_id'] in CM_NEST_TUPLES
-                                       else platform['qualified_tuple_id']]
+        generation = ('20261212/product1868' if platform['qualified_tuple_id']==CM_BROWSER_TUPLE else
+                      CM_POWER_EVIDENCE[CM_POWER_WAKE_TUPLE if platform['qualified_tuple_id'] in CM_NEST_TUPLES
+                                       else platform['qualified_tuple_id']])
         evidence_path=ROOT/f'evidence/si34-cm-power-functional/{generation}/MODULE.json'
         evidence=[p for p in platform.get('evidence_files',[]) if Path(p['path'])==evidence_path]
         modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-cm-power-adapter-v1']
@@ -415,11 +429,14 @@ def runtime_binding(platform, runtime):
         require(all(actual[k]==evidence[0][k] for k in ('bytes','sha256')),
                 'CM power runtime differs from the catalog component evidence')
     if platform['qualified_tuple_id'] in CM_NEST_TUPLES:
-        require(runtime.get('resident_reservation_kib')==1852 and
+        browser=platform['qualified_tuple_id']==CM_BROWSER_TUPLE
+        require(runtime.get('resident_reservation_kib')==(1868 if browser else 1852) and
                 runtime.get('nest_gateway') is True and 'nest_authority' in runtime and
                 sum(m.get('id')=='native-nest-cm24-v1' for m in runtime.get('native_modules',[]))==1,
                 'Nest tuple requires the complete explicit source-retaining runtime variant')
-        compact=platform['qualified_tuple_id']==CM_NEST_PROTOCOL3_TUPLE
+        require(sum(m.get('id')=='native-bounded-browser-cm24-v1' for m in runtime.get('native_modules',[]))==int(browser),
+                'browser module requires its separate 1868 KiB catalog layout')
+        compact=platform['qualified_tuple_id'] in (CM_NEST_PROTOCOL3_TUPLE,CM_BROWSER_TUPLE)
         heap_bytes=(764 if compact else 768)*1024
         require(runtime.get('heap',{}).get('bytes')==heap_bytes and
                 platform['layout']['resident_heap_capacity_bytes']==heap_bytes,

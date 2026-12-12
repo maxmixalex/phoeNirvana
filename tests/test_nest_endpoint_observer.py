@@ -1,10 +1,12 @@
 import importlib.util
 from pathlib import Path
 import struct
+import sys
 import unittest
 import zlib
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
 spec=importlib.util.spec_from_file_location('nest_observer',ROOT/'tools/observe_si34_nest_endpoint_v3.py')
 observer=importlib.util.module_from_spec(spec);spec.loader.exec_module(observer)
 
@@ -26,6 +28,29 @@ class NestEndpointObserver(unittest.TestCase):
         row=observer.fields(struct.pack('<20I',*words),observer.REPORT_FIELDS,('result','setup_result'))
         self.assertEqual((row['direction'],row['result'],row['setup_result']),(1,-6102,4))
         with self.assertRaises(ValueError):observer.fields(bytes(76),observer.REPORT_FIELDS)
+        extended=observer.REPORT_ABI['b9bf60a3c21d2d651a8ed3e2d9ffb0ebf31a2a3a139aed63a7061a6af999dc90']
+        row=observer.fields(struct.pack('<22I',*(words+[3,1])),extended,('result','setup_result'))
+        self.assertEqual((row['moved'],row['recovery_pending']),(3,1))
+
+    def test_browser_suffix_never_changes_the_retained_page_banks(self):
+        import copy
+        from si34_nest_layout import page_banks,page_addresses,PRIMARY_START,OVERFLOW_END
+        banks=page_banks(PRIMARY_START,388)
+        runtime=dict(native_modules=[],resident_reservation_kib=1852,reserved_end=OVERFLOW_END,
+            physical_pages=[dict(pa=a)for a in page_addresses(banks)],capsule_page_banks=banks)
+        self.assertIsNone(observer.runtime_layout(runtime))
+        row=dict(id='native-bounded-browser-cm24-v1')
+        newer=copy.deepcopy(runtime);newer.update(native_modules=[row],resident_reservation_kib=1868,
+                                                 reserved_end=OVERFLOW_END+16384)
+        self.assertEqual(observer.runtime_layout(newer),row)
+        for key,value in [('native_modules',[]),('native_modules',[row,row]),
+                          ('resident_reservation_kib',1852),('reserved_end',OVERFLOW_END+20480)]:
+            bad=copy.deepcopy(newer);bad[key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValueError):observer.runtime_layout(bad)
+        bad=copy.deepcopy(newer);bad['physical_pages'][-1]['pa']+=4096
+        with self.assertRaises(ValueError):observer.runtime_layout(bad)
+        bad=copy.deepcopy(newer);bad['capsule_page_banks'][-1]['physical_end']+=4096
+        with self.assertRaises(ValueError):observer.runtime_layout(bad)
 
     def test_canonical_roots_and_partial_setup_strings(self):
         self.assertTrue(observer.legal_root('A:\\documents\\phoeNirvana\\nest\\',True))

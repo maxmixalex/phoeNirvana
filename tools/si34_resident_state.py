@@ -60,9 +60,17 @@ def check_compact_runtime_allocation(runtime):
         if len(data) != row['bytes'] or hashlib.sha256(data).hexdigest() != row['sha256']:
             raise ValueError('compact allocation input identity differs')
         return data
-    if (runtime.get('resident_reservation_kib') != 1852 or
+    browser = [m for m in runtime.get('native_modules', [])
+               if m.get('id') == 'native-bounded-browser-cm24-v1']
+    if len(browser) > 1 or (browser and
+            (browser[0].get('physical_start') != 0x1170b000 or browser[0].get('bytes') != 16384)):
+        raise ValueError('compact allocator browser suffix differs')
+    if (runtime.get('resident_reservation_kib') != (1868 if browser else 1852) or
             runtime.get('capsule_bytes') != 388 * 4096):
-        raise ValueError('compact allocator requires unchanged 1852KiB/388-page layout')
+        raise ValueError('compact allocator requires the fixed 388-page banks and explicit suffix')
+    from si34_nest_layout import verify_mapping, OVERFLOW_END
+    verify_mapping(runtime['physical_pages'], runtime.get('capsule_page_banks'),
+                   runtime['reserved_start'] + runtime['table_bytes'], OVERFLOW_END)
     capsule = json.loads(checked(runtime['capsule']))
     layout = allocation_layout_from_elf(ELFFile(io.BytesIO(checked(capsule['initial_elf']))))
     if any(runtime.get(key) != value or capsule.get(key) != value

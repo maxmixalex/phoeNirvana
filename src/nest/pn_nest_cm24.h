@@ -74,10 +74,10 @@ int pnnest_cm24_compare_inbound(struct pnnest_cm24_copy *,const struct cm24_file
  * No publication, journal adoption, deletion or native flush occurs. */
 int pnnest_cm24_read_digest(struct pnnest_cm24_copy *,const struct cm24_file_api *,
     const struct pnnest_cm24_source *,const char *,uint32_t);
-/* Resolve the single fixed outbound queue directly beneath actual Documents.
- * This pure bounded join is shared by setup and Return; no cached cwd or
- * legacy application subdirectory is substituted. */
+/* Resolve the current queue, Documents/phoeNirvana/nest. Legacy resolution is
+ * read-only compatibility; new enqueue/setup always use the current queue. */
 int pnnest_cm24_queue_path(const char *resolved_documents,char queue[PNNEST_CM24_QUEUE_BYTES]);
+int pnnest_cm24_legacy_queue_path(const char *resolved_documents,char queue[PNNEST_CM24_QUEUE_BYTES]);
 /* Ensure only the fixed outbound queue directory below the actual
  * Documents getter. Existing directories require reads only; existing files,
  * symlinks/other types and uncertain errors are never replaced or adopted.

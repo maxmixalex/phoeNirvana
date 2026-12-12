@@ -29,7 +29,7 @@ def verify(path):
             super().code(uc,pc,size,unused)
     for label in ('owned-native','released','unknown-frame'):
         f=TerminalFixture(db,ds,Path(dm['original']['path']).read_bytes())
-        assert f.call('pnna_take',DECODER,0x92d,1)==1
+        f.display_abi=dm.get('ABI',1);assert f.take()==1
         f.control=1;f.call('pnna_lcd_dispatch',BASE+0x2000,BASE+0x1000)
         assert f.state()[0]==3
         f.uc.mem_write(bm['module_start'],bb)

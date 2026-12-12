@@ -19,6 +19,7 @@ class NativeJournal(unittest.TestCase):
                'adopt1','adopt2','adopt3','adopt4','adopt-mismatch','adopt-torn-auth','adopt-again','adopt-full',
                'inspect-tree-subset','inspect-absent','inspect-wrong-kind','inspect-corrupt','early-adopt-ready-only','completed-hole0','completed-hole1','completed-hole2',
                'completed-corrupt-slot','completed-corrupt-marker','completed-io','completed-barrier-cut',
-               'discover-completed','discover-published','discover-wrong-name'):
+               'discover-completed','discover-published','discover-wrong-name',
+               'routes-separated','route-recovery-proof','route-invalid'):
    with self.subTest(case=case):self.assertEqual(subprocess.check_output([str(self.exe),case],text=True),'ok\n')
 if __name__=='__main__':unittest.main()

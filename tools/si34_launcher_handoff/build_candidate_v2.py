@@ -18,7 +18,7 @@ from si34_launcher_manifest import (ROOT, check, read_json, pinned,
     normalized_identity, verify_runtime, verify_source_admission, file_pin, verify_payload)
 from collect_static_closure import RANGES
 from read_stock_vfs import RAW_SHA,BASE
-from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES,runtime_binding
+from phoeplatform.storage import LEGACY_TUPLE,STANDARD_TUPLE,CM_POWER_TUPLES,CM_NEST_TUPLES,CM_BROWSER_TUPLE,runtime_binding
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
                     help='verified four-capacity family using this exact common runtime/payload')
     ap.add_argument('--capacity-binding',type=Path,
                     help='one exact member container identity; requires --capacity-family')
-    ap.add_argument('--nest',action='store_true',help='matched1852 Nest runtime, native root capture and private preguest authority')
+    ap.add_argument('--nest',action='store_true',help='matched fixed Nest runtime, native root capture and private preguest authority')
     ap.add_argument('--source-mapping',type=Path,
                     help='explicit historical capacity/seed source map; does not replace audit admission')
     a=ap.parse_args();audit=read_json(a.audit)
@@ -59,9 +59,25 @@ def main():
     display_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-boot-display-cm24-v1']
     check(len(display_modules)<=1,'duplicate native boot-display owner')
     decoder_display=bool(display_modules)
+    if decoder_display:
+        display=read_json(pinned(display_modules[0]['manifest'],1<<20))
+        check(display.get('ABI')==2 and
+              display.get('animation_clock_handoff')=='last-frame-tick16-and-phase16',
+              'decoder and native display must share the animation-clock handoff ABI')
     nest_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-nest-cm24-v1']
-    check(len(nest_modules)<=1 and bool(nest_modules)==bool(a.nest)==(runtime['resident_reservation_kib']==1852),
-          'Nest flag, exact module and1852 layout must be paired')
+    browser_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-bounded-browser-cm24-v1']
+    browser=bool(browser_modules)
+    check(len(browser_modules)<=1 and browser==(platform['qualified_tuple_id']==CM_BROWSER_TUPLE)==
+          (runtime['resident_reservation_kib']==1868),
+          'browser module, registered tuple and exact1868 layout must be paired')
+    nest_kib=1868 if browser else 1852
+    nest_end=0x1170f000 if browser else 0x1170b000
+    check(len(nest_modules)<=1 and bool(nest_modules)==bool(a.nest)==(runtime['resident_reservation_kib']==nest_kib),
+          'Nest flag, exact module and fixed layout must be paired')
+    if browser:
+        check(a.nest and runtime['reserved_end']==nest_end and len(runtime['native_modules'])==12 and
+              runtime['native_modules'][10]==nest_modules[0] and runtime['native_modules'][11]==browser_modules[0],
+              'browser must follow the unchanged Nest module and capsule banks')
     power_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-cm-power-adapter-v1']
     check(len(power_modules)<=1 and bool(power_modules)==(platform['qualified_tuple_id'] in (*CM_POWER_TUPLES,*CM_NEST_TUPLES)),
           'power handoff requires its explicitly selected runtime/platform tuple')
@@ -76,6 +92,10 @@ def main():
     blob_path=pinned(runtime['bound_capsule_image'],2*1024*1024)
     storage=runtime_binding(platform,runtime)
     integrity=verify_runtime(runtime,capsule,image_path.read_bytes(),blob_path.read_bytes(),storage=storage)
+    if browser:
+        from build_si34_browser import verify_module as verify_browser
+        check(verify_browser(browser_modules[0],image_path.read_bytes(),0x1170b000,0x1170f000)==nest_end,
+              'browser component and exact image extension differ')
     sectors=storage['storage']['sectors'] if storage else 15555
     capacity_family=None;selected_storage=storage
     if a.capacity_family:
@@ -127,11 +147,13 @@ def main():
             sources[str(p)]=file_pin(p)
     if storage:
         sources[str(ROOT/'host/phoeplatform/storage.py')]=file_pin(ROOT/'host/phoeplatform/storage.py')
+    if browser:
+        sources[str(ROOT/'tools/build_si34_browser.py')]=file_pin(ROOT/'tools/build_si34_browser.py')
     if power_modules:
         from build_si34_cm_power_adapter import load_module as load_power
         power,_,power_symbols=load_power(power_modules[0]['manifest']['path'])
         check(power_modules[0]['manifest']==file_pin(power_modules[0]['manifest']['path']) and
-              power['reserved_end']==0x116fe000 and runtime['reserved_end']==(0x1170b000 if a.nest else 0x116fe000),
+              power['reserved_end']==0x116fe000 and runtime['reserved_end']==(nest_end if a.nest else 0x116fe000),
               'power module ownership differs from the exact runtime')
         capture=power_symbols[power['capture_symbol']]
         header=out/'pn_power_handoff.generated.h'
@@ -149,7 +171,7 @@ def main():
         from build_si34_nest import load_module as load_nest
         nest,_,_=load_nest(nest_modules[0]['manifest']['path'])
         check(nest_modules[0]['manifest']==file_pin(nest_modules[0]['manifest']['path']) and
-              nest['reserved_end']==0x11706000 and runtime['reserved_end']==0x1170b000 and layout['PN_BOOT_CONTEXT_BYTES']==0x700,
+              nest['reserved_end']==0x11706000 and runtime['reserved_end']==nest_end and layout['PN_BOOT_CONTEXT_BYTES']==0x700,
               'Nest module/context/runtime extent differs')
         authority=runtime['nest_authority']
         check(authority['bytes']==528 and authority['epoch']==83 and
@@ -167,6 +189,9 @@ def main():
         check(len(boot_rows)==1 and boot_rows[0]['manifest']==file_pin(boot_rows[0]['manifest']['path']),
               'one exact retained-handoff Boot module required')
         boot,_,_=load_boot(boot_rows[0]['manifest']['path']);retained=boot.get('retained_handoff')
+        if browser:
+            check(boot.get('browser_module')==browser_modules[0]['manifest'],
+                  'browser directory observer must share the exact Boot module')
         check(retained and boot['nest_module']==nest_modules[0]['manifest'] and nest.get('retained_handoff') and
               all(retained[k]==nest['retained_handoff'][k]for k in ('address','bytes','epoch')) and
               retained['epoch']==authority['epoch'],'Nest/Boot retained handoff lifetime binding differs')
@@ -257,6 +282,7 @@ def main():
         '-ffunction-sections','-fdata-sections','-fstack-usage','-DZ7_SFX','-DPN_STAGE_ENABLED',
         '-DPN_LAUNCH_NATIVE','-DPN_LAUNCH_ANIMATION','-Wall','-Wextra','-Werror',*['-I'+str(p)for p in includes]]
     if a.nest:flags+=['-DPN_LAUNCH_NEST']
+    if browser:flags+=['-DPN_LAUNCH_BROWSER']
     if storage:
         flags += ['-DPNL_CONTAINER_SECTORS='+str(sectors)+'u']
     if capacity_family:flags+=['-DPN_CAPACITY_BIND=1']
@@ -266,6 +292,10 @@ def main():
         obj=directory/(source.name+'.o')
         extra=['-DPN_DECODE_ANIMATION'] if decoder_display and kind in ('decoder','sram') else []
         if power_handoff and kind=='sram':extra.append('-DPN_POWER_HANDOFF')
+        # The unchanged vendor's normal software SHA loop costs 576 extra
+        # temporary bytes but avoids the SFX one-round loop's measured ARM
+        # overhead. Keep SFX on LZMA and retain every packed/raw digest check.
+        if source.name=='Sha256.c':extra.append('-UZ7_SFX')
         run([compiler,*flags,*extra,'-fpie'if pie else'-fno-pie',*(['-std=c11']if source.suffix=='.c'else[]),
              '-c',source,'-o',obj]);return obj
 
@@ -317,6 +347,8 @@ def main():
         original_function_identity=range_pins,complete_static_closure=False,sources=sources,compiler=file_pin(compiler),
         compiler_version=run([compiler,'--version']).splitlines()[0],sram=sram,
         expected_payload=expected,identity_hex=identity.hex(),stage_build_tag_words=list(tag),
+        software_sha256=dict(vendor_source_unchanged=True,normal_software_loop=True,
+            compiler_override='-UZ7_SFX',packed_and_raw_checks_retained=True),
         payload_file_created=False,resource_preparation_linked=False,installer_created=False,
         stock_handoff_qualified=False,successful_transition_possible=True,
         admission='Byte-pinned native task, MMU, locks, refs, handles; normal VFS unmount; verified early-failure remount',
@@ -327,7 +359,7 @@ def main():
             frame_interval_32khz_ticks=1638,indeterminate_frames=44,
             ownership_released_before_live_enter=True,decoder_framebuffer_access=decoder_display,
             original_frame_restored_before_live_enter=True,
-            decoder_progress='actual 64KiB hash/CRC and 256KiB output decode boundaries' if decoder_display else 'existing stage record only; panel remains off',
+            decoder_progress='actual 64KiB hash/CRC and output decode boundaries' if decoder_display else 'existing stage record only; panel remains off',
             native_display_module=display_modules[0]['manifest'] if decoder_display else None,
             visible_animation_observed=False),
         model_execution_authorized_by_manifest=False,physical_launch_allowed=False,
@@ -355,6 +387,8 @@ def main():
     if nest_handoff:
         check(file_pin(nest_handoff['generated_header']['path'])==nest_handoff['generated_header'],'Nest generated authority binding changed')
         report['nest_handoff']=nest_handoff
+    if browser:
+        report['browser_module']=browser_modules[0]['manifest']
     (out/'BUILD.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(build=str(out/'BUILD.json'),TNS=file_pin(tns),SRAM=sram,
         successful_transition_possible=True,physical_launch_allowed=False)))

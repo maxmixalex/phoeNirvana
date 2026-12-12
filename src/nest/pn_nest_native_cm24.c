@@ -47,6 +47,7 @@ static uint32_t tree_direction,tree_serial,tree_recovery;
 static uint32_t recovery_request;
 static void (*home_notice)(void);
 static uint32_t status_visible;
+static uint32_t active_route,legacy_completed;
 static int tree_transfer(uint32_t,const char *);
 static int guest_mkdir(const char *);
 static int setup_kind(void *,const char *,uint32_t *);
@@ -86,6 +87,21 @@ static int held(void *unused) {
        !l->mount||!l->drive||!l->table)return PNNEST_BUSY;
     return 0;
 }
+#ifdef PN_NEST_BOOT_PROGRESS
+extern void pnna_tick(void);
+static NATIVE_ARM __attribute__((noinline)) void boot_progress(void) {
+    /* Only foreground Nest boundaries call this after the synchronous
+     * gateway has returned. Never enter the display module under the private
+     * storage translation table. Its existing owner/LCD/error checks decide
+     * whether any pixels may change; after Home this is a guarded no-op. */
+    uint32_t control,ttbr;
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(control));
+    __asm__ volatile("mrc p15,0,%0,c2,c0,0":"=r"(ttbr));
+    if((control&1u) && (ttbr&0xffffc000u)==0xa4004000u)pnna_tick();
+}
+#else
+static void boot_progress(void) {}
+#endif
 static int poll(void *unused) {
     (void)unused;int rc=held(0);if(rc)return rc;
     /* Preemption is disabled by the actual lease. Reuse the same original
@@ -93,13 +109,19 @@ static int poll(void *unused) {
     FN(void (*)(void),0x10338ee4u)();
 #ifdef PN_NEST_POWER_ADAPTER
     extern int pnnest_cm24_power_poll(void);
-    return pnnest_cm24_power_poll();
+    rc=pnnest_cm24_power_poll();
+    if(!rc)boot_progress();
+    return rc;
 #else
     /* No qualified battery reader is a known limitation, not a normal sample. */
     return PNNEST_LOW_BATTERY;
 #endif
 }
-static int sync_guest(void *unused){(void)unused;return pnfs_cm24_sync(&sync_receipt);}
+static int sync_guest(void *unused){
+    (void)unused;int rc=pnfs_cm24_sync(&sync_receipt);
+    if(!rc&&!held(0))boot_progress();
+    return rc;
+}
 static int host_read(void *unused,const char *name,uint32_t offset,void *data,uint32_t n,uint32_t *got) {
     (void)unused;if(pnnest_native_cm24.source_sequence==UINT32_MAX)return PNNEST_LIMIT;
     input.operation=PNNEST_REL31_READ;input.sequence=++pnnest_native_cm24.source_sequence;
@@ -111,6 +133,7 @@ static int host_read(void *unused,const char *name,uint32_t offset,void *data,ui
     rc=held(0);if(rc)return rc;
     if(input.status)return input.status;
     if(input.returned>n)return PNNEST_CORRUPT;
+    boot_progress();
     copy(data,input.data,input.returned);*got=input.returned;return 0;
 }
 static int inbound_run(void) {
@@ -264,7 +287,15 @@ static int destination(uint32_t operation) {
        (output.source_delete_allowed!=1||output.state!=PNNS_COMPLETE||output.status||
         (operation!=PNNS_VERIFY&&operation!=PNNS_TREE_PUBLISH&&operation!=PNNS_TREE_ADOPT&&operation!=PNNS_STATUS)))return PNNEST_CORRUPT;
     if(output.status==PNNEST_NO_SPACE||output.status==PNNEST_NO_MEMORY)pnnest_native_cm24.admission_refused=1;
+    if(!output.status)boot_progress();
     return output.status;
+}
+static int select_route(uint32_t route){
+    zero(&output,sizeof output);output.offset=route;
+    int rc=destination(PNNS_SELECT_ROUTE);
+    if(!rc&&output.verified!=route)return PNNEST_CORRUPT;
+    if(!rc)active_route=route;
+    return rc;
 }
 static int cancel_destination(uint32_t operation) {
     output.offset=output.bytes=output.total=0;
@@ -370,6 +401,9 @@ static int export_file(uint32_t bytes,const char *target_name,int in_tree) {
     if(!rc&&output.state!=(recovering?PNNS_COMPLETE:PNNS_SEALED))rc=PNNEST_CORRUPT;
     if(!rc&&!recovering)rc=destination(PNNS_PUBLISH);
     while(!rc&&output.state==PNNS_PUBLISHED_VERIFY){rc=poll(0);if(rc)break;rc=destination(PNNS_VERIFY);}
+    /* A flat-file success must carry its completed deletion receipt. Without
+     * it, returning success would rescan the same retained queue entry forever. */
+    if(!rc&&!in_tree&&(output.state!=PNNS_COMPLETE||!output.source_delete_allowed))rc=PNNEST_CORRUPT;
     if(!rc&&output.source_delete_allowed&&!in_tree) {
         /* The descriptor was read under this SAME uninterrupted namespace
          * lease. No task/USB writer has run between its original identity,
@@ -399,11 +433,12 @@ retained:
     }
     return rc;
 }
-static int outbound_run(void) {
-    int rc=pnnest_cm24_queue_path(pnnest_cm24_documents(),guest_root);
+static int outbound_run(uint32_t route) {
+    int rc=route==PNNS_ROUTE_CURRENT?pnnest_cm24_queue_path(pnnest_cm24_documents(),guest_root):
+        pnnest_cm24_legacy_queue_path(pnnest_cm24_documents(),guest_root);
     if(rc)return rc;
     uint32_t n=length(guest_root);
-    uint32_t queue_kind;rc=setup_kind(0,guest_root,&queue_kind);if(rc)return rc;
+    uint32_t queue_kind;rc=setup_kind(0,guest_root,&queue_kind);if(rc)return rc==PNNEST_ABSENT?0:rc;
     if(queue_kind!=PNNEST_DIRECTORY)return PNNEST_CONFLICT;
     /* The original current-drive getter and acquired lease pin mounted drive0.
      * This is the same native path conversion proven by boot recovery. */
@@ -424,6 +459,21 @@ static int outbound_run(void) {
         if(rc)return rc;
         if(dot_entry(leaf)){++i;continue;}
         ++pnnest_native_cm24.visited;
+        if(route==PNNS_ROUTE_LEGACY_SOURCE&&admitted_leaf(leaf)&&
+           (kind==PNNEST_REGULAR||kind==PNNEST_DIRECTORY)){
+            /* Existing legacy intents retain their old destination. Only an
+             * untouched legacy queue item may start a Documents-root move.
+             * A new candidate never silently adopts an old deletion grant. */
+            rc=select_route(PNNS_ROUTE_LEGACY);if(rc)return rc;
+            zero(&output,sizeof output);copy(output.name,leaf,length(leaf)+1);output.offset=kind;
+            rc=destination(PNNS_OUT_PROBE);
+            if(rc==PNNEST_PENDING_DURABILITY){
+                if(recovery_request!=PNNEST_OUTBOUND){
+                    ++pnnest_native_cm24.pending;++pnnest_native_cm24.recovery_pending;++i;continue;
+                }
+            }else if(rc)return rc;
+            else {rc=select_route(PNNS_ROUTE_LEGACY_SOURCE);if(rc)return rc;}
+        }
         /* Both original filesystems have component evidence for strict UTF-8
          * and interior spaces. Tree transactions require separate ownership. */
         if(kind==PNNEST_DIRECTORY&&admitted_leaf(leaf)) {
@@ -434,7 +484,7 @@ static int outbound_run(void) {
             copy(guest_pattern+n+2,"\\*.*",5);
             if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
             if(rc==PNNEST_UNSUPPORTED){++pnnest_native_cm24.skipped;++i;continue;}
-            if(!rc){++pnnest_native_cm24.copied;continue;}
+            if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)++legacy_completed;continue;}
             if(rc!=PNNEST_PENDING_DURABILITY)return rc;
             if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
             else ++pnnest_native_cm24.copied;
@@ -448,7 +498,7 @@ static int outbound_run(void) {
         copy(guest_path,guest_root,n);guest_path[n]='/';copy(guest_path+n+1,leaf,m+1);
         rc=export_file(bytes,leaf,0);
         if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
-        if(!rc){++pnnest_native_cm24.copied;continue;}
+        if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)++legacy_completed;continue;}
         if(rc!=PNNEST_PENDING_DURABILITY)return rc;
         if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
         else ++pnnest_native_cm24.copied;
@@ -462,7 +512,10 @@ static int joined(const char *root,const char *relative,char *out,uint32_t limit
     if(n+(n!=1)+m>limit)return PNNEST_LIMIT;
     copy(out,root,n);if(n!=1)out[n++]='/';copy(out+n,relative,m+1);return 0;
 }
-static int tree_poll(void *unused){(void)unused;int rc=held(0);if(!rc)FN(void (*)(void),0x10338ee4u)();return rc;}
+static int tree_poll(void *unused){
+    (void)unused;int rc=held(0);
+    if(!rc){FN(void (*)(void),0x10338ee4u)();boot_progress();}return rc;
+}
 static int tree_next(void *unused,const char *directory,uint32_t index,char *name,uint32_t *kind,uint32_t *bytes) {
     (void)unused;int rc=held(0);if(rc)return rc;
     if((tree_direction==PNNEST_INBOUND)!=(tree_recovery==3)) {
@@ -515,7 +568,7 @@ static int guest_mkdir(const char *path) {
 }
 static uint32_t setup_admitted;
 static int setup_mkdir(void *unused,const char *path){
-    (void)unused;if(!setup_admitted){int rc=capacity_gate(PNNEST_INBOUND,0,0,1);if(rc)return rc;setup_admitted=1;}
+    (void)unused;if(!setup_admitted){int rc=capacity_gate(PNNEST_INBOUND,0,0,2);if(rc)return rc;setup_admitted=1;}
     return guest_mkdir(path);
 }
 static int setup_kind(void *unused,const char *path,uint32_t *kind) {
@@ -818,7 +871,9 @@ static int pending_cleanup(uint32_t direction){
         }
         if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
         if(rc)return rc;
-        --pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;cursor=0;
+        --pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;
+        if(direction==PNNEST_OUTBOUND&&active_route==PNNS_ROUTE_LEGACY)++legacy_completed;
+        cursor=0;
     }
     return PNNEST_LIMIT;
 }
@@ -836,8 +891,12 @@ static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
     pnnest_native_cm24.skipped=pnnest_native_cm24.pending=0;
     pnnest_native_cm24.moved=pnnest_native_cm24.recovery_pending=0;
     pnnest_native_cm24.admission_refused=0;
-    int rc=prepare_guest_queue();
-    if(!rc)rc=direction==PNNEST_INBOUND?inbound_run():outbound_run();
+    legacy_completed=0;
+    int rc=select_route(direction==PNNEST_INBOUND?PNNS_ROUTE_LEGACY:PNNS_ROUTE_CURRENT);
+    if(!rc)rc=prepare_guest_queue();
+    if(!rc)rc=direction==PNNEST_INBOUND?inbound_run():outbound_run(PNNS_ROUTE_CURRENT);
+    if(direction==PNNEST_OUTBOUND&&(!rc||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_CONFLICT))
+        rc=outbound_run(PNNS_ROUTE_LEGACY_SOURCE);
     if(direction==PNNEST_INBOUND&&rc&&soft_result(rc)) {
         /* A benign stop may occur after starting a directory intent but
          * before its first file. Drop only this lease's live pin/scope; the
@@ -845,9 +904,20 @@ static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
         zero(&output,sizeof(output));int cancel=destination(PNNS_IN_CANCEL);
         if(cancel!=PNNEST_PENDING_DURABILITY)rc=cancel?cancel:PNNEST_CORRUPT;
     }
-    if(!rc||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_CONFLICT)rc=pending_cleanup(direction);
+    if(!rc||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_CONFLICT){
+        if(direction==PNNEST_INBOUND)rc=pending_cleanup(direction);
+        else for(uint32_t pass=0;pass<3;pass++){
+            uint32_t route=pass==2?PNNS_ROUTE_LEGACY:pass+1;
+            rc=select_route(route);if(rc)break;
+            rc=route==PNNS_ROUTE_CURRENT?pnnest_cm24_queue_path(pnnest_cm24_documents(),guest_root):
+                pnnest_cm24_legacy_queue_path(pnnest_cm24_documents(),guest_root);
+            if(!rc)rc=pending_cleanup(direction);
+            if(rc&&rc!=PNNEST_PENDING_DURABILITY&&rc!=PNNEST_CONFLICT)break;
+        }
+    }
     pnnest_native_cm24.result=rc;
-    if(pnnest_native_cm24.visited||(rc&&rc!=PNNEST_ABSENT))pnnest_native_cm24.notice_pending=1;
+    pnnest_native_cm24.notice_pending=pnnest_native_cm24.pending||pnnest_native_cm24.conflicts||
+        pnnest_native_cm24.skipped||legacy_completed||(rc&&rc!=PNNEST_ABSENT);
     pnnest_native_cm24.active=0;active_lease=0;return rc;
 }
 NATIVE_ARM int pnnest_cm24_after_mount(struct pnns_cm24_lease *lease){return run(lease,PNNEST_INBOUND);}
@@ -868,41 +938,43 @@ static void append(uint16_t*out,uint32_t*at,const uint16_t*wide,const char*ascii
 const uint16_t*pnnest_cm24_english(uint16_t out[192],const char*ascii){
     uint32_t at=0;append(out,&at,0,ascii);return out;
 }
-static void number(uint16_t *out,uint32_t *at,uint32_t n) {
-    uint16_t reverse[10];uint32_t count=0;
-    do {reverse[count++]=(uint16_t)('0'+n%10);n/=10;}while(n&&count<10);
-    while(count&&*at<191)out[(*at)++]=reverse[--count];
-    out[*at]=0;
-}
 static void show_status(void *parent) {
     if(pnnest_native_cm24.active||active_lease||status_visible||!pnnest_native_cm24.notice_pending)return;
     const char *language=FN(const char *(*)(void),0x10061c3cu)();
     int zh=language&&language[0]=='z'&&language[1]=='h';uint16_t body[192];uint32_t at=0;body[0]=0;
-    /* Count only completed moves; pending entries can have a durable target
-     * and a partially retained source tree. Never promise all entries remain
-     * after an explicitly recorded cleanup interruption. */
-    append(body,&at,zh?u"已移交 ":0,"Moved ");number(body,&at,pnnest_native_cm24.moved);
-    append(body,&at,zh?u"，待处理 ":0,", pending ");number(body,&at,pnnest_native_cm24.pending);
-    append(body,&at,zh?u"，冲突 ":0,", conflicts ");number(body,&at,pnnest_native_cm24.conflicts);
-    append(body,&at,zh?u"，跳过 ":0,", skipped ");number(body,&at,pnnest_native_cm24.skipped);
-    if(pnnest_native_cm24.result==PNNEST_LOW_BATTERY)
-        append(body,&at,zh?u"。电量偏低或未知，已暂停。":0,". Paused: low or unknown battery.");
-    if(pnnest_native_cm24.result==PNNEST_NO_SPACE)
-        append(body,&at,zh?u"。空间不足，下一项尚未开始。":0,". Not enough space for the next item.");
-    if(pnnest_native_cm24.result==PNNEST_NO_MEMORY)
-        append(body,&at,zh?u"。内存不足，下一项尚未开始。":0,". Not enough memory for the next item.");
-    if(pnnest_native_cm24.setup_result==PNNEST_CONFLICT)
-        append(body,&at,zh?u"。nest 名称已被非文件夹项目占用。":0,". The nest name is occupied by a non-folder item.");
+    /* Success is visible in the files' new location. A partial cleanup may
+     * leave both a complete target and only part of its source tree; never
+     * promise that every source remains or describe it as a failed copy. */
+    if(legacy_completed)
+        append(body,&at,zh?u"旧版传输已完成。返回原厂后，请将发送文件夹中的文件移到其他位置，以免下次重新导入。":0,
+            "A legacy transfer finished. After returning, move its files out of the original send folder before launching again.");
+    else if(pnnest_native_cm24.result==PNNEST_LOW_BATTERY)
+        append(body,&at,zh?u"电量不足或无法读取电量。传输已暂停。":0,"Battery is low or unavailable. Transfer paused.");
+    else if(pnnest_native_cm24.result==PNNEST_NO_SPACE)
+        append(body,&at,zh?u"空间不足。传输已暂停。":0,"Not enough storage space. Transfer paused.");
+    else if(pnnest_native_cm24.result==PNNEST_NO_MEMORY)
+        append(body,&at,zh?u"内存不足。传输已暂停。":0,"Not enough memory. Transfer paused.");
+    else if(pnnest_native_cm24.setup_result==PNNEST_CONFLICT)
+        append(body,&at,zh?u"Nest 文件夹无法建立：已存在同名文件。":0,"Cannot create the Nest folder: this name is already in use.");
     else if(pnnest_native_cm24.result==PNNEST_IO)
-        append(body,&at,zh?u"。读写错误，已停止。":0,". Read/write error; transfer stopped.");
+        append(body,&at,zh?u"无法读写文件。传输已停止。":0,"Cannot read or write a file. Transfer stopped.");
     else if(pnnest_native_cm24.result==PNNEST_CORRUPT)
-        append(body,&at,zh?u"。内容校验失败，已停止。":0,". Content verification failed; transfer stopped.");
+        append(body,&at,zh?u"文件校验失败。传输已停止。":0,"A file could not be verified. Transfer stopped.");
     else if(pnnest_native_cm24.result==PNNEST_LIMIT)
-        append(body,&at,zh?u"。项目或路径超出限制。":0,". Queue or path limit reached.");
-    else if(pnnest_native_cm24.result<0&&pnnest_native_cm24.result!=PNNEST_CONFLICT&&pnnest_native_cm24.result!=PNNEST_LIMIT)
-        append(body,&at,zh?u"。传输未完成。":0,". Transfer stopped.");
+        append(body,&at,zh?u"部分文件名过长或文件太多。请分批传输。":0,"Some names are too long, or there are too many files. Transfer them in smaller groups.");
+    else if(pnnest_native_cm24.conflicts)
+        append(body,&at,zh?u"已存在同名文件，或文件已改变。未覆盖。":0,"A name is already in use, or a file changed. Nothing was overwritten.");
+    else if(pnnest_native_cm24.skipped)
+        append(body,&at,zh?u"部分文件无法传输。请检查 Nest。":0,"Some files could not be transferred. Check Nest.");
+    else if(!pnnest_native_cm24.pending&&
+            (!pnnest_native_cm24.result||pnnest_native_cm24.result==PNNEST_ABSENT)) {
+        pnnest_native_cm24.notice_pending=0;return;
+    }
+    else append(body,&at,zh?u"传输未完成。":0,"Transfer is incomplete.");
     if(pnnest_native_cm24.pending)
-        append(body,&at,zh?u" 剩余源项目和已发布副本已保留。请在设置中查看待处理文件。":0," Remaining sources and published copies are kept. Review pending files in Settings.");
+        append(body,&at,zh?u" 请检查 Nest 和目标位置，或在设置中继续传输。":0," Check Nest and the destination, or resume the transfer in Settings.");
+    else if(pnnest_native_cm24.conflicts||pnnest_native_cm24.skipped)
+        append(body,&at,zh?u" 未移交的文件仍在 Nest 中。":0," Files that were not moved remain in Nest.");
     static const char id[]="DLG PHOE - Nest status";
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
     /* Native modal dispatch is reentrant. Consume once before entering it,
@@ -910,8 +982,42 @@ static void show_status(void *parent) {
     pnnest_native_cm24.notice_pending=0;
     status_visible=1;
     FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
-        (parent,zh?u"Nest 传输状态":u"Nest transfer status",body,config);
+        (parent,u"Nest",body,config);
     status_visible=0;
+}
+/* Exact original logger initialization calls its all-component level setter
+ * before it creates queues or enables producers. Retain that setter, then use
+ * the original component API to apply the same narrow INFO policy from boot.
+ * This wrapper has no Nest/session state, storage calls or allocated memory. */
+NATIVE_ARM void pnnest_cm24_log_levels(uint32_t levels) {
+    FN(void (*)(uint32_t),0x100ad8a8u)(levels);
+    FN(void (*)(uint32_t,uint32_t),0x100ad878u)(6u,2u);
+}
+/* Exact WS_IO_StreamListen log call, after its error-name lookup. The original
+ * caller keeps its listener in r4 and the canonical error-name argument at
+ * sp+8. DestroyStream sets listener+8 to 2 before joining this thread; running
+ * listeners use 3. Only an already-closing listener reporting the exact -4
+ * disconnect name changes from ERROR to INFO. Unexpected disconnects while
+ * running, other errors and all arguments/cleanup retain the original path.
+ * The tail call restores the incoming stack, r12, lr and CPSR exactly. */
+__attribute__((naked,noinline,target("arm"))) void pnnest_cm24_stream_log(void) {
+    __asm__ volatile(
+        "push {r12, lr}\n"
+        "mrs lr, cpsr\n"
+        "push {lr}\n"
+        "cmp r0, #1\n"
+        "bne 1f\n"
+        "ldr r12, [sp, #20]\n"
+        "ldr lr, =0x10b1cfa8\n"
+        "cmp r12, lr\n"
+        "bne 1f\n"
+        "ldr r12, [r4, #8]\n"
+        "cmp r12, #2\n"
+        "moveq r0, #3\n"
+        "1: pop {lr}\n"
+        "msr cpsr_fsxc, lr\n"
+        "pop {r12, lr}\n"
+        "ldr pc, =0x100cf68c\n");
 }
 /* Exact original main-loop first-UI callback.  The original initializer must
  * finish its document/Home selection and redraw before the pending startup
@@ -920,6 +1026,12 @@ static void show_status(void *parent) {
  * only the one original callsite after the loop has set its first-UI flag. */
 NATIVE_ARM void pnnest_cm24_home_ready(void) {
     FN(void (*)(void),0x1002e0a0u)();
+    /* Native component 6 emits informational connection traffic at level bit
+     * 0x2. On the retained storage path its per-record log flush can delay
+     * input long after an ordinary USB transfer. Use the initialized native
+     * component-level API, which clears only these bits before enqueueing.
+     * Error bit 0x1, all other components, log files and sync remain intact. */
+    FN(void (*)(uint32_t,uint32_t),0x100ad878u)(6u,2u);
     if(!pnnest_native_cm24.active&&!active_lease&&home_notice){
         void (*notice)(void)=home_notice;home_notice=0;notice();
     }
@@ -1021,11 +1133,11 @@ static int confirm_return_without_transfer(void *parent) {
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
     uint16_t body[192];uint32_t at=0;body[0]=0;
     if(pnnest_native_cm24.result==PNNEST_LOW_BATTERY)
-        append(body,&at,zh?u"电量偏低或状态未知。":0,"Battery is low or unverified. ");
+        append(body,&at,zh?u"电量不足或无法读取电量。":0,"Battery is low or unavailable. ");
     else if(pnnest_native_cm24.result==PNNEST_NO_SPACE)
         append(body,&at,zh?u"可用空间不足。":0,"Insufficient storage space. ");
     else append(body,&at,zh?u"可用内存不足。":0,"Insufficient memory. ");
-    append(body,&at,zh?u"确定：保留 Nest 队列并继续返回原厂系统。取消：留在当前系统。所有源文件均保留。":0,"OK: keep the Nest queue and return to the original system. Cancel: stay in this system. All sources are kept.");
+    append(body,&at,zh?u"是否跳过剩余传输并返回原厂系统？":0,"Skip the remaining transfer and return to the original system?");
     int rc=FN(int32_t (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041044u)
         (parent,zh?u"Nest 传输已暂停":u"Nest transfer paused",body,config);
     pnnest_native_cm24.return_choice=rc;pnnest_native_cm24.notice_pending=0;
@@ -1068,9 +1180,9 @@ __attribute__((noinline)) static void review_pending(void *parent){
         const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
         uint16_t english[192];
         int choice=FN(int32_t(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),0x10041044u)
-            (parent,zh?u"继续待处理队列":u"Resume pending queues",
-             zh?u"确定：完整核对目标及当前源文件或文件夹。未发布的副本将重复制；确认持久化后移交当前源。取消：保留队列。":
-                pnnest_cm24_english(english,"OK: fully verify the target and current source files or folders. Restart unpublished copies; move the current source only after durable verification. Cancel: keep the queue."),config);
+            (parent,zh?u"继续传输":u"Resume transfer",
+             zh?u"传输曾被中断。是否核对文件并继续移交？取消将保留当前文件。":
+                pnnest_cm24_english(english,"The transfer was interrupted. Check the files and resume moving them? Cancel keeps the current files."),config);
         if(choice==0x13ef){
             recovery_request=pnnest_native_cm24.direction;
             (void)paused_transfer(recovery_request);recovery_request=0;

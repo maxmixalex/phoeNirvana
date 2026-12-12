@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT
  * Transient boot-display owner. No allocation, task, generic VFS callback or
  * permanent framebuffer. The native LCD allocator and copy implementation
- * retain their original behavior. All fixed callees are checked by builder.
+ * retain their original calls. Verified blank startup presentations use the
+ * original self-copy/cache-clean path while this owner still holds the frame.
+ * All fixed callees are checked by builder.
  */
 #include "pn_boot_display_handoff.h"
 #include "pn_boot_animation.h"
@@ -18,7 +20,7 @@ static __attribute__((noinline)) uint32_t lock(void) {
     __asm__ volatile("msr cpsr_c,%0"::"r"(masked):"memory");return old;
 }
 static __attribute__((noinline)) void unlock(uint32_t old) {__asm__ volatile("msr cpsr_c,%0"::"r"(old):"memory");}
-static void drain(void) {uint32_t zero=0;__asm__ volatile("mcr p15,0,%0,c7,c10,4"::"r"(zero):"memory");}
+static __attribute__((noinline)) void drain(void) {uint32_t zero=0;__asm__ volatile("mcr p15,0,%0,c7,c10,4"::"r"(zero):"memory");}
 static __attribute__((noinline)) void clean(uint32_t address,uint32_t bytes) {
     uint32_t end=(address+bytes+31u)&~31u;
     for(uint32_t p=address&~31u;p<end;p+=32u)
@@ -73,7 +75,7 @@ static COMPACT int wait_ticks(uint32_t ticks) {
     }
     return 0;
 }
-static __attribute__((noinline)) void stop_temporary(void) {
+static COMPACT __attribute__((noinline)) void stop_temporary(void) {
     /* This routine owns this exact powered frame, and is called before the
      * original LCD dispatcher can allocate or change display ownership. */
     if(!screen(PNDA_NATIVE_FRAME,pnna_state.control))fatal();
@@ -84,28 +86,34 @@ static __attribute__((noinline)) void stop_temporary(void) {
     if(!wait_ticks(3277u))fatal();
     R32(LCD+0x18u)&=~1u;drain();
 }
-static void clear_temporary(void) {
+static COMPACT void clear_temporary(void) {
     /* Never clear a buffer still scanned by a powered controller. This is
      * release of an explicit reserved owner, not a claim about heap freedom. */
     if((R32(LCD+0x18u)&0x801u)==0x801u && R32(LCD+0x10u)==PNDA_NATIVE_FRAME)fatal();
     for(uint32_t i=0;i<FRAME_WORDS;i++)R32(PNDA_NATIVE_FRAME+4u*i)=0xa7a7a7a7u;
     clean(PNDA_NATIVE_FRAME,PNDA_FRAME_BYTES);pnna_state.temporary_cleared=1u;
 }
-int __attribute__((section(".text.entry")))
-pnna_take(uint32_t source,uint32_t control,uint32_t abi) {
-    uint32_t ctl,cpsr;
-    __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
-    __asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
+static COMPACT __attribute__((noinline)) int take_frame(uint32_t source,uint32_t control,uint32_t abi,uint32_t clock) {
     if(abi!=PNDA_ABI || source!=PNDA_DECODER_FRAME || pnna_state.phase ||
-       (ctl&5u) || (cpsr&0xc0u)!=0xc0u || !screen(source,control))return 0;
+       (clock&65535u)>=PNBA_FRAMES || !screen(source,control))return 0;
     for(uint32_t i=0;i<FRAME_WORDS;i++)
         if(R32(PNDA_NATIVE_FRAME+4u*i)!=0xa7a7a7a7u)return 0;
     for(uint32_t i=0;i<FRAME_WORDS;i++)R32(PNDA_NATIVE_FRAME+4u*i)=R32(source+4u*i);
     pnna_state.frame=PNDA_NATIVE_FRAME;pnna_state.control=control;
-    pnna_state.last_tick=R32(TICKS)&65535u;
+    pnna_state.last_tick=clock>>16;pnna_state.animation_frame=clock&65535u;
     clean(PNDA_NATIVE_FRAME,PNDA_FRAME_BYTES);
-    R32(LCD+0x10u)=PNDA_NATIVE_FRAME;R32(LCD+0x14u)=PNDA_NATIVE_FRAME;drain();
+    R32(LCD+0x10u)=PNDA_NATIVE_FRAME;R32(LCD+0x14u)=PNDA_NATIVE_FRAME;
     pnna_state.phase=PNDA_TEMPORARY;return 1;
+}
+int __attribute__((section(".text.entry")))
+pnna_take(uint32_t source,uint32_t control,uint32_t abi,uint32_t clock) {
+    uint32_t ctl,cpsr;
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
+    __asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
+    if((ctl&5u) || (cpsr&0xc0u)!=0xc0u)return 0;
+    int result=take_frame(source,control,abi,clock);
+    if(result)drain();
+    return result;
 }
 /* Tail-called from the exact native LCD service entry. */
 static COMPACT __attribute__((noinline)) void lcd_dispatch(void *device,void *request) {
@@ -147,7 +155,7 @@ static COMPACT __attribute__((noinline)) void lcd_dispatch(void *device,void *re
     if(success) {
         for(uint32_t i=0;i<FRAME_WORDS;i++)R32(frame+4u*i)=R32(PNDA_NATIVE_FRAME+4u*i);
         clean(frame,PNDA_FRAME_BYTES);pnna_state.frame=frame;pnna_state.control=control;
-        pnna_state.last_tick=R32(TICKS)&65535u;
+        /* Keep the timeline through native LCD allocation and panel waits. */
         for(uint32_t i=0;i<4u;i++)pnna_state.timing[i]=R32(LCD+4u*i);
         pnna_state.phase=PNDA_NATIVE;
         pnna_state.takeover_count++;
@@ -160,7 +168,7 @@ static COMPACT __attribute__((noinline)) void lcd_dispatch(void *device,void *re
     clear_temporary();unlock(old);
 }
 void pnna_lcd_dispatch(void *device,void *request) {lcd_dispatch(device,request);}
-static void release_copy(uint32_t reason) {
+static COMPACT void release_copy(uint32_t reason) {
     pnna_state.phase=PNDA_RELEASED;pnna_state.frame=0;
     pnna_state.release_count++;pnna_state.reason=reason;
 }
@@ -179,7 +187,8 @@ static COMPACT int native_backbuffer(uint32_t destination,uint32_t source,uint32
         R32(STATE+4u)==destination && R32(STATE+8u)==1u && !R32(STATE+28u);
 }
 /* Called with interrupts masked by pnna_copy. Scan is fixed at one frame;
- * the original copy always follows, including zero initialization frames. */
+ * only the exact native DISPLAY context's still-blank initialization frame
+ * may preserve this owner's existing pixels. The source is never changed. */
 int COMPACT __attribute__((noinline))
 pnna_before_copy(void *destination,const void *source,uint32_t bytes) {
     uint32_t dst=(uint32_t)(uintptr_t)destination,src=(uint32_t)(uintptr_t)source;
@@ -200,28 +209,24 @@ static COMPACT __attribute__((noinline)) int copy_frame(void *destination,const 
      * interrupt state and avoid display/MMIO work after ownership ends. */
     if(pnna_state.phase==PNDA_RELEASED)
         return pnna_original_copy(destination,source,bytes);
-    uint32_t old=lock();int redraw=pnna_before_copy(destination,source,bytes);
-    if(!redraw) {
+    uint32_t old=lock();int preserve=pnna_before_copy(destination,source,bytes);
+    if(!preserve) {
         /* The content/unknown-copy path already relinquished ownership when
-         * necessary. Only a verified zero-frame copy needs an atomic redraw. */
+         * necessary. Its original arguments and caller interrupt state stay
+         * unchanged. */
         unlock(old);return pnna_original_copy(destination,source,bytes);
     }
-    int result=pnna_original_copy(destination,source,bytes);
-    if(redraw) {
-        if(!result && native_context() && native_screen() &&
-           native_backbuffer((uint32_t)(uintptr_t)destination,(uint32_t)(uintptr_t)source,bytes)) {
-            struct pnba_state render;render.active=0;
-            if(!pnba_begin(&render,(volatile uint16_t *)destination,76800u,320u,
-                          (pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
-                          PNBA_OWNER_RUNTIME,R32(TICKS)&65535u))fatal();
-            /* Native blank initialization copies must not restart the pulse. */
-            pnba_pulse((volatile uint16_t *)destination,PNBA_WIDTH,
-                       (pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
-                       pnna_state.updates);
-            clean((uint32_t)(uintptr_t)destination,PNDA_FRAME_BYTES);
-            pnna_state.blank_redraws++;
-        } else release_copy(5u);
-    }
+    /* The exact original function explicitly supports destination==source.
+     * It skips byte stores, executes its original whole-span cache clean and
+     * drain, and returns its own result. Copying zeroes then clearing/drawing
+     * the whole frame caused visible blank/partial frames during startup.
+     * The original native backbuffer remains all-zero and untouched, so its
+     * first real content still releases this owner on the next normal call. */
+    int result=pnna_original_copy(destination,destination,bytes);
+    if(result || !native_context() || !native_screen() ||
+       !native_backbuffer((uint32_t)(uintptr_t)destination,(uint32_t)(uintptr_t)source,bytes))
+        release_copy(5u);
+    /* Keep the old blank_redraws ABI field; this path performs no redraw. */
     unlock(old);return result;
 }
 int pnna_copy(void *destination,const void *source,uint32_t bytes) {return copy_frame(destination,source,bytes);}
@@ -233,12 +238,12 @@ static COMPACT __attribute__((noinline)) void tick(void) {
         !screen(pnna_state.frame,pnna_state.control)))goto done;
     pnna_state.io_calls++;
     uint32_t tick=R32(TICKS)&65535u;
-    if(((pnna_state.last_tick-tick)&65535u)<PNBA_FRAME_TICKS)goto done;
+    if(!pnba_advance(&pnna_state.last_tick,&pnna_state.animation_frame,tick))goto done;
     volatile uint16_t *pixels=(volatile uint16_t *)(uintptr_t)pnna_state.frame;
     pnba_pulse(pixels,PNBA_WIDTH,(pnna_state.control&0x100u)?PNBA_RGB565:PNBA_BGR565,
-                pnna_state.updates+1u);
+                pnna_state.animation_frame);
     clean(pnna_state.frame+PNBA_BAR_Y*PNBA_WIDTH*2u,PNBA_BAR_HEIGHT*PNBA_WIDTH*2u);
-    pnna_state.last_tick=tick;pnna_state.updates++;
+    pnna_state.updates++;
 done:unlock(old);
 }
 void pnna_tick(void) {tick();}

@@ -65,6 +65,12 @@ def fixtures(path):
                 events.append('original_home')
                 ret(cpu)
                 return
+            if pc == 0x100ad878:
+                assert events[-1] == 'original_home'
+                assert cpu.reg_read(ar.UC_ARM_REG_R0) == 6 and cpu.reg_read(ar.UC_ARM_REG_R1) == 2
+                events.append('connector_info_off')
+                ret(cpu)
+                return
             if pc == 0x1004b704:
                 ret(cpu, int(name == 'pending_document'))
                 return

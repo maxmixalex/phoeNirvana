@@ -71,6 +71,9 @@ struct pnns_context {
  */
 int pnns_bind(struct pnns_context *,const struct pnns_api *,const char *resolved_root,
               uint32_t,int (*lease)(void *,uint32_t),void *);
+/* Trusted resident-only transition between fixed captured roots. Refuses an
+ * active stream, cursor, tree, durable cleanup or any lost/faulted lease. */
+int pnns_select_root(struct pnns_context *,const char *);
 int pnns_request(struct pnns_context *,struct pnns_request *);
 int pnns_blocks_storage(const struct pnns_context *);
 const struct pnns_api *pnns_cm31_api(void);

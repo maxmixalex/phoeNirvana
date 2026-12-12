@@ -59,6 +59,11 @@ int pnnest_rel31_bind(struct pnnest_rel31 *,const struct pnnest_rel31_api *,
  * ordinary monotonically increasing request sequence and cursor bound.
  */
 int pnnest_rel31_request(struct pnnest_rel31 *,struct pnnest_rel31_request *);
+/* Resident-only fixed-root variant for outbound target verification. The
+ * captured queue remains the journal enumeration root; no guest pointer or
+ * arbitrary path may select trusted_read_root. The resident supplies its
+ * independently captured Documents or legacy queue root. */
+int pnnest_rel31_request_root(struct pnnest_rel31 *,struct pnnest_rel31_request *,const char *trusted_read_root);
 /* Exact CM3.1 c4adaaf1 inventory ABI only. For foreign PN_STOCK31_SIGNATURE
  * selections this returns NULL; CX addresses must be separately established. */
 const struct pnnest_rel31_api *pnnest_rel31_cm_api(void);

@@ -11,7 +11,9 @@
 #include "../nest/pn_nest_stock31.h"
 /* The published authority is mapped by one retained page. Keep its complete
  * 528-byte object inside that page when neighboring native state grows. */
-struct pnr_nest_authority pnr_nest_authority __attribute__((aligned(1024)));
+/* The paired image validator requires the complete authority to fit one
+ * private RW page. Avoid 1KiB padding amplification when bounded state grows. */
+struct pnr_nest_authority pnr_nest_authority __attribute__((aligned(16)));
 static struct pnnest_rel31 pnr_nest_source;
 static struct pnns_context pnr_nest_destination;
 const uint32_t pnr_nest_layout[5]={sizeof(struct pnr_nest_authority),
@@ -293,10 +295,11 @@ static int32_t format3_lease(void *unused,uint32_t epoch)
 }
 #endif
 #if defined(PN_RESIDENT_NEST)
-/* Read-only policy identity: the returned files go to the same independently
- * captured Launcher sibling queue. The separate Documents root still proves
- * that queue's ownership; a caller cannot select a replacement destination. */
-const uint32_t pnr_nest_destination_queue = 1;
+/* Policy 2 admits only fixed captured routes. New exports target Documents;
+ * route 0 remains available solely to interpret legacy pending transactions.
+ * No guest-controlled path can replace either captured root. */
+const uint32_t pnr_nest_destination_queue = 2;
+uint32_t pnr_nest_route;
 uint32_t pnnest_stock31_bound_volume_bytes(void)
 {
     return pnr_configuration.outer_sectors<=UINT32_MAX/2048u?
@@ -389,9 +392,24 @@ static int nest_journal_bind(void)
     }
     return 0;
 }
+static int nest_select_route(uint32_t route)
+{
+    if(route>PNNS_ROUTE_LEGACY_SOURCE)return PNNEST_INVALID;
+    if(nest_lease(0,pnr_configuration.epoch)||pnr_nest_source.busy||pnr_nest_source.faulted||
+       pnr_nest_source.opened!=pnr_nest_source.closed||nest_source_hold.active||nest_source_tree||
+       pnr_nest_journal.active||pnr_nest_destination.busy||pnns_blocks_storage(&pnr_nest_destination)||
+       pnr_nest_destination.durable)return PNNEST_BUSY;
+    int rc=nest_journal_bind();if(rc)return rc;
+    const char*root=route?pnr_nest_authority.destination_docs_native:pnr_nest_authority.source_queue_native;
+    rc=pnnj31_select_route(&pnr_nest_journal,route,root);if(rc)return rc;
+    rc=pnns_select_root(&pnr_nest_destination,root);if(rc)return rc;
+    pnr_nest_route=route;return 0;
+}
 static int nest_journal_start(uint32_t direction,uint32_t phase,const char *name,uint32_t kind,
     uint32_t bytes,uint32_t entries)
 {
+    if(direction==PNNEST_OUTBOUND&&phase==PNNJ_BEGIN&&pnr_nest_route==PNNS_ROUTE_LEGACY)
+        return PNNEST_INVALID;
     int rc=nest_journal_bind();if(rc)return rc;
     uint8_t stamp[16];uint32_t seq=pnr_nest_destination.last_sequence;
     copy(stamp,&pnr_configuration.epoch,4);copy(stamp+4,&seq,4);
@@ -507,12 +525,27 @@ static int nest_source_read(struct pnnest_rel31_request*q)
     copy(q->data,pnr_nest_source.bounce,expected);q->returned=expected;q->size=s->bytes;
     pnr_nest_source.last_sequence=q->sequence;return 0;
 }
-static int nest_tree_native(const char*name,char path[256]){
-    uint32_t n=nest_length(pnr_nest_authority.source_queue_native),m=nest_length(name);
+static int nest_root_path(const char*root,const char*name,char path[256]){
+    uint32_t n=nest_length(root),m=nest_length(name);
     if(!pnnest_path_valid(name)||n+m>=256)return PNNEST_INVALID;
-    copy(path,pnr_nest_authority.source_queue_native,n);
+    copy(path,root,n);
     for(uint32_t i=0;i<=m;i++)path[n+i]=name[i]=='/'?'\\':name[i];
     return 0;
+}
+static int nest_tree_native(const char*name,char path[256]){
+    return nest_root_path(pnr_nest_authority.source_queue_native,name,path);
+}
+static int nest_target_read_allowed(const struct pnnest_rel31_request*q){
+    if(q->operation==PNNEST_REL31_JOURNALS)return 1;
+    /* A routed recovery reader may inspect only its exact journal target,
+     * never enumerate/read arbitrary original Documents or sibling files. */
+    if(pnr_nest_journal.faulted||pnr_nest_journal.direction!=2||pnr_nest_journal.phase<2||
+       pnr_nest_journal.route!=pnr_nest_route)return 0;
+    uint32_t n=nest_length(pnr_nest_journal.name),m=nest_length(q->path);
+    if(!n||n>=256||m>=256||m<n||!nest_equal(q->path,pnr_nest_journal.name,n))return 0;
+    if(m==n)return q->operation==(pnr_nest_journal.kind==PNNEST_DIRECTORY?PNNEST_REL31_LIST:PNNEST_REL31_READ);
+    return pnr_nest_journal.kind==PNNEST_DIRECTORY&&q->path[n]=='/'&&
+        (q->operation==PNNEST_REL31_LIST||q->operation==PNNEST_REL31_READ);
 }
 static int nest_tree_release(void){
     if(nest_source_entries){pnr_free(nest_source_entries);nest_source_entries=0;}
@@ -632,6 +665,15 @@ static int nest_inbound(struct pnns_request*q)
     if(!sequence||sequence<=pnr_nest_destination.last_sequence||pnr_nest_destination.busy||
        pnns_blocks_storage(&pnr_nest_destination)||nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
     pnr_nest_destination.last_sequence=sequence;
+    if(op==PNNS_SELECT_ROUTE){
+        if(q->bytes||q->total||name[0])return PNNEST_INVALID;
+        int rc=nest_select_route(q->offset);if(!rc)q->verified=pnr_nest_route;return rc;
+    }
+    if(op==PNNS_OUT_PROBE){
+        if((q->offset!=1&&q->offset!=2)||q->bytes||bytes)return PNNEST_INVALID;
+        int rc=nest_journal_start(2,PNNJ_INSPECT,name,q->offset,0,1);
+        q->verified=pnr_nest_journal.phase;return rc;
+    }
     if(op==PNNS_PENDING_INSPECT||op==PNNS_PENDING_FINISH){
         uint32_t direction=q->offset;
         if((direction!=1&&direction!=2)||q->bytes||bytes||nest_source_hold.active||nest_source_tree||
@@ -646,7 +688,8 @@ static int nest_inbound(struct pnns_request*q)
          * requires true source absence; outbound cleanup requires its actual
          * complete published target. No source-remove API is called here. */
         char path[256];uint8_t attr=0;
-        int result=nest_tree_native(pnr_nest_journal.name,path);if(result)return result;
+        int result=nest_root_path(direction==2?pnr_nest_destination.root:pnr_nest_authority.source_queue_native,
+            pnr_nest_journal.name,path);if(result)return result;
         int32_t native=pnns_cm31_api()->attributes(&attr,path);
         if(nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
         if(native&&native!=PNNS_ABSENT)return PNNEST_IO;
@@ -669,7 +712,7 @@ static int nest_inbound(struct pnns_request*q)
         q->verified=pnr_nest_journal.phase;q->total=pnr_nest_journal.bytes;q->bytes=pnr_nest_journal.entries;
         copy(q->data,pnr_nest_journal.digest,32);
         if(q->offset==2){
-            char path[256];uint8_t attr;int result=nest_tree_native(name,path);if(result)return result;
+            char path[256];uint8_t attr;int result=nest_root_path(pnr_nest_destination.root,name,path);if(result)return result;
             int32_t v=pnns_cm31_api()->attributes(&attr,path);
             if(nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
             if(v&&v!=PNNS_ABSENT)return PNNEST_IO;
@@ -761,7 +804,12 @@ static void nest_request(uint32_t op,void *payload)
             if(q->status&&(q->status==PNNEST_IO||q->status==PNNEST_CORRUPT))pnr_nest_source.faulted=1;
         }else
 #endif
-        if(pnr_nest_source.api){q->returned=0;q->status=pnnest_rel31_request(&pnr_nest_source,q);}
+        if(pnr_nest_source.api){q->returned=0;
+#if defined(PNR_PHYSICAL31)
+            if(pnr_nest_route&&!nest_target_read_allowed(q)){q->status=PNNEST_INVALID;return;}
+#endif
+            q->status=pnnest_rel31_request_root(&pnr_nest_source,q,
+            pnr_nest_route?pnr_nest_authority.destination_docs_native:pnr_nest_authority.source_queue_native);}
         else {q->status=PNNEST_UNSUPPORTED;q->returned=0;}
     }else{
         struct pnns_request *q=payload;
@@ -769,7 +817,8 @@ static void nest_request(uint32_t op,void *payload)
         if((q->operation>=PNNS_IN_BEGIN&&q->operation<=PNNS_IN_TREE_FINISH)||
            q->operation==PNNS_IN_REOPEN||q->operation==PNNS_IN_ADOPT||q->operation==PNNS_IN_RESTART_READY||
            q->operation==PNNS_TREE_INSPECT||q->operation==PNNS_IN_TREE_REOPEN||
-           q->operation==PNNS_PENDING_INSPECT||q->operation==PNNS_PENDING_FINISH){
+           q->operation==PNNS_PENDING_INSPECT||q->operation==PNNS_PENDING_FINISH||
+           q->operation==PNNS_SELECT_ROUTE||q->operation==PNNS_OUT_PROBE){
             q->status=nest_inbound(q);
             if(q->status==PNNEST_PENDING_DURABILITY)q->state=PNNS_PENDING;
             if(q->status==PNNEST_IO||q->status==PNNEST_CORRUPT)pnr_stats.fault=PNR_LOWER_FAULT;

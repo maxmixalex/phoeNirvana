@@ -26,9 +26,13 @@ def encode(path):
     start = 0
     while start < len(values):
         end = start+1
-        while end < len(values) and end-start < 16 and values[end] == values[start]:
+        while end < len(values) and end-start < 271 and values[end] == values[start]:
             end += 1
-        runs.append((values[start] << 4) | (end-start-1))
+        count=end-start
+        if count >= 16:
+            runs.extend([(values[start] << 4) | 15, count-16])
+        else:
+            runs.append((values[start] << 4) | (count-1))
         start = end
     return runs
 
@@ -42,7 +46,8 @@ def header(runs):
              '#define PNBA_LOGO_WIDTH 215u', '#define PNBA_LOGO_HEIGHT 33u',
              'static const uint16_t pn_logo_gray[16] = {',
              '    '+','.join('0x%04x'%x for x in palette)+'};',
-             '/* High nibble: gray; low nibble: run length minus one. */',
+             '/* High nibble: gray; low nibble: run length minus one.',
+             ' * Low nibble 15 adds the next byte to a base length of16. */',
              'static const uint8_t pn_logo_runs[] = {']
     for n in range(0,len(runs),24):
         lines.append('    '+','.join('0x%02x'%x for x in runs[n:n+24])+',')

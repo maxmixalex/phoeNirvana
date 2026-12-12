@@ -15,6 +15,10 @@ unsigned char pnsg_payload[8192] __attribute__((aligned(16)));
 volatile uint32_t pnsg_calls, pnsg_ready, pnsg_busy, pnsg_fault, pnsg_closed;
 volatile uint32_t pnsg_last_op, pnsg_last_lba;
 static uint32_t sequence;
+#if defined(PN_SI3_BOOT_PROGRESS)
+/* A typed ARM import from the explicitly paired transient display module. */
+extern void pnna_tick(void);
+#endif
 
 static uint32_t exclude_interrupts(void)
 {
@@ -109,6 +113,23 @@ int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
     pnsg_busy = 0;
 done:
     restore_interrupts(saved);
+#if defined(PN_SI3_BOOT_PROGRESS)
+    /* The private call and bounce copy have completed, the original native
+     * TTBR/stack are restored, and the mailbox is no longer busy. Keep the
+     * caller's IRQ policy. The existing display owner rechecks phase, native
+     * context and panel identity; it does nothing after native UI takeover.
+     * Neither a failed request nor the status-only operation may draw. */
+    if (!rc && op <= 3u) {
+        uint32_t control, table;
+        /* The display code itself is native-only. Reject a foreign mapping
+         * here in the shared gateway, before attempting that instruction
+         * fetch; the owner's own checks then decide whether it may draw. */
+        __asm__ volatile("mrc p15,0,%0,c1,c0,0\n\tmrc p15,0,%1,c2,c0,0"
+                         : "=r"(control), "=r"(table) : : "memory");
+        if ((control & 1u) && (table & 0xffffc000u) == 0xa4004000u)
+            pnna_tick();
+    }
+#endif
     return rc;
 }
 

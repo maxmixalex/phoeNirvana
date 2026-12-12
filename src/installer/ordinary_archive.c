@@ -115,19 +115,19 @@ static int32_t move(void *owner,const char *from,const char *to) {
 }
 static void message(const char *text) {
     uint16_t title[32],body[160];const char *dialog[]={"DLG",0};
-    const char *name=PNA_RESTORE?"Restore container":"Archive container";unsigned n=0;
+    const char *name="phoeNirvana";unsigned n=0;
     while(name[n]&&n+1<32){title[n]=(uint8_t)name[n];n++;}title[n]=0;n=0;
     while(text[n]&&n+1<160){body[n]=(uint8_t)text[n];n++;}body[n]=0;
     int mask=pn_control_irqs(0);pn_show_dialog(0,title,body,dialog);pn_control_irqs(mask);
 }
 int pn_main(int argc,char **argv) {
     (void)argc;(void)argv;uint8_t *scratch=pn_malloc(4096);
-    if(!scratch){message("No validation memory. Container unchanged.");return PNA_ARGUMENT;}
+    if(!scratch){message("Not enough memory. Your files are unchanged.");return PNA_ARGUMENT;}
     struct pna_io io;struct pna_report report;
     io.inspect=inspect;io.record=record;io.rename=move;
     int result=pna_move(&io,scratch,PNA_ARCHIVE,PNA_RESTORE,&report);pn_free(scratch);
-    if(!result)message(PNA_RESTORE?"Original container restored and fully verified. Existing programs and other backups retained.":
-        "Current container archived and fully verified in its unique Documents folder. Existing programs and earlier backups retained.");
-    else message("Archive/restore incomplete. Keep the container, archive folder and record. No file is deleted. Retry only after reviewing these files.");
+    if(!result)message(PNA_RESTORE?"Disk restored. You can start phoeNirvana.":
+        "Disk moved to My Documents. Use Restore to start phoeNirvana again.");
+    else message("Could not finish. No files were deleted. Keep the disk and archive folder; check them before trying again.");
     return result;
 }

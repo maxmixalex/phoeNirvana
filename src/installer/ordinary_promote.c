@@ -18,7 +18,7 @@ extern void pn_show_dialog(int,const void *,const void *,const char **);
  * two bounded UTF16 strings plus an explicit DLG descriptor, never ASCII/2args. */
 static void message(const char *text) {
     uint16_t title[24],body[160];const char *dialog[]={"DLG",0};
-    const char *name="Container staging";uint32_t n=0;
+    const char *name="phoeNirvana";uint32_t n=0;
     while(name[n]&&n+1<24){title[n]=(uint8_t)name[n];++n;}title[n]=0;n=0;
     while(text[n]&&n+1<160){body[n]=(uint8_t)text[n];++n;}body[n]=0;
     int mask=pn_control_irqs(0);
@@ -108,11 +108,11 @@ static int32_t rename_file(void *owner,const char *a,const char *b) {
 int pn_main(int argc,char **argv) {
     (void)argc;(void)argv;
     uint8_t *scratch=pn_malloc(4096);
-    if(!scratch){message("No validation memory. No files changed.");return PNI_ARGUMENT;}
+    if(!scratch){message("Not enough memory. Your files are unchanged.");return PNI_ARGUMENT;}
     struct pni_report report;struct pni_io io;
     io.intent=intent;io.inspect=inspect;io.rename=rename_file;
     int result=pni_promote(&io,scratch,PNI_PRESERVE_OLD,&report);pn_free(scratch);
-    if(!result)message("Exact new container verified. Previous container retained when requested. Start Launcher separately.");
-    else message("Promotion incomplete. Keep staging, intent and backup files. No automatic deletion. Review the exact files before retrying.");
+    if(!result)message("Ready. You can start phoeNirvana.");
+    else message("Setup could not finish. No files were deleted. Keep the installation files; check them before trying again.");
     return result;
 }

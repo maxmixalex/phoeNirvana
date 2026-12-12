@@ -137,8 +137,8 @@ void pnda_hash_progress(uint32_t done,uint32_t total) {pnda_progress(stage,done,
 int pnda_handoff(void) {
     if(!active)return 1;
     pnda_progress(stage,1u,1u);
-    int result=((int (*)(uint32_t,uint32_t,uint32_t))(uintptr_t)PNDA_NATIVE_CODE)
-                (PNDA_DECODER_FRAME,screen_control,PNDA_ABI);
+    int result=((int (*)(uint32_t,uint32_t,uint32_t,uint32_t))(uintptr_t)PNDA_NATIVE_CODE)
+                (PNDA_DECODER_FRAME,screen_control,PNDA_ABI,(render.last_tick<<16)|render.frame);
     if(result) {pnba_release(&render,PNBA_OWNER_DECODER);active=0;}
     return result;
 }

@@ -35,7 +35,7 @@ static int load(struct pnnj31*c,uint32_t index){int rc=slot(c,index);return rc?r
 static void encode(struct pnnj31*c,uint32_t phase,const uint8_t*d){
  uint8_t*p=c->record;zero(p,PNNEST_RECORD_BYTES);
  put(p,MAGIC);put(p+4,phase==4?2:1);put(p+8,phase);put(p+12,c->direction);
- put(p+16,c->kind);put(p+20,c->bytes);put(p+24,c->entries);
+ put(p+16,c->kind);put(p+20,c->bytes);put(p+24,c->entries);put(p+28,c->direction==2?c->route:0);
  copy(p+32,c->uuid,16);copy(p+48,c->stamp,16);copy(p+64,c->roots,32);
  if(d)copy(p+128,d,32);
  copy(p+160,c->name,length(c->name)+1);
@@ -49,7 +49,7 @@ static int decode(struct pnnj31*c,uint32_t phase,const uint8_t*previous,int insp
  const uint8_t*p=c->readback;uint8_t h[32];digest(p,512,h);
  int completed=phase==4&&get(p+4)==2;
  if(get(p)!=MAGIC||(!completed&&get(p+4)!=1)||get(p+8)!=phase||get(p+12)!=c->direction||
-    nonzero(p+28,4)||!equal(p+32,c->uuid,16)||!nonzero(p+48,16)||
+    get(p+28)!=(c->direction==2?c->route:0)||!equal(p+32,c->uuid,16)||!nonzero(p+48,16)||
     !equal(p+64,c->roots,32)||(!completed&&nonzero(p+96,32))||
     !equal(p+160,c->name,256)||!equal(p+416,previous,32)||(!completed&&nonzero(p+448,64))||
     !equal(p+512,h,32)||(phase==1&&nonzero(p+128,32))||
@@ -95,12 +95,31 @@ int pnnj31_bind(struct pnnj31*c,const struct pnns_api*a,const char*root,const ui
  copy(c->root,root,n+1);copy(c->uuid,uuid,16);c->writer=c->reader=-1;
  CSha256 hash;Sha256_Init(&hash);Sha256_Update(&hash,uuid,16);Sha256_Update(&hash,(const uint8_t*)root,n+1);Sha256_Final(&hash,c->roots);return 0;
 }
+int pnnj31_select_route(struct pnnj31*c,uint32_t route,const char*target){
+ if(!held(c)||c->active||c->writer>=0||c->reader>=0)return PNNEST_BUSY;
+ uint32_t n=length(target);if(route>PNNS_ROUTE_LEGACY_SOURCE||n<5||n>116||target[n-1]!='\\')return PNNEST_INVALID;
+ c->route=route;
+ CSha256 hash;Sha256_Init(&hash);Sha256_Update(&hash,c->uuid,16);
+ Sha256_Update(&hash,(const uint8_t*)c->root,length(c->root)+1);
+ if(route){
+  static const uint8_t domain[]="phoeNirvana Nest route 1";uint8_t encoded[4];put(encoded,route);
+  Sha256_Update(&hash,domain,sizeof domain);Sha256_Update(&hash,encoded,sizeof encoded);
+  Sha256_Update(&hash,(const uint8_t*)target,n+1);
+ }
+ Sha256_Final(&hash,c->route_roots);
+ /* A route change discards only the readonly in-memory inspection. It must
+  * not carry an old target proof or recovery authority into another root. */
+ c->phase=c->direction=c->authorization_mask=c->cleanup_only=0;return 0;
+}
 static int begin(struct pnnj31*c,const char*name,uint32_t direction,uint32_t kind,uint32_t bytes,
  uint32_t entries,uint32_t sequence,const uint8_t stamp[16],int inspect){
  if(!held(c)||c->active||c->writer>=0||c->reader>=0)return PNNEST_BUSY;
  if(!pnnest_path_valid(name)||(direction!=1&&direction!=2)||(kind!=1&&kind!=2)||
     bytes>PNNEST_MAX_FILE_BYTES||!entries||entries>128||!stamp||!nonzero(stamp,16))return PNNEST_INVALID;
  for(uint32_t i=0;name[i];i++)if(name[i]=='/')return PNNEST_INVALID;
+ if(direction==2&&c->route)copy(c->roots,c->route_roots,32);
+ else {CSha256 hash;Sha256_Init(&hash);Sha256_Update(&hash,c->uuid,16);
+  Sha256_Update(&hash,(const uint8_t*)c->root,length(c->root)+1);Sha256_Final(&hash,c->roots);}
  c->direction=direction;c->kind=kind;c->bytes=bytes;c->entries=entries;c->sequence=sequence;c->phase=0;c->authorization_mask=0;c->cleanup_only=0;
  zero(c->name,256);copy(c->name,name,length(name));zero(c->digest,32);zero(c->previous,32);
  /* Keep the private records in the captured launcher parent, outside either
@@ -144,6 +163,13 @@ int pnnj31_discover(struct pnnj31*c,const char*file,uint32_t direction){
  for(uint32_t i=10;i<74;i++)if(!((file[i]>='0'&&file[i]<='9')||(file[i]>='a'&&file[i]<='f')))return PNNEST_INVALID;
  uint32_t parent=length(c->root)-5;copy(c->path,c->root,parent);copy(c->path+parent,file,81);
  int rc=load_path(c);if(rc)return rc;
+ /* Other fixed routes have distinct lookup keys. Validate the record before
+  * skipping it, without interpreting it under this route or granting rights. */
+ uint8_t checksum[32];digest(c->readback,512,checksum);
+ if(!equal(checksum,c->readback+512,32)||get(c->readback)!=MAGIC||get(c->readback+12)!=direction)return PNNEST_CORRUPT;
+ uint32_t route=get(c->readback+28);
+ if(route>PNNS_ROUTE_LEGACY_SOURCE||(direction==1&&route))return PNNEST_CONFLICT;
+ if(direction==2&&route!=c->route)return 0;
  char name[256];copy(name,c->readback+160,256);uint32_t kind=get(c->readback+16);
  if(length(name)==256||!pnnest_path_valid(name)||(kind!=1&&kind!=2))return PNNEST_CORRUPT;
  rc=pnnj31_inspect_completed(c,name,direction,kind);
@@ -186,7 +212,7 @@ static int auth_owned(struct pnnj31*c){
  const uint8_t*p=c->readback;uint8_t h[32];digest(p,512,h);int parent=0;
  for(uint32_t i=0;i<c->phase;i++)if(equal(p+416,c->heads[i],32))parent=1;
  return get(p)==AUTH_MAGIC&&get(p+4)==1&&get(p+8)==5&&get(p+12)==c->direction&&
-   get(p+16)==c->kind&&get(p+20)==c->bytes&&get(p+24)==c->entries&&!nonzero(p+28,4)&&
+   get(p+16)==c->kind&&get(p+20)==c->bytes&&get(p+24)==c->entries&&get(p+28)==(c->direction==2?c->route:0)&&
    equal(p+32,c->uuid,16)&&nonzero(p+48,16)&&equal(p+64,c->roots,32)&&!nonzero(p+96,32)&&
    equal(p+128,c->digest,32)&&equal(p+160,c->name,256)&&parent&&!nonzero(p+448,64)&&equal(p+512,h,32);
 }

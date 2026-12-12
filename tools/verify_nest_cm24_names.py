@@ -177,15 +177,20 @@ def exercise(u, call, state):
         setup_rows=state['queue_setup_cases']=[]
         assert mkdir('/Setup Documents')==0
         rc,counts=setup('/Setup Documents')
-        assert rc==0 and counts['setup_created']==1 and counts['setup_mkdir_calls']==1 and counts['setup_sync_calls']==1
+        actual=bytes(u.mem_read(symbols['setup_path'],256)).split(b'\0')[0].decode()
+        routed=actual=='/Setup Documents/phoeNirvana/nest';parts=2 if routed else 1
+        assert actual in('/Setup Documents/nest','/Setup Documents/phoeNirvana/nest')
+        assert rc==0 and counts['setup_created']==parts and counts['setup_mkdir_calls']==parts and counts['setup_sync_calls']==parts
         made=listing('/Setup Documents')
-        assert len(made)==1 and made[0]['name']=='nest' and made[0]['attributes']&16
+        assert len(made)==1 and made[0]['name']==('phoeNirvana'if routed else'nest') and made[0]['attributes']&16
+        if routed:
+            made=listing('/Setup Documents/phoeNirvana');assert len(made)==1 and made[0]['name']=='nest'and made[0]['attributes']&16
         rc,counts=setup('/Setup Documents',low=1,readonly=True)
         assert rc==0 and not counts['setup_created'] and not counts['setup_poll_calls']
-        setup_rows.append(dict(name='first install and empty repeated launch',created=1,repeat_writes=0))
+        setup_rows.append(dict(name='first install and empty repeated launch',created=parts,queue=actual,repeat_writes=0))
         for root in ('/Setup Leaf Type',):
             assert mkdir(root)==0
-            conflict=root+'/nest'
+            conflict=root+('/phoeNirvana'if routed else'/nest')
             create(conflict,b'UNCHANGED TYPE CONFLICT')
             rc,counts=setup(root,readonly=True)
             assert rc==-6104 and not counts['setup_created']
@@ -196,8 +201,8 @@ def exercise(u, call, state):
         assert rc==4 and not counts['setup_created']
         assert not listing('/Setup Low')
         rc,counts=setup('/Setup Low')
-        assert rc==0 and counts['setup_created']==1
-        setup_rows.append(dict(name='low power then safe retry',refusal_writes=0,retry_created=1))
+        assert rc==0 and counts['setup_created']==parts
+        setup_rows.append(dict(name='low power then safe retry',refusal_writes=0,retry_created=parts))
         rc,counts=setup('/Missing Documents',readonly=True)
         assert rc==-6102 and not counts['setup_created']
         setup_rows.append(dict(name='missing Documents root',refused=True,writes=0))

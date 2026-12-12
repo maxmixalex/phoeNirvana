@@ -1,6 +1,6 @@
 # Public exclusion inventory
 
-The export selects 1,101 text source/tool/test files from a 5,428-file private baseline. It excludes 4,327 baseline files before adding publication documentation and a public test entry point. A few selected text files have machine-specific paths replaced with placeholders; the baseline mapping records those changes.
+The initial export audit selected 1,101 text source/tool/test files from its 5,428-file private baseline, excluding 4,327 files before adding publication documentation and a public test entry point. The counts below describe that initial audit. Later reviewed increments, including the final R6 source selection, are identified by the current SOURCE-MANIFEST.json rather than being silently added to these historical counts. Selected text files with machine-specific paths replaced by placeholders retain their baseline mapping.
 
 No private Git objects, refs, reflogs, or author history are imported. The private original remains intact. Categories below count baseline files, not unique Git objects.
 
@@ -58,3 +58,21 @@ Explicit embedded-material exclusions:
 Entire historical evidence, input locks, qualification records, and private documentation are omitted; their detailed filenames and private locators are deliberately not republished. The excluded legacy compatibility/runtime material needs separate redistribution-provenance review. Ordinary source identifiers containing NAND, firmware, serial, or font are not themselves payloads. Retained arrays are reviewed protocol constants, synthetic data, original project artwork, public-domain codec constants, or open-source model snippets.
 
 Known credential signatures and private locators were screened across all reachable history objects and expanded archives. This bounded screen is not a guarantee that arbitrary secrets can be recognized. No newly rejected serializer repair was imported.
+
+## Product maturation source increment
+
+The original exclusion categories above still apply. The later product source
+increment additionally keeps these two new files private:
+
+| Source path | Reason |
+| --- | --- |
+| `src/browser/pn_browser_trampoline.S` | Two displaced original browser prologues |
+| `tools/build_si34_browser.py` | Embedded original prologue guards and the corresponding native build closure |
+
+The project browser engine, native adapters, synthetic component fixtures and
+typed-function import verifier are included. Their presence does not supply
+the excluded prologues or complete the native build. New private admission
+catalog entries, power evidence, model media, source-dependent receipts,
+recorded screens and original animation resources remain excluded. Original
+animation input may be read privately by an extraction tool; no original
+bitmap or generated original-resource header is added to this repository.

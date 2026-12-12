@@ -58,7 +58,8 @@ def stage_fixtures(module):
         if case=='nest_itself':relative='NeSt'
         encoded=b'\xff.tns'if case=='invalid_utf8'else relative.encode()
         u.mem_write(PATH,encoded+b'\0');u.mem_write(DOCS,b'/documents/\0')
-        source='/documents/'+relative;target='/documents/nest/'+relative.rsplit('/',1)[-1]
+        queue_path='/documents/phoeNirvana/nest'if f.m.get('fixed_queue_routes')else'/documents/nest'
+        source='/documents/'+relative;target=queue_path+'/'+relative.rsplit('/',1)[-1]
         directory=case=='directory';kind=2 if directory else 1;renamed=[False];polls=[0];syncs=[0]
         queue=[case!='queue_missing'];changes=[]
         if case=='active_transfer':f.put(report,1)
@@ -86,7 +87,7 @@ def stage_fixtures(module):
                 polls[0]+=1;f.events.append('power')
                 f.ret(4 if case=='low_battery'or(case=='late_low_battery'and polls[0]>1)else 0);return
             if pc==(s['capacity_gate']&~1):
-                assert (a,b,c,d)==(1,0,1,1)or(case=='queue_missing'and(a,b,c,d)==(1,0,0,1))
+                assert (a,b,c,d)==(1,0,1,1)or(case=='queue_missing'and(a,b,c,d)==(1,0,0,2 if f.m.get('fixed_queue_routes')else 1))
                 f.events.append('metadata_admission')
                 if case=='low_space':f.put(report+76,1)
                 f.ret(-6107 if case=='low_space'else 0);return
@@ -95,7 +96,8 @@ def stage_fixtures(module):
                 path=f.string(b);assert path.startswith('A:\\');path=path[2:].replace('\\','/')
                 attr=0;native=0
                 if path.rstrip('/')=='/documents':attr=16
-                elif path=='/documents/nest':attr=0 if case=='queue_is_file'else 16;native=0 if queue[0]else -3024
+                elif f.m.get('fixed_queue_routes')and path=='/documents/phoeNirvana':attr=16
+                elif path==queue_path:attr=0 if case=='queue_is_file'else 16;native=0 if queue[0]else -3024
                 elif path==source:
                     native=-777 if case=='source_io'else -3024 if case=='source_absent'or(renamed[0]and case!='source_still_present')else 0
                     attr=16 if directory or case=='source_kind'else 0
@@ -106,7 +108,7 @@ def stage_fixtures(module):
                 else:raise AssertionError(('unexpected attribute path',path))
                 u.mem_write(a,bytes([attr]));f.ret(native);return
             if pc==0x104cbfdc:
-                assert f.string(a)=='A:\\documents\\nest';queue[0]=True
+                assert f.string(a)=='A:'+queue_path.replace('/','\\');queue[0]=True
                 changes.append('mkdir');f.ret();return
             if pc==stat:
                 path=f.string(a);assert path in (source,target)
@@ -160,6 +162,10 @@ def home_callback_fixtures(module):
         if case=='already_registered':f.put(s['home_notice'],0x116d2400)
         def hook(cpu,pc,size,unused):
             if pc==0x1002e0a0:f.events.append('original_home');f.ret();return
+            if pc==0x100ad878:
+                assert f.events[-1]=='original_home'
+                assert cpu.reg_read(ar.UC_ARM_REG_R0)==6 and cpu.reg_read(ar.UC_ARM_REG_R1)==2
+                f.events.append('connector_info_off');f.ret();return
             if pc==callback:
                 assert not f.word(s['home_notice']);f.events.append('external_notice')
                 if case=='reentrant':
@@ -254,7 +260,8 @@ def browser_fixtures(module):
             valid=case in ('file','nested_chinese_space','folder','collision','low_battery')
             assert bool(selected)==valid,(case,selected,f.events)
             if valid:assert selected==[(parent+leaf,2 if case=='folder'else 1,957)]
-            if case in ('file','nested_chinese_space','folder'):assert f.events==['guarded_move','original_refresh','status']
+            if case in ('file','nested_chinese_space','folder'):
+                assert f.events==['guarded_move','original_refresh']+([]if f.m.get('quiet_success_ui')else['status'])
             elif case.startswith('ignored_'):assert not f.events
             else:assert f.events[-1]=='status'and'original_refresh'not in f.events
         rows.append(dict(name=case,passed=True,events=f.events,selected=selected,
