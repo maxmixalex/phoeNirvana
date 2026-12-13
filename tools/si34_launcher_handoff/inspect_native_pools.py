@@ -26,7 +26,9 @@ def font_allocator(runtime, ram):
     plan=read_json(pinned(module['plan'],1024*1024))
     check(len(plan['fonts'])==74 and all(x['bytes']>=4096 for x in plan['fonts']), 'font pool plan differs')
     stats=struct.unpack('<32I',ram.physical(module['symbols']['pnv_stats'],128))
-    end=min(module['symbols']['pnv_stats'],module['symbols']['pnv_tags']);base=module['module_start']
+    mutable=['pnv_stats','pnv_tags']
+    if module.get('boot_frame_pool'):mutable+=['pnv_boot_control','pnv_boot_pool']
+    end=min(module['symbols'][name] for name in mutable);base=module['module_start']
     binary=pinned(module['binary'],16384).read_bytes()
     check(ram.physical(base,end-base)==binary[:end-base], 'running font code/directory differs')
     check(stats[2]==0,'font page decoder reported an error')
@@ -37,7 +39,22 @@ def font_allocator(runtime, ram):
         check(sum(x['bytes']-40 for x in extra)==module['conditional_native_free_payload'],'payload differs')
     else:
         check(stats[4]==stats[8]==stats[9]==0,'observation-only module created pools');extra=[]
-    return extra,dict(module=row['manifest'],enabled=module['pool_registration_enabled'],
+    boot=None
+    if module.get('boot_frame_pool'):
+        binding=module['boot_frame_pool']
+        check(row.get('boot_frame_pool')==binding,'boot-frame runtime binding differs')
+        phase,creates,status,allocations=struct.unpack('<4I',ram.physical(module['symbols']['pnv_boot_pool'],16))
+        check((phase==0 and creates==status==allocations==0) or
+              (phase==2 and creates==1 and status==0) or
+              (phase==3 and creates==1 and status!=0 and allocations==0),
+              'boot-frame allocator is in progress or has an inconsistent receipt')
+        if phase==2:
+            extra.append(dict(address=hex(module['symbols']['pnv_boot_control']),name='PNBOOT',
+                start=hex(binding['address']),bytes=binding['bytes']))
+        boot=dict(binding=binding,phase=phase,create_calls=creates,create_status=status,
+            allocation_successes=allocations,registered=phase==2,
+            initial_registered_payload=binding['conditional_native_free_payload'] if phase==2 else 0)
+    result=dict(module=row['manifest'],enabled=module['pool_registration_enabled'],
         native_code_and_directory_equal=True,cache_hits=stats[0],cache_misses=stats[1],
         decoder_errors=stats[2],ordinary_bitmap_reads=stats[3],registered_pools=stats[4],
         supplemental_native_allocation_successes=stats[5],original_pool_allocation_successes=stats[6],
@@ -45,6 +62,8 @@ def font_allocator(runtime, ram):
         initial_registered_payload=sum(x['bytes']-40 for x in extra),
         actual_supplemental_allocation_observed=stats[5]>0,endpoint_only=True,
         full_application_regression_qualified=False)
+    if boot is not None:result['boot_frame_allocator']=boot
+    return extra,result
 
 
 def main():

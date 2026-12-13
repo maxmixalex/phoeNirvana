@@ -260,9 +260,11 @@ def home_notice_fixtures(nest_module):
             return b[:end].decode('utf-16le')
         put(report+44,int(name!='no_notice'));put(report+12,1);put(report+24,1)
         if name=='successful_transfer':put(report+24,0);put(report+80,1)
-        if name=='legacy_with_conflict':put(s['legacy_completed'],1);put(report+20,1)
+        if name=='legacy_with_conflict':u.mem_write(s['legacy_completed'],b'\1');put(report+20,1)
         if name=='active_transfer':put(report,1)
         if name=='active_lease':put(s['active_lease'],0x18000200)
+        boot=nm.get('ndless_boot')
+        if boot:put(boot['phase'],2)
         if name=='large_counts':
             for off in (12,16,20):put(report+off,0xffffffff)
         def ret(cpu,value=0):
@@ -287,6 +289,11 @@ def home_notice_fixtures(nest_module):
                 return
             if pc==reenter:
                 events.append('reentrant_menu_return');cpu.reg_write(ar.UC_ARM_REG_PC,modal_return[0]);return
+            if boot and pc==boot['initializer_continuation']:
+                assert not word(report) and not word(s['active_lease']) and word(boot['phase'])==3
+                assert events and events[0]=='original_first_UI' and 'connector_info_off' in events
+                assert not(cpu.reg_read(ar.UC_ARM_REG_CPSR)&0xc0)
+                events.append('explicit_Ndless_initializer');ret(cpu,1);return
             assert pc not in tuple(s[k]&~1 for k in ('pnlog_cm24_pause','pnns_cm24_acquire','run')), 'Home notice attempted storage work'
         u.hook_add(uc.UC_HOOK_CODE,hook)
         def call():
@@ -301,6 +308,8 @@ def home_notice_fixtures(nest_module):
             assert word(report+44)==1;put(report,0);put(s['active_lease'],0)
         call()
         assert len(bodies)==int(name not in ('no_notice','successful_transfer')) and not word(report+44)
+        if boot:
+            assert events.count('explicit_Ndless_initializer')==1 and word(boot['phase'])==4
         if bodies:
             prefix=('已移交 ' if name=='chinese' else 'Moved ')if nm.get('session_durability_consumer')else(
                 '源文件和未完成队列已保留。' if name=='chinese' else 'Source files and pending queues are kept.')
@@ -310,7 +319,8 @@ def home_notice_fixtures(nest_module):
             assert bodies[0].startswith(prefix)
             assert len(bodies[0])<=191
         rows.append(dict(name=name,events=events,modal_count=len(bodies),body=bodies[0] if bodies else None,
-                         original_initializer_preserved=True,returned_ABI_preserved=True,passed=True))
+                         original_initializer_preserved=True,returned_ABI_preserved=True,
+                         ndless_initializer_once_after_UI_without_lease=bool(boot),passed=True))
     return dict(module=pin(nest_module),cases=rows,passed=True,original_UI_calls_are_explicit_fixtures=True,
                 native_UI_qualified=False,storage_calls=0)
 

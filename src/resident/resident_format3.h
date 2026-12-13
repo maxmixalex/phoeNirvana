@@ -40,8 +40,10 @@ int32_t pnr3_init(struct pnr3_service *,const struct pnr3_config *,
                  pnst_rel31_lease_fn,void *lease_owner,
                  int32_t (*lower_sync)(void *),void *lower_owner);
 int32_t pnr3_read(struct pnr3_service *,uint32_t lba,void *,uint32_t count);
-/* Uses recovered transaction.last_txid + 1; request sequence is not an input.
- * A successful return follows journal and logical-data durability barriers. */
+/* Changed bytes use recovered transaction.last_txid + 1; request sequence is
+ * not an input. Byte-identical data consumes no transaction ID and still
+ * crosses the original sync barrier. Reads, identity/lease checks and failures
+ * are unchanged; differing data retains all journal and replay barriers. */
 int32_t pnr3_write(struct pnr3_service *,uint32_t lba,const void *,uint32_t count);
 int32_t pnr3_sync(struct pnr3_service *);
 /* Sync/recoverable close, then final close/unmount/lower-sync without reopen. */

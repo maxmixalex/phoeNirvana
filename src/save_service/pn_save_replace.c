@@ -102,7 +102,9 @@ static int complete(const struct pnsv_io *io,void *owner,const char *journal,
         if(io->sync(owner))return PNSV_IO;
         if(m==PNSV_OK&&io->remove(owner,tmp))return PNSV_IO;
         if(b==PNSV_OK&&io->remove(owner,bak))return PNSV_IO;
-        if(io->sync(owner))return PNSV_IO;
+        /* The target is already committed above. Order cleanup before intent
+         * removal only when cleanup actually changed the namespace. */
+        if((m==PNSV_OK||b==PNSV_OK)&&io->sync(owner))return PNSV_IO;
         if(io->remove(owner,journal)||io->sync(owner))return PNSV_IO;
         return PNSV_OK;
     }
@@ -114,8 +116,10 @@ static int complete(const struct pnsv_io *io,void *owner,const char *journal,
     if(io->rename(owner,tmp,i->target)||io->sync(owner))return PNSV_IO;
     /* Verify the new name before discarding the previous valid file. */
     if(io->fingerprint(owner,i->target,&target)!=PNSV_OK||!same(&target,&i->new_file))return PNSV_CONFLICT;
-    if(i->old_present&&io->remove(owner,bak))return PNSV_IO;
-    if(io->sync(owner)||io->remove(owner,journal)||io->sync(owner))return PNSV_IO;
+    /* New files have no backup to remove: publication was synchronized before
+     * readback, and the final synchronization still commits intent removal. */
+    if(i->old_present&&(io->remove(owner,bak)||io->sync(owner)))return PNSV_IO;
+    if(io->remove(owner,journal)||io->sync(owner))return PNSV_IO;
     return PNSV_OK;
 }
 

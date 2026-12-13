@@ -56,6 +56,17 @@ def derive_authority(elf_pin, pages, image, epoch):
     require(ms['sh_flags'] & 2 and not (ms['sh_flags'] & 1) and
             0 <= off <= ms['sh_size'] - 20, 'Nest layout marker is not bounded readonly data')
     layout_bytes = ms.data()[off:off + 20]
+    resource = [s for s in table.iter_symbols() if s.name == 'pnr_ndless_resource_protocol']
+    resource_pin = None
+    if resource:
+        require(len(resource)==1 and resource[0]['st_size']==20 and
+                type(resource[0]['st_shndx']) is int, 'Ndless resource authority marker differs')
+        rm=resource[0];rs=elf.get_section(rm['st_shndx']);ro=rm['st_value']-rs['sh_addr']
+        expected=struct.pack('<5I',0x52444e50,1,2,9,1324)
+        require(rs['sh_type']=='SHT_PROGBITS' and rs['sh_flags']&2 and not(rs['sh_flags']&1) and
+                0<=ro<=rs['sh_size']-20 and rs.data()[ro:ro+20]==expected,
+                'Ndless fixed read-only authority capability differs')
+        resource_pin=dict(address=rm['st_value'],bytes=20,sha256=hashlib.sha256(expected).hexdigest())
     commit = [s for s in table.iter_symbols() if s.name == 'pnr_nest_commit_protocol']
     expected_layout = (528, 1892, 2672, 1324, 1324)
     if commit:
@@ -90,7 +101,7 @@ def derive_authority(elf_pin, pages, image, epoch):
     require(len(image) >= physical + size - BASE, 'Nest authority outside runtime image')
     initial = image[physical - BASE:physical - BASE + size]
     require(initial == bytes(size), 'Nest authority is not initially disabled/zero')
-    return dict(schema='si34-nest-private-authority/1', physical=physical,
+    result=dict(schema='si34-nest-private-authority/1', physical=physical,
                 bytes=size, private_va=va, physical_lo=lo, physical_hi=lo + 4096,
                 epoch=epoch, symbol_pin=dict(name=symbol.name, value=va, bytes=size,
                     section=section.name, resident_elf=elf_pin),
@@ -99,3 +110,5 @@ def derive_authority(elf_pin, pages, image, epoch):
                 zero_initial_sha256=hashlib.sha256(initial).hexdigest(),
                 writer='paired-stock-launcher-and-decoder-before-guest-entry',
                 guest_rebinding_allowed=False)
+    if resource_pin:result.update(authority_version=2,ndless_resource_protocol=resource_pin)
+    return result

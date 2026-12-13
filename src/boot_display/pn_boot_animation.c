@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MIT
- * Original project artwork. No TI bitmap, font or brand graphic is embedded.
+ * Original project artwork. No TI bitmap, font or brand graphic is distributed
+ * in this source. Authorized local builds may include a verified private font.
  * The 160x7 region and whitespace follow the small native loading indicator.
  */
 #include "pn_boot_animation.h"
 #include "pn_boot_logo.h"
+#ifdef PN_BOOT_FONT_HEADER
+#include PN_BOOT_FONT_HEADER
+#endif
 #ifdef PNBA_COMPACT
 /* Only the native display module uses Thumb helpers; the external display
  * hooks and CP15/CPSR code remain ARM. No runtime region is enlarged. */
@@ -142,17 +146,79 @@ int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
     pnba_pulse(pixels,stride,format,0);s->updates=1;
     return 1;
 }
+#ifdef PN_BOOT_FONT_HEADER
+_Static_assert(PN_BOOT_FONT_HEIGHT==PNBA_TEXT_HEIGHT && PNBA_STAGE_COUNT<100u,
+               "private boot font and bounded stage numbering differ");
+/* The ordinary Launcher is a position-independent PRG with no writable
+ * globals. A string table of pointers would require .data.rel.ro fixups.
+ * Eleven bounded NUL-terminated names need no pointer relocation. */
+static const char stage_names[]=
+#define PN_BOOT_STAGE(name, text) text "\0"
+#include "pn_boot_stages.def"
+#undef PN_BOOT_STAGE
+;
+static unsigned number(char *text,unsigned used,unsigned value) {
+    unsigned tens=small_quotient(value,10u);
+    if(tens)text[used++]=(char)('0'+tens);
+    text[used++]=(char)('0'+value-tens*10u);return used;
+}
+static int stage_text(struct pnba_state *s,uint32_t stage) {
+    if(!stage || stage>PNBA_STAGE_COUNT)return 0;
+    char text[64];unsigned used=0,width=0;
+    const char *name=stage_names;
+    for(uint32_t index=1;index<stage;index++){
+        while(*name)++name;
+        ++name;
+    }
+    while(*name) {
+        if(used>=sizeof(text)-13u)return 0;
+        text[used++]=*name++;
+    }
+    text[used++]=' ';text[used++]='(';
+    used=number(text,used,stage);text[used++]='/';
+    used=number(text,used,PNBA_STAGE_COUNT);text[used++]=')';
+    text[used++]='.';text[used++]='.';text[used++]='.';
+    for(unsigned i=0;i<used;++i) {
+        unsigned c=(unsigned char)text[i];
+        if(c<32u || c>126u || pn_boot_font_map[c-32u]==255u)return 0;
+        width+=pn_boot_font_glyphs[pn_boot_font_map[c-32u]].advance;
+    }
+    if(width>PNBA_WIDTH-2u)return 0;
+    /* One small line in the existing owner's frame. Glyph advances, signed
+     * bearings and all 13 original rows are kept without scaling or smoothing. */
+    for(unsigned y=0;y<PNBA_TEXT_HEIGHT;++y)
+        for(unsigned x=0;x<PNBA_WIDTH;++x)s->pixels[(PNBA_TEXT_Y+y)*s->stride+x]=0;
+    unsigned pen=(PNBA_WIDTH-width)/2u;
+    for(unsigned i=0;i<used;++i) {
+        const struct pn_boot_glyph *g=&pn_boot_font_glyphs[pn_boot_font_map[(unsigned char)text[i]-32u]];
+        int left=(int)pen+g->bearing;
+        for(unsigned y=0;y<PNBA_TEXT_HEIGHT;++y)
+            for(unsigned x=0;x<g->width;++x)
+                if(g->rows[y]&(0x80u>>x)) {
+                    int pixel=left+(int)x;
+                    if(pixel>=0 && pixel<(int)PNBA_WIDTH)
+                        s->pixels[(PNBA_TEXT_Y+y)*s->stride+(unsigned)pixel]=0xffffu;
+                }
+        pen+=g->advance;
+    }
+    return 1;
+}
+#endif
 int pnba_step(struct pnba_state *s, uint32_t owner, uint32_t tick,
               uint32_t stage, uint32_t done, uint32_t total) {
     if (!s || !s->active || s->owner!=owner || s->error || (total && done>total)) return 0;
     unsigned advanced=pnba_advance(&s->last_tick,&s->frame,tick);
     if (s->stage==stage && !advanced) return 0;
+    int changed=PNBA_DIRTY_BAR;
+#ifdef PN_BOOT_FONT_HEADER
+    if(s->stage!=stage && stage_text(s,stage))changed|=PNBA_DIRTY_TEXT;
+#endif
     s->stage=stage;
     /* The same loading animation spans all boot phases. A hash/decode byte
      * count describes just one stage, not the progress of the whole boot. */
     pnba_pulse(s->pixels,s->stride,s->format,s->frame);
     ++s->updates;
-    return 1;
+    return changed;
 }
 static void stop_text(struct pnba_state *s,const char *text,unsigned x,unsigned y) {
     static const char extra[]="OPRSTULGIN";
@@ -176,7 +242,9 @@ int pnba_error(struct pnba_state *s, uint32_t owner, uint32_t error) {
             s->pixels[(PNBA_BAR_Y+y)*s->stride+PNBA_BAR_X+x]=color(s->format,0xb904u);
     ++s->updates;
     for (unsigned y=134; y<170; ++y)
-        for (unsigned x=79; x<239; ++x) s->pixels[y*s->stride+x]=0;
+        for (unsigned x=y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?0u:79u;
+             x<(y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?PNBA_WIDTH:239u); ++x)
+            s->pixels[y*s->stride+x]=0;
     stop_text(s,"STARTUP STOPPED",118u,136u);
     letter(s,14u,128u,148u,1u,0xe73cu); /* E followed by the exact hex code. */
     for (unsigned i=0; i<8; ++i) letter(s,(error>>(28u-i*4u))&15u,136u+i*6u,148u,1u,0xe73cu);

@@ -288,20 +288,48 @@ static int clipboard_set(void){
     int32_t rc=FN(int32_t(*)(const void*,uint32_t,const uint16_t*),0x105ee21cu)(data,sizeof data,format);
     if(rc||!clipboard_valid()){selected.mode=0;return PNBC_IO;}return 0;
 }
+struct pnbc_power_text { const char*locale;const uint16_t*title,*body; };
+static const struct pnbc_power_text*power_text(const char*locale){
+    /* These are the locales retained by the exact CM24 system resources.
+     * PNBC_POWER also covers unavailable or busy voltage readings: it must
+     * not tell the user that an unverified sample proved a low battery. */
+    static const struct pnbc_power_text text[]={
+        {"en",u"File operation",u"Battery low or unavailable.\nYour file has been kept."},
+        {"en_GB",u"File operation",u"Battery low or unavailable.\nYour file has been kept."},
+        {"da",u"Filhandling",u"Lavt eller ukendt batteriniveau.\nFilen er bevaret."},
+        {"de",u"Dateivorgang",u"Akku schwach oder nicht lesbar.\nDie Datei bleibt erhalten."},
+        {"es",u"Operación de archivo",u"Batería baja o sin lectura.\nEl archivo se ha conservado."},
+        {"fi",u"Tiedostotoiminto",u"Akun varausta ei voi lukea tai se on vähissä.\nTiedosto on tallessa."},
+        {"fr",u"Opération sur le fichier",u"Batterie faible ou non lisible.\nVotre fichier est conservé."},
+        {"it",u"Operazione sul file",u"Batteria scarica o non leggibile.\nIl file è stato conservato."},
+        {"nl",u"Bestandsbewerking",u"Batterij bijna leeg of niet leesbaar.\nHet bestand is behouden."},
+        {"nl_BE",u"Bestandsbewerking",u"Batterij bijna leeg of niet leesbaar.\nHet bestand is behouden."},
+        {"no",u"Filhandling",u"Lavt eller ukjent batterinivå.\nFilen er beholdt."},
+        {"pt",u"Operação de ficheiro",u"Bateria fraca ou sem leitura.\nO ficheiro foi mantido."},
+        {"sv",u"Filåtgärd",u"Batterinivån är låg eller okänd.\nFilen finns kvar."},
+        {"zh_CN",u"文件操作",u"电量不足或暂时无法读取。\n原文件已保留。"},
+        {"zh_TW",u"檔案操作",u"電量不足或暫時無法讀取。\n原始檔案已保留。"}
+    };
+    if(locale)for(uint32_t i=0;i<sizeof text/sizeof text[0];i++){
+        const char*a=locale,*b=text[i].locale;while(*a&&*a==*b){++a;++b;}
+        if(!*a&&!*b)return &text[i];
+    }
+    return &text[0];
+}
 static void status(int rc){
     if(!rc)return;const char*l=FN(const char*(*)(void),0x10061c3cu)();int zh=l&&l[0]=='z'&&l[1]=='h';
-    const uint16_t*body;
+    const uint16_t*body,*title=zh?u"文件操作":u"File operation";
     if(rc==PNBC_CONFLICT)body=zh?u"已存在同名文件。":u"A file with this name already exists.";
     else if(rc==PNBC_CHANGED)body=zh?u"原文件已更改，请重新选择。":u"The source changed. Select it again.";
     else if(rc==PNBC_SPACE)body=zh?u"存储空间不足。原文件已保留。":u"Not enough storage. The source is kept.";
-    else if(rc==PNBC_POWER)body=zh?u"电量不足。原文件已保留。":u"Battery is low. The source is kept.";
+    else if(rc==PNBC_POWER){const struct pnbc_power_text*t=power_text(l);title=t->title;body=t->body;}
     else if(rc==PNBC_LIMIT)body=zh?u"文件夹层级或名称过长。原文件已保留。":u"The folder depth or path is too long. The source is kept.";
     else if(rc==PNBC_INVALID)body=zh?u"无法粘贴到此位置。":u"Cannot paste here.";
     else body=work.published?(zh?u"文件已移到目标位置。请检查文件。":u"The file reached its destination. Please check it."):
         (zh?u"操作未完成。原文件已保留。":u"The operation did not finish. The source is kept.");
     static const char id[]="DLG PHOE - File operation";const uint32_t cfg[2]={(uint32_t)(uintptr_t)id,0};
     FN(void(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),0x10041648u)
-        (0,zh?u"文件操作":u"File operation",body,cfg);
+        (0,title,body,cfg);
 }
 ARM int pnbc_cm24_enabled(uint32_t b,uint32_t command){
     if(command!=CUT&&command!=COPY&&command!=PASTE)return pnbc_original_enabled(b,command);

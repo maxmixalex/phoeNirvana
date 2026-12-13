@@ -18,7 +18,8 @@ ID='native-boot-display-cm24-v1'
 DISPLAY_ABI=2
 SOURCES=('src/boot_display/pn_boot_display_handoff.h','src/boot_display/pn_native_animation.c',
          'src/boot_display/pn_native_animation.S','src/boot_display/pn_native_animation.ld',
-         'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h')
+         'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h',
+         'src/boot_display/pn_boot_stages.def')
 HOOKS=((0x10010348,'pnna_lcd_dispatch','native LCD dispatcher wrapper'),
        (0x11534b48,'pnna_display_copy_hook','retain only verified native zero initialization copies; release before content copy'),
        (0x114f9fec,'pnna_log_io_hook','actual LOGFS backing I/O progress'))
@@ -60,16 +61,30 @@ def patches(raw,symbols):
     return rows
 
 
-def guard_image(image,raw,rows,patched):
+def guard_image(image,raw,rows,patched,ndless_gate=None):
     # The service-vector entry lies outside the implementation closure. Check
     # every exact hook independently in both apply and verification paths.
     for r in rows:
         check(image[r['address']-BASE:r['address']-BASE+4]==bytes.fromhex(r['after' if patched else 'before']),
               'native display hook bytes differ')
+    overlays=list(rows)
+    if ndless_gate is not None:
+        # The paired Nest module owns this one instruction in the larger
+        # display/initializer closure. Its ELF-derived target is checked by
+        # load_module below; no other closure byte is exempted.
+        from build_si34_nest import NDLESS_ENTRY, NDLESS_CONTINUATION
+        check(patched and ndless_gate['address']==NDLESS_ENTRY and
+              ndless_gate['before']==branch(NDLESS_ENTRY,NDLESS_CONTINUATION,False).hex() and
+              len(bytes.fromhex(ndless_gate['after']))==4 and
+              raw[NDLESS_ENTRY-BASE:NDLESS_ENTRY-BASE+4]==bytes.fromhex(ndless_gate['before']) and
+              image[NDLESS_ENTRY-BASE:NDLESS_ENTRY-BASE+4]==bytes.fromhex(ndless_gate['after']) and
+              all(r['address']!=NDLESS_ENTRY for r in rows),
+              'paired Ndless display-closure instruction differs')
+        overlays.append(ndless_gate)
     for lo,hi in GUARDS:
         expected=bytearray(raw[lo-BASE:hi-BASE])
         if patched:
-            for r in rows:
+            for r in overlays:
                 if lo<=r['address']<hi:expected[r['address']-lo:r['address']-lo+4]=bytes.fromhex(r['after'])
         check(image[lo-BASE:hi-BASE]==expected,'native display original closure differs')
 
@@ -78,6 +93,15 @@ def load_module(path):
     m=json.loads(Path(path).read_text())
     check(m['schema']=='si34-native-boot-display-build/1' and all(m.get(k)is v for k,v in SCOPE.items()),'display scope')
     for p in (m['original'],m['elf'],m['pages'],*m['sources']):check(pin(p['path'])==p,'display input changed')
+    if m.get('boot_text'):
+        from si34_boot_font import load_font
+        text=m['boot_text'];check(pin(text['manifest']['path'])==text['manifest'],'private boot font manifest changed')
+        font=load_font(text['manifest']['path'])
+        check(pin(text['header']['path'])==text['header'] and
+              Path(text['header']['path']).read_bytes()==Path(font['header']['path']).read_bytes() and
+              text['line_metrics']==font['line_metrics'] and text['stage_count']==len(font['line_metrics']) and
+              text['native_font_cache_bytes']==0 and text['stage_clock']=='actual-synchronous-boundaries',
+              'boot stage font/catalog contract differs')
     raw=Path(m['original']['path']).read_bytes();check(sha(raw)==RAW_SHA,'exact CM24 required')
     blob,symbols=elf_data(m['elf']['path'])
     error_export='pnna_error' in symbols
@@ -108,7 +132,7 @@ def apply_module(image,original,path,used_end,reserved_end):
                 mapping='native-common-TTBR-identity',private_mapping=False,**SCOPE)
 
 
-def verify_module(row,image,used_end,reserved_end):
+def verify_module(row,image,used_end,reserved_end,*,nest_module=None):
     m,blob,symbols=load_module(row['manifest']['path'])
     check(row['manifest']==pin(row['manifest']['path']) and row['id']==ID and row['physical_start']==START and
           row['bytes']==END-START and row['pages']==m['pages'] and row['symbols']==symbols and row['patches']==m['patches'],
@@ -121,29 +145,48 @@ def verify_module(row,image,used_end,reserved_end):
           image[used_end-BASE:START-BASE]==bytes([0xa7])*(START-used_end),'display preceding allocation')
     check(image[START-BASE:END-BASE]==blob and image[FRAME-BASE:FRAME_END-BASE]==bytes([0xa7])*FRAME_BYTES,
           'display initial code or transient frame')
-    guard_image(image,Path(m['original']['path']).read_bytes(),m['patches'],True)
+    gate=None
+    if nest_module is not None:
+        from build_si34_nest import load_module as load_nest
+        nm,_,_=load_nest(nest_module)
+        if nm.get('ndless_boot'):
+            check(nm.get('boot_progress',{}).get('manifest')==row['manifest'],
+                  'Ndless closure overlay must bind this exact display module')
+            gate=nm['ndless_boot']['lazy_gate']
+    guard_image(image,Path(m['original']['path']).read_bytes(),m['patches'],True,gate)
     return END
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('raw','compiler','output'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--boot-font',type=Path,help='private FONT.json extracted from the authorized CM Boot2')
     a=p.parse_args();raw=a.raw.read_bytes();check(sha(raw)==RAW_SHA,'exact CM24 required')
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     cc=a.compiler.resolve(strict=True);elf=out/'boot-display.elf'
-    source=out/'source';captured=(*SOURCES,'tools/build_si34_boot_display.py')
+    source=out/'source';captured=(*SOURCES,'tools/build_si34_boot_display.py','tools/si34_boot_font.py')
     source_inputs=[pin(ROOT/n)for n in captured]
     for name in captured:
         target=source/name;target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(ROOT/name,target)
     check(all(pin(source/n)['sha256']==p['sha256'] and pin(source/n)['bytes']==p['bytes']
               for n,p in zip(captured,source_inputs)),'display source capture changed')
+    boot_text=None;font_flags=[]
+    if a.boot_font:
+        from si34_boot_font import load_font
+        font=load_font(a.boot_font);private=out/'private';private.mkdir()
+        header=private/'pn_boot_font.private.h';shutil.copyfile(font['header']['path'],header)
+        font_flags=['-I'+str(private),'-DPN_BOOT_FONT_HEADER="pn_boot_font.private.h"']
+        boot_text=dict(manifest=pin(a.boot_font),header=pin(header),line_metrics=font['line_metrics'],
+            stage_count=len(font['line_metrics']),stage_clock='actual-synchronous-boundaries',
+            native_font_cache_bytes=0,private_glyphs_distributed_in_source=False,
+            native_behavior='retains decoder pixels until the first native UI; no timed stage changes')
     command=[str(cc),'-Os','-mcpu=arm926ej-s','-marm','-DPNBA_COMPACT=1','-std=c11','-ffreestanding','-fno-builtin',
              '-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fno-lto',
              '-fstack-usage','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-Wall','-Wextra','-Werror','-nostdlib','-Wl,--build-id=none',
              '-Wl,-z,max-page-size=4096',
              '-Wl,-Map,'+str(out/'boot-display.map'),
-             '-I'+str(source/'src/boot_display'),'-Wl,-T,'+str(source/SOURCES[3]),
+             '-I'+str(source/'src/boot_display'),*font_flags,'-Wl,-T,'+str(source/SOURCES[3]),
              str(source/SOURCES[1]),str(source/SOURCES[2]),str(source/SOURCES[4]),'-o',str(elf)]
     r=subprocess.run(command,capture_output=True);(out/'COMPILE.txt').write_bytes(r.stdout+r.stderr);r.check_returncode()
     blob,symbols=elf_data(elf);pages=out/'boot-display.pages.bin';pages.write_bytes(blob)
@@ -156,7 +199,7 @@ def main():
            startup_error_display=True,error_display_contract='owned-frame-only-no-write-after-Home-v1',
            temporary_frame_policy='Verified decoder alone acquires A7 extent; native LCD queries retain it; actual native on entry stops its scan before native allocation; success copies into native allocated framebuffer; failure releases while off; explicit off stops and releases; same-frame native VCOMP ORR 0x3000 is accepted with exact timing; original full-frame copies always execute; only verified native zero backbuffer copies are redrawn; content or unknown copies end animation.',
            decoder_frame=0x11810000,entry=START,ABI=DISPLAY_ABI,
-           animation_clock_handoff='last-frame-tick16-and-phase16',**SCOPE)
+           animation_clock_handoff='last-frame-tick16-and-phase16',boot_text=boot_text,**SCOPE)
     (out/'BUILD.json').write_text(json.dumps(m,indent=2)+'\n');load_module(out/'BUILD.json')
     print(json.dumps(dict(build=pin(out/'BUILD.json'),pages=pin(pages),used_bytes=m['used_bytes'],patches=m['patches'])))
 

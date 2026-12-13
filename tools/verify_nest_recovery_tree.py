@@ -365,6 +365,91 @@ class Transfer(Recovery):
             self.finished=True;self.file=None;return
         raise AssertionError(('fresh resident op',op))
 
+class FixtureInterruption(Exception):
+    """Stop a component at a completed callback; never a native-media claim."""
+
+class ContinuedRecovery(Recovery):
+    """Restart from the preceding consumer's actual fixture file contents.
+
+    Only filesystem contents cross the interruption. The emulated CPU, static
+    state, namespace lease, descriptors and deletion authorization are new.
+    Resident commit replies remain explicit fixtures, as in Recovery.
+    """
+    def __init__(self,module,previous=None,cut=None,case='continued'):
+        super().__init__(module,2,case,1)
+        if previous is None:
+            self.guest[self.queue+'/'+TOP+'/old.tns']=b'older'
+        else:
+            self.guest=dict(previous.guest);self.host=dict(previous.host)
+        self.guest['/documents/unrelated.tns']=b'guest untouched'
+        self.host['unrelated.tns']=b'host untouched'
+        self.source_initial={p[len(self.queue)+1:]:v for p,v in self.guest.items()
+                             if p.startswith(self.queue+'/')}
+        self.target_initial=dict(self.host)
+        self.cut=cut
+
+    def authorize(self):
+        result=super().authorize()
+        if not result and self.cut=='before_source_cleanup':
+            raise FixtureInterruption(self.cut)
+        return result
+
+    def hook(self,cpu,pc,size,unused):
+        before=len(self.deleted)
+        super().hook(cpu,pc,size,unused)
+        if self.cut=='during_source_cleanup'and len(self.deleted)>before:
+            # Stop after one successful file removal, while at least one
+            # other source file remains. A fresh consumer must reauthorize.
+            if self.deleted[-1].endswith('.tns'):
+                raise FixtureInterruption(self.cut)
+
+def continued_recovery(module):
+    """Two consumer interruptions plus fresh-consent/content controls."""
+    first=ContinuedRecovery(module,cut='before_source_cleanup')
+    before=dict(first.guest);target=dict(first.host)
+    try:first.call_run()
+    except FixtureInterruption as e:assert str(e)=='before_source_cleanup'
+    else:raise AssertionError('first interruption was not reached')
+    assert first.authorized and not first.deleted and not first.finished
+    assert first.guest==before and first.host==target and not first.fds
+
+    second=ContinuedRecovery(module,first,cut='during_source_cleanup')
+    assert not second.authorized and not second.fds
+    try:second.call_run()
+    except FixtureInterruption as e:assert str(e)=='during_source_cleanup'
+    else:raise AssertionError('second interruption was not reached')
+    assert second.authorized and not second.finished and second.host==target
+    assert any(p.endswith('.tns')for p in second.deleted)and not second.fds
+    assert any(p.endswith('.tns')for p in second.guest if p.startswith(second.queue+'/'))
+
+    controls=[]
+    for kind in('no_confirmation','target_changed','source_changed'):
+        f=ContinuedRecovery(module,second)
+        if kind=='no_confirmation':f.put(f.s['recovery_request'],0)
+        elif kind=='target_changed':f.host[TOP+'/old.tns']=b'CHANGED'
+        else:
+            path=next(p for p in f.guest if p.startswith(f.queue+'/')and p.endswith('.tns'))
+            value=f.guest[path];f.guest[path]=bytes([value[0]^1])+value[1:]
+        source_before=dict(f.guest);target_before=dict(f.host)
+        result=f.call_run()
+        assert not f.authorized and not f.deleted and not f.finished and not f.fds
+        assert f.guest==source_before and f.host==target_before
+        controls.append(dict(case=kind,result=result,source_and_target_unchanged=True))
+
+    last=ContinuedRecovery(module,second)
+    assert not last.authorized and not last.fds
+    result=last.call_run()
+    assert result==0 and last.finished and last.authorized and last.new_authorizations==1
+    assert not children(last.guest,last.queue)and last.host==target and not last.fds
+    assert last.guest['/documents/unrelated.tns']==b'guest untouched'
+    assert first.new_authorizations==second.new_authorizations==1
+    return dict(route=1,passed=True,interruption_points=['before_source_cleanup','during_source_cleanup'],
+        inherited_state='filesystem fixture contents only',fresh_authorizations=3,
+        deletion_counts=[len(first.deleted),len(second.deleted),len(last.deleted)],
+        target_unchanged_through_both_interruptions=True,final_queue_empty=True,
+        negative_controls=controls,resident_commits_are_fixtures=True,
+        original_filesystem_or_cold_boot_executed=False)
+
 def fresh_transfers(module):
     rows=[]
     for case in('mixed','cross_queue_conflict','no_delete_receipt'):
@@ -389,6 +474,12 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--module',required=True,type=Path);p.add_argument('--output',required=True,type=Path)
     p.add_argument('--case');p.add_argument('--direction',type=int,choices=(1,2))
     p.add_argument('--queue-route',type=int,choices=(0,1,2),default=1);a=p.parse_args();rows=[]
+    if a.case=='double_interruption':
+        row=continued_recovery(a.module)
+        out=dict(schema='nest-continuous-recovery-component/1',passed=True,module=pin(a.module),
+            tool=pin(Path(__file__)),case=row,native_storage_or_whole_UI_qualified=False)
+        a.output.write_text(json.dumps(out,indent=2)+'\n')
+        print(json.dumps(dict(passed=True,output=str(a.output))));return
     if a.case=='fresh_transfers':
         rows=fresh_transfers(a.module)
         out=dict(schema='nest-fresh-routes-component/1',passed=True,module=pin(a.module),tool=pin(Path(__file__)),

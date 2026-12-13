@@ -191,7 +191,7 @@ def pending_choice_fixtures(module):
         f.put(report+4,direction);f.put(report+24,1);f.put(report+84,1);u.mem_write(DOCS,b'en\0')
         if case=='active':f.put(report,1)
         if case=='lease':f.put(s['active_lease'],0x18001000)
-        if case=='reentrant_status':f.put(s['status_visible'],1)
+        if case=='reentrant_status':u.mem_write(s['status_visible'],b'\1')
         def hook(cpu,pc,size,unused):
             if pc==0x1004b704:f.ret(case=='open_document');return
             if pc==0x10061c3c:f.ret(DOCS);return

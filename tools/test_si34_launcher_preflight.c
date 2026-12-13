@@ -11,8 +11,11 @@
 struct fake_file {
     unsigned char header[2048];uint32_t bytes,position,opens,reads,closes;
     uint32_t fail_open,short_at,over_header,extra,read_error,close_error;
+    uint32_t error_at,over_read_at,max_read,error_queries;
 } file;
-static unsigned char pristine[2048],identity[32],scratch[4096];
+static unsigned char pristine[2048],identity[32];
+static struct {unsigned char before[16],bytes[4096],after[16];} guarded_scratch;
+#define scratch guarded_scratch.bytes
 static unsigned cases;
 static int32_t size_file(void *p,uint32_t *n) {(void)p;*n=file.bytes;return 0;}
 static int32_t resize_file(void *p,uint32_t n) {(void)p;file.bytes=n;return 0;}
@@ -31,18 +34,26 @@ void *pn_fopen(const char *path,const char *mode) {
     return file.fail_open?0:&file;
 }
 uint32_t pn_fread(void *p,uint32_t element,uint32_t n,void *handle) {
-    assert(handle==&file&&element==1&&n<=2048);file.reads++;
+    assert(handle==&file&&element==1&&n<=sizeof(scratch));file.reads++;
+    assert((uintptr_t)p>=(uintptr_t)scratch&&
+           (uintptr_t)p<=(uintptr_t)scratch+sizeof(scratch)-n);
+    if(n>file.max_read)file.max_read=n;
     if(file.over_header&&file.position==0)return n+1;
+    if(file.position<=file.over_read_at&&file.over_read_at-file.position<n)return n+1;
     if(file.position==file.bytes)return file.extra?1:0;
-    if(file.position==file.short_at&&n>1)n--;
     if(n>file.bytes-file.position)n=file.bytes-file.position;
+    /* A byte-position fault must survive changes to caller chunk boundaries. */
+    if(file.position<=file.short_at&&file.short_at-file.position<n)n=file.short_at-file.position;
     memset(p,0,n);
     if(file.position<2048) {
         uint32_t k=2048-file.position;if(k>n)k=n;memcpy(p,file.header+file.position,k);
     }
     file.position+=n;return n;
 }
-int pn_ferror(void *handle) {assert(handle==&file);return file.read_error;}
+int pn_ferror(void *handle) {
+    assert(handle==&file);file.error_queries++;
+    return file.read_error||file.position>=file.error_at;
+}
 int pn_fclose(void *handle) {assert(handle==&file);file.closes++;return file.close_error;}
 static void *open_cb(void *o,const char *p) {(void)o;return pn_fopen(p,"rb");}
 static uint32_t read_cb(void *o,void *f,void *p,uint32_t n) {(void)o;return pn_fread(p,1,n,f);}
@@ -51,7 +62,14 @@ static int32_t close_cb(void *o,void *f) {(void)o;return pn_fclose(f);}
 static const struct pnl_read_io io={open_cb,read_cb,error_cb,close_cb};
 static void reset(void) {
     memset(&file,0,sizeof(file));memcpy(file.header,pristine,2048);
-    file.bytes=PNL_CONTAINER_BYTES;file.short_at=~0u;
+    file.bytes=PNL_CONTAINER_BYTES;file.short_at=file.error_at=file.over_read_at=~0u;
+    memset(&guarded_scratch,0xa5,sizeof(guarded_scratch));
+}
+static void scratch_unchanged_outside(void) {
+    for(unsigned i=0;i<sizeof(guarded_scratch.before);i++) {
+        assert(guarded_scratch.before[i]==0xa5);
+        assert(guarded_scratch.after[i]==0xa5);
+    }
 }
 static void expect(const char *name,int32_t expected) {
     struct pnl_observation o;int32_t r=pnl_check_existing(&io,0,scratch,sizeof(scratch),identity,&o);
@@ -60,6 +78,7 @@ static void expect(const char *name,int32_t expected) {
     assert(o.bytes_read<=PNL_CONTAINER_BYTES&&o.read_calls<=PNL_CONTAINER_BYTES/2048+1);
     if(expected==PNL_OK)assert(o.header_valid&&o.exact_length&&o.close_succeeded&&o.bytes_read==PNL_CONTAINER_BYTES);
     if(file.close_error)assert(!o.close_succeeded);
+    scratch_unchanged_outside();
     printf("PASS %s\n",name);cases++;
 }
 int main(void) {

@@ -131,7 +131,7 @@ def main():
         record=bytes(u.mem_read(PROBE+0x6800,544))
         assert not fs
         if variant in ('actual_handle1','ordinary_ndless_double_slash','case_double_slash'):
-            assert result==0 and struct.unpack_from('<6I',record)==(0x524e4e50,1,544,0x700,0x102dc6b0,1)
+            assert result==0 and struct.unpack_from('<6I',record)==(0x524e4e50,2,544,0x700,0x102dc6b0,1)
             assert record[32:288].split(b'\0')[0].endswith(b'\\phoenirvana\\nest\\')
         else:assert result==((-6101)&0xffffffff) and record==b'\xcc'*544
         cases.append(dict(name=variant,passed=True,actual_mount=mount,actual_drive=drive,actual_handle=handle,

@@ -155,7 +155,22 @@ int32_t pnr3_write(struct pnr3_service *s,uint32_t lba,const void *data,uint32_t
      * No request sequence, epoch, external file or volatile high-water mark. */
     if(s->transaction.last_txid==UINT64_MAX || s->transaction.generation==UINT32_MAX)
         return failed(s,PNST_STATE);
-    return finish(s,pnst_write(&s->transaction,s->transaction.last_txid+1,lba,data,count));
+    /* No transaction ID has been allocated yet. A byte-identical block write
+     * needs no new journal generation: strict open and every completed write
+     * have already made these logical bytes durable. Compare through the
+     * ordinary identity/lease-checked reader, one sector at a time, using the
+     * capsule's existing private bounce buffer. The shared input remains
+     * untouched. Keep a real sync even when no bytes change; read, lease and
+     * barrier failures still revoke the service. Differing bytes take the
+     * complete original journal/payload/replay sequence below. */
+    for(uint32_t i=0;i<count;++i) {
+        r=pnst_read(&s->transaction,lba+i,native_bounce,1);
+        if(r) return failed(s,r);
+        if(!equal(native_bounce,(const uint8_t *)data+i*PNST_SECTOR_BYTES,
+                  PNST_SECTOR_BYTES))
+            return finish(s,pnst_write(&s->transaction,s->transaction.last_txid+1,lba,data,count));
+    }
+    return finish(s,pnst_sync(&s->transaction));
 }
 int32_t pnr3_sync(struct pnr3_service *s) {
     int32_t r=enter(s); if(r) return r;

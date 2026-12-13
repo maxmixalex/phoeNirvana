@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #define PNNEST_HANDOFF_MAGIC 0x524e4e50u
-#define PNNEST_HANDOFF_VERSION 1u
+#define PNNEST_HANDOFF_VERSION 2u
 #define PNNEST_HANDOFF_OFFSET 0x4e0u
 #define PNNEST_HANDOFF_BYTES 0x220u
 #define PNNEST_BOOT_CONTEXT_BYTES 0x700u
@@ -29,7 +29,9 @@ int pnnest_handoff_capture_native(struct pnnest_handoff *,uint32_t,const char *,
 /* Pre-guest decoder only. The caller separately proves this exact physical
  * span maps to the matched capsule's private authority symbol. Requires a
  * zero528-byte target, non-overlap and native-root capture; does not execute
- * native OS APIs. This is never a gateway operation. */
+ * native OS APIs. Version2 additionally authorizes only the fixed read-only
+ * launcher-parent/ndless/ndless_resources.tns resource, never its directory
+ * or an arbitrary sibling. This is never a gateway root-setting operation. */
 int pnnest_handoff_install_authority(const struct pnnest_handoff *,uint32_t,
     uint32_t,void *,uint32_t,uint32_t);
 int pnnest_handoff_capture(struct pnnest_handoff *,uint32_t context_bytes,

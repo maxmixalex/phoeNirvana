@@ -59,11 +59,16 @@ def main():
     display_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-boot-display-cm24-v1']
     check(len(display_modules)<=1,'duplicate native boot-display owner')
     decoder_display=bool(display_modules)
+    boot_font=None
     if decoder_display:
         display=read_json(pinned(display_modules[0]['manifest'],1<<20))
         check(display.get('ABI')==2 and
               display.get('animation_clock_handoff')=='last-frame-tick16-and-phase16',
               'decoder and native display must share the animation-clock handoff ABI')
+        if display.get('boot_text'):
+            from si34_boot_font import load_font
+            font_pin=display['boot_text']['manifest'];pinned(font_pin,1<<20)
+            boot_font=load_font(font_pin['path'])
     nest_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-nest-cm24-v1']
     browser_modules=[m for m in runtime.get('native_modules',[]) if m.get('id')=='native-bounded-browser-cm24-v1']
     browser=bool(browser_modules)
@@ -132,12 +137,19 @@ def main():
         'src/launcher_v2/boot_animation.inc',
         'src/launcher_v2/boot_animation_memory.inc',
         'src/boot_display/pn_boot_animation.c','src/boot_display/pn_boot_animation.h','src/boot_display/pn_boot_logo.h',
+        'src/boot_display/pn_boot_stages.def','tools/si34_boot_font.py',
         'src/boot_display/pn_launcher_animation.c','src/boot_display/pn_launcher_animation.h',
         'src/launcher/pn_launcher_preflight.h','src/launcher/read_only_syscalls.S',
         'src/stock_container/pnsc_transaction.c','src/stock_container/pnsc_transaction.h',
         'tools/si34_launcher_manifest.py','tools/si34_launcher_handoff/build_candidate_v2.py',
         'tools/si34_launcher_handoff/collect_static_closure.py','tools/si34_launcher_handoff/read_stock_vfs.py')]
     sources={str(p):file_pin(p)for p in sorted(set(source_paths))}
+    if boot_font:
+        private_font_header=out/'pn_boot_font.private.h'
+        private_font_header.write_bytes(Path(boot_font['header']['path']).read_bytes())
+        check(file_pin(private_font_header)['sha256']==boot_font['header']['sha256'],
+              'private font capture changed')
+        sources[str(private_font_header)]=file_pin(private_font_header)
     if decoder_display:
         for name in ('pn_decoder_animation.c','pn_decoder_animation.h','pn_boot_display_handoff.h'):
             p=ROOT/'src/boot_display'/name;sources[str(p)]=file_pin(p)
@@ -174,6 +186,9 @@ def main():
               nest['reserved_end']==0x11706000 and runtime['reserved_end']==nest_end and layout['PN_BOOT_CONTEXT_BYTES']==0x700,
               'Nest module/context/runtime extent differs')
         authority=runtime['nest_authority']
+        check(authority.get('authority_version')==2 and
+              nest.get('ndless_boot',{}).get('authority_version')==2,
+              'paired v2 fixed-resource authority/boot module required')
         check(authority['bytes']==528 and authority['epoch']==83 and
               authority['zero_initial_sha256']==hashlib.sha256(bytes(528)).hexdigest(),
               'Nest authority must be exact zero-initialized private state')
@@ -200,7 +215,7 @@ def main():
               retained['zero_initial_sha256']==hashlib.sha256(bytes(retained['bytes'])).hexdigest(),
               'retained Nest handoff target is not initial zero data')
         header=out/'pn_nest_build.h'
-        fields={'PHYSICAL':authority['physical'],'BYTES':528,'PRIVATE_VA':authority['private_va'],
+        fields={'VERSION':2,'PHYSICAL':authority['physical'],'BYTES':528,'PRIVATE_VA':authority['private_va'],
                 'PHYSICAL_LO':authority['physical_lo'],'PHYSICAL_HI':authority['physical_hi'],'EPOCH':authority['epoch']}
         header.write_text('#ifndef PN_NEST_BUILD_H\n#define PN_NEST_BUILD_H\n'+
             ''.join(f'#define PN_NEST_AUTHORITY_{key} 0x{value:x}u\n' for key,value in fields.items())+
@@ -282,6 +297,7 @@ def main():
         '-ffunction-sections','-fdata-sections','-fstack-usage','-DZ7_SFX','-DPN_STAGE_ENABLED',
         '-DPN_LAUNCH_NATIVE','-DPN_LAUNCH_ANIMATION','-Wall','-Wextra','-Werror',*['-I'+str(p)for p in includes]]
     if a.nest:flags+=['-DPN_LAUNCH_NEST']
+    if boot_font:flags+=['-DPN_BOOT_FONT_HEADER="pn_boot_font.private.h"']
     if browser:flags+=['-DPN_LAUNCH_BROWSER']
     if storage:
         flags += ['-DPNL_CONTAINER_SECTORS='+str(sectors)+'u']
@@ -361,6 +377,7 @@ def main():
             original_frame_restored_before_live_enter=True,
             decoder_progress='actual 64KiB hash/CRC and output decode boundaries' if decoder_display else 'existing stage record only; panel remains off',
             native_display_module=display_modules[0]['manifest'] if decoder_display else None,
+            stage_text=display.get('boot_text') if boot_font else None,
             visible_animation_observed=False),
         model_execution_authorized_by_manifest=False,physical_launch_allowed=False,
         known_limit='experimental integrated run pending; full IRQ/HISR and indirect closure, protocol1 corruption and physical release unqualified',

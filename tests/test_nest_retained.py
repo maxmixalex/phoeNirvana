@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 
 def fixture():
-    value=bytearray(struct.pack('<8I',0x524e4e50,1,544,0x700,0x102dc6b0,1,0,0))
+    value=bytearray(struct.pack('<8I',0x524e4e50,2,544,0x700,0x102dc6b0,1,0,0))
     for text in (b'A:\\documents\\phoenirvana\\nest\\',b'A:\\documents\\'):
         value+=text+bytes(256-len(text))
     crc=zlib.crc32(value);struct.pack_into('<2I',value,24,crc,0x524e4e50^crc)

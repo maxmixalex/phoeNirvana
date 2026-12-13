@@ -85,7 +85,7 @@ def main():
     m.u.hook_add(m.un.UC_HOOK_CODE,observe,begin=0x11e08000,end=0x11e10000)
     record=0x1100b000;rows=[]
     def run(name,queue,expected,*,mode=None,mkdirs=0,queries=0,corrupt=False):
-        value=bytearray(544);struct.pack_into('<8I',value,0,0x524e4e50,1,544,0x700,0x102dc6b0,1,0,0)
+        value=bytearray(544);struct.pack_into('<8I',value,0,0x524e4e50,2,544,0x700,0x102dc6b0,1,0,0)
         for at,text in ((32,queue),(288,'A:\\documents\\')):
             data=text.encode();value[at:at+len(data)]=data
         crc=zlib.crc32(value);struct.pack_into('<2I',value,24,crc,0x524e4e50^crc)

@@ -34,7 +34,8 @@
 
 enum pnr_operation { PNR_READ=1, PNR_WRITE=2, PNR_SYNC=3,
                      PNR_SHUTDOWN=4, PNR_INIT=5, PNR_STATUS=6,
-                     PNR_NEST_READ=7, PNR_NEST_DESTINATION=8 };
+                     PNR_NEST_READ=7, PNR_NEST_DESTINATION=8,
+                     PNR_NDLESS_READ=9 };
 enum pnr_fault { PNR_HEALTHY=0, PNR_HEAP_CORRUPT=1, PNR_LOCK_FAULT=2,
                  PNR_LOWER_FAULT=3, PNR_DENIED_ENTRY=4, PNR_FILE_FAULT=5 };
 struct pnr_request {
@@ -58,6 +59,7 @@ struct pnr_stats {
 extern const struct pnr_config pnr_configuration;
 #if defined(PN_RESIDENT_NEST)
 #define PNR_NEST_AUTHORITY_MAGIC 0x414e4e50u
+#define PNR_NEST_AUTHORITY_VERSION 2u
 /* Written only by trusted setup before entering the guest, in resident private
  * memory. No gateway bind/root-setting operation exists. Zero is disabled. */
 struct pnr_nest_authority {

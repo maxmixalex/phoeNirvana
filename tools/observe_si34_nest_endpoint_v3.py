@@ -72,7 +72,7 @@ def legal_root(value,queue=False):
         any(ord(c)<32 or ord(c)==127 or c in '/:*?"<>|'for c in p)for p in parts):return False
     return not queue or parts[-1]=='nest'
 
-def retained_receipt(data,epoch):
+def retained_receipt(data,epoch,handoff_version=1):
     require(len(data)==576,'retained Nest receipt ABI differs')
     outer=struct.unpack_from('<8I',data);inner=data[32:];words=struct.unpack_from('<8I',inner)
     outer_crc=zlib.crc32(data[:24]+bytes(8)+data[32:])
@@ -83,7 +83,7 @@ def retained_receipt(data,epoch):
     except (ValueError,UnicodeError):queue='';roots=False
     outer_valid=outer[:4]==(0x434e4e50,1,576,epoch)and epoch==83 and not outer[5]and\
         outer[4]==words[6]and outer[6]==outer_crc and outer[7]==(0x434e4e50^outer_crc)
-    inner_valid=words[:6]==(0x524e4e50,1,544,0x700,0x102dc6b0,1)and\
+    inner_valid=handoff_version in (1,2) and words[:6]==(0x524e4e50,handoff_version,544,0x700,0x102dc6b0,1)and\
         words[6]==inner_crc and words[7]==(0x524e4e50^inner_crc)
     return dict(valid=bool(outer_valid and inner_valid and roots),envelope_valid=bool(outer_valid),
         handoff_valid=bool(inner_valid),roots_legal=bool(roots),epoch=outer[3],
@@ -217,7 +217,7 @@ def inspect_memory(data,runtime_path):
             for k in ('address','bytes','epoch')),'Nest/Boot retained layout differs')
         require(bi.object('pnbr_nest_handoff',576)==slot['address']==0x116d3dc0,
                 'retained slot is not the exact Boot-owned object')
-        retained=retained_receipt(m.read(slot['address'],576),authority['epoch'])
+        retained=retained_receipt(m.read(slot['address'],576),authority['epoch'],authority.get('authority_version',1))
     configuration=ri.object('pnr_configuration',56)
     patches=r['configuration_patches']
     require([(x['field'],x['address'])for x in patches]==
@@ -256,7 +256,7 @@ def inspect_memory(data,runtime_path):
         route=struct.unpack('<I',m.resident(ri.object('pnr_nest_route',4),4))[0]
         require(route in (0,1,2),'unknown resident Nest route')
     expected_destination=raw[272:528]if not policy or(policy==2 and route)else raw[16:272]
-    header_valid=header==(0x414e4e50,1,authority['epoch'],528)
+    header_valid=header==(0x414e4e50,authority.get('authority_version',1),authority['epoch'],528)
     host=dict(authority_header_valid=header_valid,roots_legal=roots_legal,
         source_enabled=bool(header_valid and roots_legal and source['api']==ri.object('api.0',32)and
             source['epoch']==authority['epoch']and source_root==raw[16:272]),

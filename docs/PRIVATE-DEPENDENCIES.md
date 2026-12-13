@@ -76,3 +76,24 @@ dependency pages. They recheck retained bytes and explicitly do not claim to
 regenerate their original seeds or inherit new-candidate execution approval.
 The frame-only capture wrapper requires the unchanged private ordinary-runner
 inputs and records model framebuffer samples, not physical panel refresh.
+
+## R10 source continuation
+
+The optional Ndless integration contains project synchronization and lifecycle
+code plus the selected upstream resource identity, not the upstream runtime
+payload. Obtain and retain the matching resource only under its own license.
+No official installer trigger is added or exercised by this source export.
+
+`tools/si34_boot_font.py` can read an explicitly supplied, authorized NAND and
+checks the exact complete unencrypted Boot2 and font hashes. Its generated
+font/header and provenance remain private. Its public form omits only the
+redundant literal vector-word check after the full Boot2 identity check.
+`tools/build_si34_boot_display.py` retains the existing public preimage
+derivation; it does not restore embedded original instruction words.
+
+The released-boot-frame component requires its exact paired display and font
+module, a strictly admitted private endpoint and the native allocator input.
+The full private runtime-builder change remains excluded. A public checkout
+therefore does not compose or qualify a complete firmware candidate. Fixed
+capacity, USB and Nest observation tools likewise need their unchanged private
+input closures; publishing them grants no execution or device authorization.

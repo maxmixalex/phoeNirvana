@@ -28,11 +28,12 @@ class Ops(C.Structure):
               ('rename',RENAME),('remove',REMOVE),('sync',SYNC)]
 
 class Files:
-    def __init__(self,root,old=OLD,new=NEW):
+    def __init__(self,root,old=OLD,new=NEW,durable_guard=False):
         self.root=Path(root);self.trace=[];self.cut=None;self.cut_after=False
-        self.cut_name=None;self.exception=None
+        self.cut_name=None;self.exception=None;self.new=new;self.durable_guard=durable_guard
         if old is not None:(self.root/TARGET).write_bytes(old)
         (self.root/TEMP).write_bytes(new)
+        self.committed=self.contents()
         self.callbacks=[FP(self.fingerprint),READ(self.read),READ(self.create),
                         RENAME(self.rename),REMOVE(self.remove),SYNC(self.sync)]
         self.ops=Ops(*self.callbacks)
@@ -82,7 +83,13 @@ class Files:
             os.rename(a,b);return OK
         return self.operation('rename:'+src.decode()+'->'+dst.decode(),action)
     def remove(self,owner,path):
-        def action():self.path(path).unlink();return OK
+        def action():
+            if self.durable_guard and path.decode() in (BAK,JOURNAL):
+                if self.committed.get(TARGET)!=self.new:
+                    raise ValueError('discarding recovery state before new content is committed')
+                if path.decode()==JOURNAL and any(n in self.committed for n in (TEMP,BAK)):
+                    raise ValueError('discarding intent before temporary/backup cleanup is committed')
+            self.path(path).unlink();return OK
         return self.operation('remove:'+path.decode(),action)
     def sync(self,owner):
         def action():
@@ -91,9 +98,16 @@ class Files:
             fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY)
             try:os.fsync(fd)
             finally:os.close(fd)
+            self.committed=self.contents()
             return OK
         return self.operation('sync',action)
     def contents(self):return {p.name:p.read_bytes() for p in self.root.iterdir()}
+    def reset_to_committed(self):
+        # Fixture reset discards effects since the last completed sync. This
+        # models the callback contract, not TI storage or electrical power loss.
+        for p in self.root.iterdir():p.unlink()
+        for name,data in self.committed.items():(self.root/name).write_bytes(data)
+        self.cut=None;self.cut_name=None;self.cut_after=False;self.trace=[]
 
 class SaveReplace(unittest.TestCase):
     @classmethod
@@ -115,6 +129,43 @@ class SaveReplace(unittest.TestCase):
                 f=Files(d,old,new);self.assertEqual(self.publish(f),OK,f.exception)
                 self.assertEqual(f.contents(),{TARGET:new})
                 self.assertEqual(self.recover(f),ABSENT)
+    def test_recovery_state_is_removed_only_after_its_prerequisites_are_committed(self):
+        for old,new in [(None,NEW),(OLD,NEW),(OLD,OLD)]:
+            with self.subTest(old=old is not None,identical=old==new),tempfile.TemporaryDirectory() as d:
+                f=Files(d,old,new,durable_guard=True)
+                self.assertEqual(self.publish(f),OK,f.exception)
+                self.assertEqual(f.committed,{TARGET:new})
+                self.assertIsNone(f.exception)
+    def test_new_file_resets_around_intent_removal_preserve_exact_published_content(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Files(d,None,durable_guard=True);self.assertEqual(self.publish(f),OK)
+            remove=f.trace.index('remove:'+JOURNAL)+1
+            self.assertEqual(f.trace[remove:],["sync"])
+        for after in (False,True):
+            for cut in (remove,remove+1):
+                with self.subTest(cut=cut,after=after),tempfile.TemporaryDirectory() as d:
+                    f=Files(d,None,durable_guard=True);f.cut=cut;f.cut_after=after
+                    self.assertEqual(self.publish(f),IO,f.exception)
+                    f.reset_to_committed()
+                    self.assertIn(self.recover(f),(OK,ABSENT),f.exception)
+                    self.assertEqual(f.contents(),{TARGET:NEW})
+                    self.assertEqual(f.committed,{TARGET:NEW})
+                    self.assertIsNone(f.exception)
+    def test_completed_publication_survives_another_interrupted_recovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=Files(d,None,durable_guard=True);f.cut_name='remove:'+JOURNAL
+            self.assertEqual(self.publish(f),IO,f.exception)
+            f.reset_to_committed()
+            self.assertEqual(f.contents().keys(),{TARGET,JOURNAL})
+            f.cut_name='remove:'+JOURNAL;f.cut_after=True
+            self.assertEqual(self.recover(f),IO,f.exception)
+            f.reset_to_committed()
+            self.assertEqual(f.contents().keys(),{TARGET,JOURNAL})
+            self.assertEqual(self.recover(f),OK,f.exception)
+            self.assertEqual(f.contents(),{TARGET:NEW})
+            self.assertEqual(f.committed,{TARGET:NEW})
+            self.assertEqual(self.recover(f),ABSENT)
+            self.assertIsNone(f.exception)
     def test_every_operation_failure_before_and_after_effect(self):
         with tempfile.TemporaryDirectory() as d:
             f=Files(d);self.assertEqual(self.publish(f),OK);count=len(f.trace)

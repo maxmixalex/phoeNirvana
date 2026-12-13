@@ -1,12 +1,36 @@
 # CM-C CAS qualification status
 
+## R10 source continuation — 2026-12-13
+
+The source selection now maps to private freeze `202c5bf`. **SI-3/4 is incomplete
+and SI-5 remains NO-GO.** This public increment does not claim a newly qualified
+unified runtime or authorize physical startup.
+
+| Area | Current source scope |
+| --- | --- |
+| Lua save | The outer publication path still lacks a supported failure input for internal Lua state omission. The [bounded source/API review](R10-LUA-SAVE-REVIEW.md) is not a repair or new fault reproduction. |
+| Nest recovery | A new guard refuses deletion of an existing recovery source whose original generation is unproven after restart. Identical path and contents plus user consent are insufficient. Source-absent metadata cleanup remains separate. This protects replacement files; complete interrupted-move recovery remains open. |
+| RAM | Optional native-pool reuse waits for terminal display release. The ordinary `7cd40bc` boot record, after acknowledging a Nest conflict and reaching Home with no document, reports 5,397,092 B total dynamic free payload and a 1,452,248 B largest extent. All 82 inspected free lists are consistent; PNBOOT was created once and has 153,560 B free, with zero ordinary allocations from that pool at this endpoint. This establishes ordinary registration, not application consumption, equal-condition net gain, final `202c5bf` Launcher execution or complete sleep/wake/return coverage. See [the component scope](R10-BOOT-FRAME-POOL.md). |
+| Storage | Byte-identical logical writes still synchronize. Save cleanup skips only a synchronization for which no cleanup namespace mutation occurred; target publication, actual backup cleanup and journal removal retain their boundaries. Lua application-state completeness is unaffected. |
+| Launcher preflight | After header parsing, the existing 4 KiB scratch buffer is reused for complete sequential reads. Byte-position short/truncated reads, trailing bytes, sticky I/O errors, close failures and bounds are covered by explicit host fixtures. This is not an actual startup-speed measurement. |
+| Ndless and boot text | Source supports a verified fixed-path upstream resource, one activation per boot and eleven real synchronous stage labels using a private local font. The source update does not qualify every startup program, extension or actual animation cadence. |
+| Power and input | CM charging/control compatibility and USB-busy short-input reliability remain safety/reliability blockers. No safe-device admission follows from this publication. |
+| Four capacities and WebUSB | Existing evidence remains tied to its exact candidate and input identities. This source review neither reruns the capacity family nor establishes browser permission/device selection or real hardware connectivity. |
+
+The following ledger is retained **historical R8/R6 evidence**, with its original
+artifact identities and limitations. References to an R8 candidate below do not
+describe the new `202c5bf` source freeze. The source-only review does not rerun
+the public suite or turn the prior 160-test CI result into current qualification.
+
+## Historical R8 ledger
+
 **SI-5 is NO-GO for physical launch and regular use.** R8 has completed ordinary startup, scoped application/USB checks, file Copy/Cut, committed-media cold startup with exact complete-file readback, normal document reopening and return to the original system. A historical Lua serialization state-loss defect has no verified repair, and actual R8 USB-tail short input still fails. These software blockers remain independently of the successful cold workflow. The specified R6 normal-use, cold-reopen, original-file integrity and fresh 16 MiB installation closures are complete. This is a source checkpoint, not an installable public release or authorization to run on a calculator. The sole qualification target is **CM-C CAS, 32 MiB RAM, original OS 3.1.0.392 and CX II CAS OS 6.4.0.74**. No other model or hardware revision is qualified.
 
-## Candidate identity
+## Historical R8 candidate identity
 
-The current source selection and paired R8 candidate map to private freeze `e0f46b478db731651f6c4001b3cb38147f14aa5f`. Completed R6 reference results use `5ae92926c9c07743ced08a0ad31f15c6e5cff267`. The public repository has no private Git ancestry. Firmware inputs, runtime images, private experiments and complete evidence archives remain excluded.
+The retained R8 source selection and paired candidate map to private freeze `e0f46b478db731651f6c4001b3cb38147f14aa5f`. Completed R6 reference results use `5ae92926c9c07743ced08a0ad31f15c6e5cff267`. The public repository has no private Git ancestry. Firmware inputs, runtime images, private experiments and complete evidence archives remain excluded.
 
-| Current R8 artifact | Bytes | SHA-256 |
+| Historical R8 artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Runtime image | 24,178,688 | `a9ec914daa7f4b7e3b37200f5f4ac54aca885f48b19fbb56760b776ff4797b0b` |
 | Runtime manifest | 246,419 | `4a90b6582a2c46f5599a91c66bedbabbeef462e376a7b0fa4ab2ed7065dc3157` |

@@ -54,12 +54,17 @@ int main(void) {
     assert(f.publishes==1 && f.last_y==0 && f.last_rows==240);
     assert(!pnla_begin(&s,&ops,&f,f.backup,320*240)); /* Never reacquire a live owner. */
     pnla_progress(&s,PNLA_PAYLOAD_READ,128,65536);assert(f.publishes==2);
+#ifdef PN_BOOT_FONT_HEADER
+    assert(f.last_y==PNBA_BAR_Y && f.last_rows==PNBA_TEXT_Y+PNBA_TEXT_HEIGHT-PNBA_BAR_Y);
+#else
+    assert(f.last_y==PNBA_BAR_Y && f.last_rows==PNBA_BAR_HEIGHT);
+#endif
     pnla_progress(&s,PNLA_PAYLOAD_READ,4096,65536);assert(f.publishes==2);
     f.tick-=PNBA_FRAME_TICKS;pnla_progress(&s,PNLA_PAYLOAD_READ,32768,65536);
     assert(f.publishes==3 && f.last_y==120 && f.last_rows==7);
     uint16_t old[320*240];memcpy(old,f.pixels,sizeof old);
     pnla_progress(&s,PNLA_PAYLOAD_READ,65537,65536);assert(!memcmp(old,f.pixels,sizeof old));
-    pnla_failure(&s,0xa5);assert(f.publishes==4 && f.last_y==120 && f.last_rows==24);
+    pnla_failure(&s,0xa5);assert(f.publishes==4 && f.last_y==120 && f.last_rows==50);
     f.tick-=PNBA_FRAME_TICKS;pnla_progress(&s,PNLA_CONTAINER,100,100);assert(f.publishes==4);
     pnla_release(&s);released(&s);
     unsigned calls=f.locks;pnla_progress(&s,PNLA_HANDOFF,1,1);pnla_failure(&s,7);

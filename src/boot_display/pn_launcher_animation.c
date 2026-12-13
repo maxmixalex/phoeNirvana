@@ -52,8 +52,10 @@ void pnla_progress(struct pnla_state *s,uint32_t stage,uint32_t done,uint32_t to
         uint32_t tick=ops->ticks(s->owner)&0xffffu;
         if (s->render.stage!=stage || ((s->render.last_tick-tick)&0xffffu)>=PNBA_FRAME_TICKS) {
             ops->prepare(s->owner);
-            if (pnba_step(&s->render,PNBA_OWNER_LAUNCHER,tick,stage,done,total))
-                ops->publish(s->owner,s->frame.pixels,s->frame.stride,PNBA_BAR_Y,PNBA_BAR_HEIGHT);
+            int changed=pnba_step(&s->render,PNBA_OWNER_LAUNCHER,tick,stage,done,total);
+            if (changed)
+                ops->publish(s->owner,s->frame.pixels,s->frame.stride,PNBA_BAR_Y,
+                    changed&PNBA_DIRTY_TEXT?PNBA_TEXT_Y+PNBA_TEXT_HEIGHT-PNBA_BAR_Y:PNBA_BAR_HEIGHT);
         }
     }
     ops->unlock(s->owner,mask);
@@ -64,7 +66,7 @@ void pnla_failure(struct pnla_state *s,uint32_t error) {
     if (current(s)) {
         ops->prepare(s->owner);
         if (pnba_error(&s->render,PNBA_OWNER_LAUNCHER,error))
-            ops->publish(s->owner,s->frame.pixels,s->frame.stride,PNBA_BAR_Y,24u);
+            ops->publish(s->owner,s->frame.pixels,s->frame.stride,PNBA_BAR_Y,170u-PNBA_BAR_Y);
     }
     ops->unlock(s->owner,mask);
 }

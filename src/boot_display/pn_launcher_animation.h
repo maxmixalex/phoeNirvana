@@ -28,8 +28,10 @@ struct pnla_state {
     uint16_t *backup;
 };
 enum pnla_stage {
-    PNLA_PREPARE=1, PNLA_PAYLOAD_READ=2, PNLA_PAYLOAD_HASH=3,
-    PNLA_CONTAINER=4, PNLA_MEMORY=5, PNLA_DISPLAY=6, PNLA_HANDOFF=7
+    PNLA_PREPARE=PNBA_STAGE_LOAD_IMAGE, PNLA_PAYLOAD_READ=PNBA_STAGE_LOAD_IMAGE,
+    PNLA_PAYLOAD_HASH=PNBA_STAGE_VERIFY_IMAGE, PNLA_CONTAINER=PNBA_STAGE_VIRTUAL_DISK,
+    PNLA_MEMORY=PNBA_STAGE_MEMORY, PNLA_DISPLAY=PNBA_STAGE_DISPLAY,
+    PNLA_HANDOFF=PNBA_STAGE_CLOSE_ORIGINAL
 };
 /* State must be zero-initialized by its stack owner. No global mutable state,
  * event handler, persistent hook or ownership survives pnla_release. */

@@ -40,7 +40,7 @@ static int trailing_zero(const char *s,uint32_t n) {
 }
 int pnnest_handoff_valid(const struct pnnest_handoff *r,uint32_t bytes,uint32_t signature) {
     if(!r||bytes!=PNNEST_BOOT_CONTEXT_BYTES||signature!=0x102dc6b0u||
-       r->magic!=PNNEST_HANDOFF_MAGIC||r->version!=1||r->bytes!=sizeof(*r)||
+       r->magic!=PNNEST_HANDOFF_MAGIC||r->version!=PNNEST_HANDOFF_VERSION||r->bytes!=sizeof(*r)||
        r->context_bytes!=bytes||r->stock_signature!=signature||r->reserved>1||
        r->commit!=(PNNEST_HANDOFF_MAGIC^r->crc32)||r->crc32!=crc(r))return 0;
     uint32_t q=length(r->launcher_queue),d=length(r->host_documents);
@@ -74,7 +74,7 @@ int pnnest_handoff_capture(struct pnnest_handoff *out,uint32_t bytes,
     if(!absolute(docs,d))return -6101;
     struct pnnest_handoff value={0};
     if(pnnest_launcher_queue(program,value.launcher_queue))return -6101;
-    copy(value.host_documents,docs,d);value.magic=PNNEST_HANDOFF_MAGIC;value.version=1;
+    copy(value.host_documents,docs,d);value.magic=PNNEST_HANDOFF_MAGIC;value.version=PNNEST_HANDOFF_VERSION;
     value.bytes=sizeof(value);value.context_bytes=bytes;value.stock_signature=signature;
     value.crc32=crc(&value);value.commit=value.magic^value.crc32;
     copy(out,&value,sizeof(value));return 0;
@@ -124,6 +124,6 @@ int pnnest_handoff_install_authority(const struct pnnest_handoff *r,uint32_t con
     if(!pnnest_handoff_valid(r,context_bytes,signature)||r->reserved!=1||!target||
        ((uintptr_t)target&3)||target_bytes!=528||!epoch||overlap(r,sizeof(*r),target,target_bytes))return -6101;
     uint8_t *p=target;for(uint32_t i=0;i<target_bytes;i++)if(p[i])return -6101;
-    uint32_t *header=target;header[0]=0x414e4e50u;header[1]=1;header[2]=epoch;header[3]=528;
+    uint32_t *header=target;header[0]=0x414e4e50u;header[1]=PNNEST_HANDOFF_VERSION;header[2]=epoch;header[3]=528;
     copy(p+16,r->launcher_queue,256);copy(p+272,r->host_documents,256);return 0;
 }

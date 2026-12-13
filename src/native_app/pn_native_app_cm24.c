@@ -7,10 +7,26 @@
 #include "../save_service/cm24_file_io.h"
 #include "../nest/pn_nest_native_cm24.h"
 #include "../nest/pn_nest_utf8.h"
+#include "../nest/pn_nest.h"
+#include "pn_ndless_boot.h"
 
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define ARM __attribute__((target("arm")))
 #define OPEN_DOCUMENT 0x1b59u
+uint32_t pnnd_boot_phase;
+ARM int pnapp_cm24_ndless_enabled(void){return pnnd_boot_phase==PNND_ACTIVE;}
+ARM int pnapp_cm24_boot_ready(void){
+    if(pnnd_boot_phase!=PNND_READY)return 0;
+    pnnd_boot_phase=PNND_STARTING;
+    /* This is the unchanged guarded initializer continuation. The former
+     * lazy entry itself is now an enable-only gate for every old caller. */
+    int ok=FN(int(*)(void),0x11533068u)();
+    if(ok==1){pnnd_boot_phase=PNND_ACTIVE;return 0;}
+    pnnd_boot_phase=PNND_FAILED;
+    /* Upstream main installs global hooks and has no general rollback.
+     * Never retry or resume writable UI after an attempted activation fails. */
+    return PNNEST_IO;
+}
 static uint32_t word(uint32_t a){return *(const volatile uint32_t *)(uintptr_t)a;}
 static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=0x12000000u-n;}
 static int text_ram(uint32_t a){return a>=0x10000000u&&a<=0x11ffff00u;}
@@ -85,17 +101,18 @@ static void failed(void){
          zh?u"无法运行此程序。":u"This program could not be run.",config);
 }
 
-ARM void pnapp_cm24_open_command(uint32_t command){
+__attribute__((noinline)) static void open_command(uint32_t command){
     if(command==OPEN_DOCUMENT){
         char path[256];
         int kind=selected_path(path)?executable(path):0;
         if(kind){
             /* No namespace lease or descriptor survives into the program.
-             * The existing initializer checks CM identity/LCD ownership and
-             * initializes resources with argv[0]="L" (third-party loading).
+             * The once-per-boot initializer has already checked CM identity,
+             * LCD ownership and upstream argv[0]="L" activation. Missing
+             * host resources disable this path as well as automatic startup.
              * Its loader owns validation, allocation, screen save/restore,
              * key release, interrupts and program cleanup exactly as before. */
-            int ok=kind>0?FN(int(*)(void),0x1153553cu)():0;
+            int ok=kind>0?pnapp_cm24_ndless_enabled():0;
             int rc=ok==1?FN(int(*)(const char*,void**),0x115023f0u)(path,0):0xdead;
             if(rc==0xdead)failed();
             return;
@@ -103,3 +120,6 @@ ARM void pnapp_cm24_open_command(uint32_t command){
     }
     FN(void(*)(uint32_t),0x10337b7cu)(command);
 }
+/* Keep the exact original callsite ARM while the bounded project dispatcher
+ * uses Thumb-1, like the existing Nest browser action. */
+ARM void pnapp_cm24_open_command(uint32_t command){open_command(command);}

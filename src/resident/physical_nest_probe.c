@@ -62,7 +62,7 @@ static int tree_readback(void){
 }
 void pnr_nest_physical_probe(void){
  zero((void*)REPORT,128);REPORT[0]=0x334e5250u;REPORT[1]=1;
- zero(AUTHORITY,sizeof(*AUTHORITY));AUTHORITY->version=1;AUTHORITY->epoch=83;AUTHORITY->bytes=sizeof(*AUTHORITY);
+ zero(AUTHORITY,sizeof(*AUTHORITY));AUTHORITY->version=PNR_NEST_AUTHORITY_VERSION;AUTHORITY->epoch=83;AUTHORITY->bytes=sizeof(*AUTHORITY);
  name(AUTHORITY->source_queue_native,"A:\\documents\\nest\\");name(AUTHORITY->destination_docs_native,"A:\\documents\\");AUTHORITY->magic=PNR_NEST_AUTHORITY_MAGIC;
  if(!call(PNR_INIT,0))return;
  REPORT[5]=(uint32_t)SERVICE->transaction.last_txid;REPORT[6]=(uint32_t)(SERVICE->transaction.last_txid>>32);

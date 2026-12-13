@@ -42,10 +42,13 @@ int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
         result=PNL_HEADER;goto close;
     }
     observation->header_valid=1;
+    /* Header validation is complete and parsed owns its result. Reuse the
+     * whole already-owned scratch area for the sequential readability scan;
+     * no header pointer is retained and no file byte or final check is skipped. */
     remaining=PNL_CONTAINER_BYTES-PNST_SECTOR_BYTES;
     while(remaining) {
-        uint32_t n=remaining>PNST_SECTOR_BYTES?PNST_SECTOR_BYTES:remaining;
-        got=io->read(owner,file,buffer+PNST_SECTOR_BYTES,n);
+        uint32_t n=remaining>PNL_SCRATCH_BYTES?PNL_SCRATCH_BYTES:remaining;
+        got=io->read(owner,file,buffer,n);
         observation->read_calls++;
         if(got>n) {result=PNL_READ;goto close;}
         observation->bytes_read+=got;

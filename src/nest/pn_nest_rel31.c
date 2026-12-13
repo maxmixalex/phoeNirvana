@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_nest_rel31.h"
+#include "../native_app/pn_ndless_resource.h"
 #include "../stock_container/rel31_file_service.h"
 #include <stddef.h>
 static void copy(void *a,const void *b,uint32_t n){uint8_t *p=a;const uint8_t *q=b;while(n--)*p++=*q++;}
@@ -181,6 +182,18 @@ int pnnest_rel31_request_root(struct pnnest_rel31 *s,struct pnnest_rel31_request
 }
 int pnnest_rel31_request(struct pnnest_rel31*s,struct pnnest_rel31_request*q){
     return pnnest_rel31_request_root(s,q,s?s->queue_root:0);
+}
+int pnnest_rel31_resource_request(struct pnnest_rel31*s,struct pnnest_rel31_request*q){
+    if(!s||!q||!root_valid(s->queue_root)||q->operation!=PNNEST_REL31_READ||
+       q->cursor||q->expected_size!=PNND_RESOURCE_BYTES)return PNNEST_INVALID;
+    for(uint32_t i=0;i<sizeof(q->path);i++)if(q->path[i])return PNNEST_INVALID;
+    /* The private bound launcher path, not the request, supplies this root.
+     * Its capability is separately admitted by the resident v2 authority. */
+    char root[256];uint32_t n=length(s->queue_root)-5u;
+    if(n+sizeof("ndless\\")>sizeof(root))return PNNEST_INVALID;
+    copy(root,s->queue_root,n);copy(root+n,"ndless\\",sizeof("ndless\\"));
+    copy(q->path,PNND_RESOURCE_NAME,sizeof(PNND_RESOURCE_NAME));
+    int rc=pnnest_rel31_request_root(s,q,root);q->path[0]=0;return rc;
 }
 /* This private record is never supplied by a gateway caller. Counters are
  * monotonic across scopes; status/kind are invalidated before every call.

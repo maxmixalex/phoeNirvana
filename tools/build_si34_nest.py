@@ -27,6 +27,9 @@ STREAM_LOG_GUARDS=((0x100def90,0x100df204),(0x100de5d8,0x100de6d0),
 MENU_SITE,MENU_CALLEE=0x105fc6d0,0x105fc460
 MENU_GUARDS=((0x105fc460,0x105fc6f4),)
 APP_SITE,APP_CALLEE=0x103370ec,0x10337b7c
+NDLESS_RESOURCE_ADDRESS,NDLESS_RESOURCE_BYTES=0x11500298,206320
+NDLESS_RESOURCE_SHA='31fe073d9af63dd25006d0e638b5160c6099d2895bff1fc03b8c10b175733919'
+NDLESS_ENTRY,NDLESS_CONTINUATION=0x1153553c,0x11533068
 APP_GUARDS=((0x10337028,0x103370f4),(0x10337b7c,0x103381cc),
             (0x1150007c,0x11500298),(0x11501ca0,0x11502514),
             (0x11533068,0x115330c0),(0x1153553c,0x11535848))
@@ -37,9 +40,11 @@ LEGACY_THUMB_SOURCES={'src/nest/'+n for n in (
  'pn_nest_cm24.c')}
 THUMB_SOURCES=LEGACY_THUMB_SOURCES|{'src/nest/pn_nest_native_cm24.c','src/nest/pn_nest_ui_cm24.c',
     'src/nest/pn_nest_sha256.c','src/native_app/pn_native_app_cm24.c',
+    'src/native_app/pn_ndless_sync.c',
     'legacy/CM24/source/boot/compressed/memory.c','src/power/cm24_native_battery.c'}
 IMPORTS=('cm24_native_file_api','pnfs_cm24_sync',
          'pnns_cm24_acquire','pnns_cm24_release','pnlog_cm24_pause','pnlog_cm24_resume')
+NDLESS_IMPORTS=('cm24_file_io','cm24_file_owner_init','cm24_file_observe','pnsv_recover','pnsv_publish')
 SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h','pn_nest_sha256.c','pn_nest_utf8.h',
  'pn_nest_handoff.c','pn_nest_handoff.h','pn_nest_retained.c','pn_nest_retained.h','pn_nest_cm24.c','pn_nest_cm24.h',
  'pn_nest_tree.c','pn_nest_tree.h',
@@ -49,10 +54,27 @@ SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h'
  'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
  'src/save_service/cm24_namespace.h','src/lifecycle/cm24_fs_sync.h','src/lifecycle/cm24_log_pause.h',
  'src/si3_runtime/gateway.h','legacy/CM24/source/boot/compressed/memory.c']
-SOURCES+=['src/native_app/pn_native_app_cm24.c']
+SOURCES+=['src/native_app/'+n for n in ('pn_native_app_cm24.c','pn_ndless_resource.h',
+                                      'pn_ndless_sync.c','pn_ndless_sync.h','pn_ndless_boot.h')]
 
 
-def gateway_binding(path,capacity=False):
+def resource_marker(elf,name):
+    rows=elf.get_section_by_name('.symtab').get_symbol_by_name(name)or[]
+    check(len(rows)==1 and rows[0]['st_size']==20 and type(rows[0]['st_shndx'])is int,
+          'fixed Ndless resource capability absent: '+name)
+    s=rows[0];section=elf.get_section(s['st_shndx']);off=s['st_value']-section['sh_addr']
+    data=struct.pack('<5I',0x52444e50,1,2,9,1324)
+    check(section['sh_type']=='SHT_PROGBITS' and section['sh_flags']&2 and not(section['sh_flags']&1) and
+          0<=off<=section['sh_size']-20 and section.data()[off:off+20]==data,
+          'fixed Ndless resource capability differs: '+name)
+    return dict(address=s['st_value'],bytes=20,sha256=sha(data))
+
+def resident_ndless_binding(path):
+    elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
+    check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Ndless needs ARM resident')
+    return resource_marker(elf,'pnr_ndless_resource_protocol')
+
+def gateway_binding(path,capacity=False,ndless=False):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
     check(elf.elfclass==32 and elf.little_endian and elf['e_machine']=='EM_ARM','Nest needs ARM gateway')
     table={s.name:s for s in elf.get_section_by_name('.symtab').iter_symbols() if s.name}
@@ -69,6 +91,10 @@ def gateway_binding(path,capacity=False):
     section=elf.get_section(s['st_shndx']);off=s['st_value']-section['sh_addr']
     code=section.data()[off:off+s['st_size']]
     binding=dict(address=s['st_value'],bytes=len(code),sha256=sha(code))
+    if ndless:
+        binding['ndless_resource_protocol']=resource_marker(elf,'pnsg_ndless_resource_protocol')
+        check(0x11538000<=binding['ndless_resource_protocol']['address']<=0x1153b000-20,
+              'Ndless capability outside gateway readonly extent')
     if capacity:
         imports={}
         for name,size in (('pnsi_sectors',4),('pnsg_config',24)):
@@ -114,6 +140,7 @@ def elf_data(path):
     if 'pnnest_cm24_log_levels'in symbols:lifecycle.append('pnnest_cm24_log_levels')
     if 'pnnest_cm24_stream_log'in symbols:lifecycle.append('pnnest_cm24_stream_log')
     if 'pnapp_cm24_open_command'in symbols:lifecycle.append('pnapp_cm24_open_command')
+    if 'pnnd_boot_phase'in symbols:lifecycle+=['pnapp_cm24_boot_ready','pnapp_cm24_ndless_enabled']
     if 'pnnest_cm24_context_menu'in symbols:lifecycle+=['pnnest_cm24_context_menu','pnnest_cm24_move_activate','pnnest_cm24_stage_selection']
     for name in lifecycle:
         a=symbols[name];check(any(x['flags']==5 and x['address']<=a<x['address']+x['bytes'] for x in loads),'Nest lifecycle import outside RX')
@@ -160,6 +187,25 @@ def native_app_patch(symbols):
                 original_command=APP_CALLEE,command=0x1b59,
                 guarded_initializer=0x1153553c,existing_loader=0x115023f0,
                 physical_execution_qualified=False,python_coexistence_qualified=False)
+
+def ndless_boot_binding(symbols):
+    if 'pnnd_boot_phase' not in symbols:return None
+    for name in ('pnapp_cm24_boot_ready','pnapp_cm24_ndless_enabled'):
+        check(name in symbols and not(symbols[name]&3),'Ndless lifecycle entry must be ARM')
+    return dict(authority_version=2,read_operation=9,
+        upstream_tag='r2023',upstream_commit='c659d1691295dd5db79ab171fff680638ca6a4bf',
+        resource=dict(address=NDLESS_RESOURCE_ADDRESS,bytes=NDLESS_RESOURCE_BYTES,sha256=NDLESS_RESOURCE_SHA),
+        lazy_gate=dict(address=NDLESS_ENTRY,before=branch(NDLESS_ENTRY,NDLESS_CONTINUATION,False).hex(),
+            after=branch(NDLESS_ENTRY,symbols['pnapp_cm24_ndless_enabled'],False).hex()),
+        initializer_continuation=NDLESS_CONTINUATION,boot_entry=symbols['pnapp_cm24_boot_ready'],
+        phase=symbols['pnnd_boot_phase'],host_resource_required=True,guest_config_and_startup_preserved=True,
+        activation_failure='terminal-no-retry-no-rollback-claim',ordinary_boot_qualified=False)
+
+def check_ndless_resource(image,m):
+    if not m.get('ndless_boot'):return
+    r=m['ndless_boot']['resource'];off=r['address']-BASE
+    check(len(image)>=off+r['bytes'] and sha(image[off:off+r['bytes']])==r['sha256'],
+          'embedded official r2023 resource differs')
 
 def retained_layout(path):
     elf=ELFFile(io.BytesIO(Path(path).read_bytes()))
@@ -222,7 +268,9 @@ def load_module(path):
           'Nest scope/ABI differs')
     for spec in (m['elf'],m['pages'],m['gateway_elf'],m['save_module'],*m['sources']):check(pin(spec['path'])==spec,'Nest input changed')
     sm,_,ss=load_save(m['save_module']['path'])
-    data,symbols,loads=elf_data(m['elf']['path']);binding=gateway_binding(m['gateway_elf']['path'],capacity)
+    data,symbols,loads=elf_data(m['elf']['path']);ndless=ndless_boot_binding(symbols)
+    check(m.get('ndless_boot')==ndless,'Ndless boot capability/entry declaration differs')
+    binding=gateway_binding(m['gateway_elf']['path'],capacity,bool(ndless))
     routes=m.get('fixed_queue_routes',0)
     check(type(routes)is int and routes in(0,2) and
           bool(routes)==('pnnest_cm24_legacy_queue_path'in symbols),
@@ -259,7 +307,7 @@ def load_module(path):
         battery=symbols['pnnest_cm24_power_poll']
         check(any(x['flags']==5 and x['address']<=battery<x['address']+x['bytes'] for x in loads),
               'Nest battery reader is not owned module RX code')
-    imports={name:ss[name] for name in IMPORTS};imports['pnsg_nest_exchange']=binding['address']
+    imports={name:ss[name] for name in IMPORTS+(NDLESS_IMPORTS if ndless else ())};imports['pnsg_nest_exchange']=binding['address']
     if capacity:
         imports.update(binding['capacity_imports'])
         check('pnnest_capacity_check' in symbols,'Nest native capacity implementation absent')
@@ -285,6 +333,9 @@ def check_gateway_image(image,m):
         a=g['protocol_address']-BASE
         check(g['protocol_version']==3 and sha(image[a:a+16])==g['protocol_sha256'],
               'Nest capacity gateway marker differs')
+    if m.get('ndless_boot'):
+        p=g['ndless_resource_protocol'];a=p['address']-BASE
+        check(sha(image[a:a+p['bytes']])==p['sha256'],'Ndless gateway capability bytes differ')
 
 
 def apply_module(image,original,path,used_end,reserved_end):
@@ -292,6 +343,7 @@ def apply_module(image,original,path,used_end,reserved_end):
     check(used_end==START and reserved_end==RESERVED_END and len(image)==RESERVED_END-BASE,'Nest requires exact power1852 layout with separate capsule tail bank')
     check(image[START-BASE:END-BASE]==bytes([0xa7])*(END-START),'Nest overlaps existing data')
     m,data,symbols=load_module(path);check_gateway_image(image,m);check_boot_progress_image(image,m)
+    check_ndless_resource(image,m)
     if m.get('stream_log_patch'):
         for lo,hi in STREAM_LOG_GUARDS:
             check(image[lo-BASE:hi-BASE]==original[lo-BASE:hi-BASE],
@@ -328,6 +380,10 @@ def apply_module(image,original,path,used_end,reserved_end):
     if m.get('native_app_patch'):
         p=m['native_app_patch'];a=p['address']-BASE
         image[a:a+4]=bytes.fromhex(p['after'])
+    if m.get('ndless_boot'):
+        p=m['ndless_boot']['lazy_gate'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['before']),'Ndless lazy gate preimage differs')
+        image[a:a+4]=bytes.fromhex(p['after'])
     if m.get('stream_log_patch'):
         p=m['stream_log_patch'];a=p['address']-BASE
         image[a:a+4]=bytes.fromhex(p['after'])
@@ -347,6 +403,7 @@ def apply_module(image,original,path,used_end,reserved_end):
     if m.get('stream_log_patch'):row['stream_log_patch']=m['stream_log_patch']
     if m.get('browser_move_patch'):row['browser_move_patch']=m['browser_move_patch']
     if m.get('native_app_patch'):row['native_app_patch']=m['native_app_patch']
+    if m.get('ndless_boot'):row['ndless_boot']=m['ndless_boot']
     if m.get('boot_progress'):row['boot_progress']=m['boot_progress']
     return row
 
@@ -367,6 +424,11 @@ def verify_module(row,image,used_end,reserved_end):
           'Nest runtime resident commit requirement differs')
     check(row.get('fixed_queue_routes',0)==m.get('fixed_queue_routes',0),
           'Nest runtime fixed-route requirement differs')
+    check(row.get('ndless_boot')==m.get('ndless_boot'),'Ndless runtime pairing differs')
+    check_ndless_resource(image,m)
+    if m.get('ndless_boot'):
+        p=m['ndless_boot']['lazy_gate'];a=p['address']-BASE
+        check(image[a:a+4]==bytes.fromhex(p['after']),'Ndless lazy gate bytes differ')
     check_gateway_image(image,m);check_boot_progress_image(image,m)
     check(row.get('boot_progress')==m.get('boot_progress'),'Nest runtime progress pairing differs')
     check(row.get('log_policy_patch')==m.get('log_policy_patch'),'Nest runtime log policy binding differs')
@@ -399,8 +461,8 @@ def main():
     p.add_argument('--native-battery',action='store_true',help='link candidate exact native battery command adapter; grants no execution qualification')
     p.add_argument('--boot-display-module',type=Path,help='exact existing display owner; optional guarded foreground progress only')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
-    _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf,True)
-    imports={n:ss[n] for n in IMPORTS};imports['pnsg_nest_exchange']=g['address']
+    _,_,ss=load_save(a.save_module);g=gateway_binding(a.gateway_elf,True,True)
+    imports={n:ss[n] for n in IMPORTS+NDLESS_IMPORTS};imports['pnsg_nest_exchange']=g['address']
     imports.update(g['capacity_imports'])
     progress=boot_progress_binding(a.boot_display_module)if a.boot_display_module else None
     if progress:imports['pnna_tick']=progress['entry']
@@ -444,6 +506,7 @@ def main():
          '-Wl,--undefined=pnnest_cm24_log_levels',
          '-Wl,--undefined=pnnest_cm24_stream_log',
          '-Wl,--undefined=pnapp_cm24_open_command',
+         '-Wl,--undefined=pnapp_cm24_ndless_enabled',
          '-Wl,--undefined=pnnest_cm24_set_home_notice',
          '-Wl,--undefined=pnnest_cm24_context_menu',
          '-Wl,--undefined=pnnest_retained_layout',
@@ -488,6 +551,7 @@ def main():
         stream_log_patch=stream_log_patch(s),
         browser_move_patch=browser_move_patch(s),
         native_app_patch=native_app_patch(s),
+        ndless_boot=ndless_boot_binding(s),
         retained_handoff=retained_layout(elf),
         native_battery_adapter=a.native_battery,
         battery_reader_qualified=False,unknown_battery_refuses_queue=True)

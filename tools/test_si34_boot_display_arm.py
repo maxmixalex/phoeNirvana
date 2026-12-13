@@ -321,7 +321,8 @@ def verify(build):
                 assert f.state()[9]==0x80000000
                 permitted=set()
                 for y in (*range(120,127),*range(134,170)):
-                    for x in range(79,239):permitted.update(((y*320+x)*2,(y*320+x)*2+1))
+                    for x in (range(320) if 134<=y<147 else range(79,239)):
+                        permitted.update(((y*320+x)*2,(y*320+x)*2+1))
                 assert all(i in permitted for i,(a,b) in enumerate(zip(before,after)) if a!=b)
                 assert any(after[(136*320+118)*2:(143*320+201)*2])
                 expected_red=0xb904 if control&0x100 else 0x2117

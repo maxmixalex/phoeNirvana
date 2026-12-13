@@ -5,6 +5,7 @@
 #include "pn_nest_retained.h"
 #include "pn_nest_build.h"
 _Static_assert(PN_NEST_AUTHORITY_BYTES==528u,"Nest private authority ABI");
+_Static_assert(PN_NEST_AUTHORITY_VERSION==PNNEST_HANDOFF_VERSION,"Nest authority capability version");
 _Static_assert(!(PN_NEST_AUTHORITY_PHYSICAL&3u)&&!(PN_NEST_AUTHORITY_PRIVATE_VA&3u),"Nest authority alignment");
 _Static_assert(PN_NEST_AUTHORITY_PHYSICAL>=PN_NEST_AUTHORITY_PHYSICAL_LO&&
                PN_NEST_AUTHORITY_PHYSICAL<=PN_NEST_AUTHORITY_PHYSICAL_HI-PN_NEST_AUTHORITY_BYTES,
@@ -107,6 +108,9 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
         reset_original(entry_control);
     }
     pn_stage_note(PN_STAGE_DECODE_VERIFIED, 0, 0);
+#ifdef PN_DECODE_ANIMATION
+    pnda_progress(PN_STAGE_DECODE_VERIFIED,0u,0u);
+#endif
 #if defined(PN_CAPACITY_BIND)
     result=pn_capacity_bind_runtime();
     if(result) {

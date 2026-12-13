@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from build_si34_font_pages import (MODULE_BASE, MODULE_BYTES, apply_font_pages,
-                                   contract, verify_font_pages)
+                                   contract, verify_font_pages, verify_boot_pool_image)
 from si34_cm24_return import BASE, RAW_SHA, check, checked_pin, pin
 
 END = MODULE_BASE + MODULE_BYTES
@@ -22,7 +22,7 @@ def load(path):
 
 
 def row_for(path, module, used_end):
-    return dict(id='native-font-pages-cm24-v1', physical_start=MODULE_BASE,
+    row=dict(id='native-font-pages-cm24-v1', physical_start=MODULE_BASE,
         bytes=MODULE_BYTES, manifest=pin(path), binary=module['binary'],
         streams=module['streams'], symbols=module['symbols'], hooks=module['hooks'],
         pool_registration_enabled=module['pool_registration_enabled'],
@@ -31,9 +31,11 @@ def row_for(path, module, used_end):
         preceding_canary=dict(start=used_end, end=MODULE_BASE, value=0xa7),
         mapping='native-common-TTBR-identity', private_mapping=False,
         native_allocator_reclaimed_bytes_qualified=0, whole_system_accepted=False)
+    if module.get('boot_frame_pool'):row['boot_frame_pool']=module['boot_frame_pool']
+    return row
 
 
-def apply_pages(image, original, module_path, used_end, reserved_end):
+def apply_pages(image, original, module_path, used_end, reserved_end,*,paired_boot_display=None):
     check(hashlib.sha256(original).hexdigest() == RAW_SHA,
           'font pages require exact original CM24 image')
     check(used_end <= MODULE_BASE < END <= reserved_end and
@@ -41,16 +43,20 @@ def apply_pages(image, original, module_path, used_end, reserved_end):
     check(image[used_end-BASE:MODULE_BASE-BASE] == bytes([0xa7])*(MODULE_BASE-used_end),
           'preceding font gap is not unused canary')
     module = load(module_path)
+    if module.get('boot_frame_pool'):
+        check(paired_boot_display is not None and
+              module['boot_frame_pool']['manifest']==pin(paired_boot_display),
+              'boot frame allocator requires its exact paired display module')
     patched, _ = apply_font_pages(image, module, reservation_start=used_end,
         reservation_end=reserved_end, canary_value=0xa7)
     image[:] = patched
     row = row_for(module_path, module, used_end)
-    check(verify_pages(row, image, used_end, reserved_end) == END,
+    check(verify_pages(row, image, used_end, reserved_end,check_boot_pair=False) == END,
           'font page candidate verification failed')
     return row
 
 
-def verify_pages(row, image, used_end, reserved_end):
+def verify_pages(row, image, used_end, reserved_end,*,check_boot_pair=True):
     check(used_end <= MODULE_BASE < END <= reserved_end and
           len(image) == reserved_end-BASE, 'font pages leave their reserved extent')
     manifest = checked_pin(row['manifest'])
@@ -60,4 +66,5 @@ def verify_pages(row, image, used_end, reserved_end):
     check(image[used_end-BASE:MODULE_BASE-BASE] == bytes([0xa7])*(MODULE_BASE-used_end),
           'preceding font gap changed')
     check(verify_font_pages(image, module)['passed'], 'font page image differs')
+    if check_boot_pair:verify_boot_pool_image(module,image)
     return END

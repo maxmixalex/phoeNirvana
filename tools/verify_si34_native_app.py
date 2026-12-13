@@ -42,6 +42,8 @@ def case(module, pages, symbols, name, **options):
     machine.mem_write(NAME, options.get('filename', 'nTxt.tns').encode()+b'\0')
     machine.mem_write(DOCS, b'/documents/\0'); machine.mem_write(LANGUAGE, b'en\0')
     w(symbols['pnnest_native_cm24'], options.get('nest_active', 0))
+    boot=module.get('ndless_boot')
+    if boot:w(boot['phase'],4 if options.get('initializer',1) else 1)
     machine.mem_write(symbols['cm24_native_file_api'], struct.pack('<8I', *FUNCTIONS))
     preserved_regs = [getattr(ar, 'UC_ARM_REG_R%d' % k) for k in range(4, 12)]
     for k, reg in enumerate(preserved_regs): machine.reg_write(reg, 0x12340000+k*4)
@@ -103,14 +105,47 @@ def case(module, pages, symbols, name, **options):
     native = options.get('expected_native',False)
     assert (0x10337b7c not in calls) == native
     initialized=native and not options.get('close_result',0)
-    assert (0x1153553c in calls) == initialized
+    assert (0x1153553c in calls) == (initialized and not boot)
     assert (0x115023f0 in calls) == (initialized and options.get('initializer',1)==1)
     assert (0x10041648 in calls) == options.get('expected_notice',False)
     return dict(name=name,explicit_fixture_calls=[hex(x) for x in calls],
-                original_dispatch_called=not native,guarded_initializer_called=initialized,
+                original_dispatch_called=not native,guarded_initializer_called=initialized and not boot,
                 descriptors_closed_before_loader=opened==closed,
                 compiled_dispatch_writes_only_its_stack=True,
                 preserved_callee_saved_registers_and_SP=True)
+
+def boot_cases(module,pages,symbols):
+    boot=module.get('ndless_boot')
+    if not boot:return []
+    rows=[]
+    for initial,success in ((0,1),(1,1),(2,1),(2,0),(3,1),(4,1),(5,1)):
+        u=uc.Uc(uc.UC_ARCH_ARM,uc.UC_MODE_ARM);u.ctl_set_cpu_model(ar.UC_CPU_ARM_926)
+        u.mem_map(BASE,0x2000000);u.mem_map(STOP,4096);u.mem_write(module['module_start'],pages)
+        u.mem_write(boot['phase'],struct.pack('<I',initial));calls=[]
+        def phase():return struct.unpack('<I',u.mem_read(boot['phase'],4))[0]
+        def hook(m,pc,size,opaque):
+            if pc!=boot['initializer_continuation']:return
+            assert phase()==3 and not(m.reg_read(ar.UC_ARM_REG_CPSR)&0xc0)
+            calls.append('explicit_initializer_fixture');m.reg_write(ar.UC_ARM_REG_R0,success)
+            m.reg_write(ar.UC_ARM_REG_PC,m.reg_read(ar.UC_ARM_REG_LR))
+        u.hook_add(uc.UC_HOOK_CODE,hook)
+        def call(entry):
+            u.reg_write(ar.UC_ARM_REG_CPSR,0x13);u.reg_write(ar.UC_ARM_REG_SP,STACK)
+            u.reg_write(ar.UC_ARM_REG_LR,STOP)
+            for k in range(4,12):u.reg_write(getattr(ar,'UC_ARM_REG_R%d'%k),0x12340000+k)
+            u.emu_start(entry,STOP,count=10000,timeout=2000000)
+            assert u.reg_read(ar.UC_ARM_REG_PC)==STOP and u.reg_read(ar.UC_ARM_REG_SP)==STACK
+            assert all(u.reg_read(getattr(ar,'UC_ARM_REG_R%d'%k))==0x12340000+k for k in range(4,12))
+            return u.reg_read(ar.UC_ARM_REG_R0)
+        first=call(boot['boot_entry']);second=call(boot['boot_entry'])
+        expected=4 if initial==2 and success else 5 if initial==2 else initial
+        assert phase()==expected and len(calls)==(initial==2) and second==0
+        assert (first==0)==(initial!=2 or bool(success))
+        patch=boot['lazy_gate'];u.mem_write(patch['address'],bytes.fromhex(patch['after']))
+        count=len(calls);assert call(patch['address'])==(expected==4) and len(calls)==count and phase()==expected
+        rows.append(dict(initial_phase=initial,initializer_success=success,final_phase=phase(),
+                         initializer_calls=len(calls),repeat_does_not_initialize=True,lazy_gate_only_checks_enable=True))
+    return rows
 
 
 def main():
@@ -136,12 +171,12 @@ def main():
            ('loader handled failure notice',dict(loader=0xbeef,expected_native=True))]
     rows=[case(m,p,s,name,**opts) for name,opts in cases]
     report=dict(schema='si34-native-early-dispatch-components/1',module=pin(a.module),
-                source=pin(Path(__file__)),cases=rows,
+                source=pin(Path(__file__)),cases=rows,boot_cases=boot_cases(m,p,s),
                 component_only=True,whole_system_qualified=False,
                 native_application_executed=False,Python_coexistence_qualified=False,
                 fixtures='Browser selection, native file I/O, guarded initializer, loader and modal API are explicit fixtures; compiled dispatch/path code executes on ARM926.')
     a.output.write_text(json.dumps(report,indent=2)+'\n')
-    print(json.dumps(dict(output=str(a.output),cases=len(rows),component_only=True)))
+    print(json.dumps(dict(output=str(a.output),cases=len(rows),boot_cases=len(report['boot_cases']),component_only=True)))
 
 
 if __name__=='__main__':main()

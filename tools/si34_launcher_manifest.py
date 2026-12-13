@@ -424,7 +424,8 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
             used_end=verify_log_progress(module,image,used_end,end)
         elif identifier=='native-boot-display-cm24-v1':
             from build_si34_boot_display import verify_module as verify_boot_display
-            used_end=verify_boot_display(module,image,used_end,end)
+            used_end=verify_boot_display(module,image,used_end,end,
+                nest_module=nest_rows[0]['manifest']['path'] if nest_rows else None)
         elif identifier=='native-cm-power-adapter-v1':
             from build_si34_cm_power_adapter import verify_module as verify_cm_power
             used_end=verify_cm_power(module,image,used_end,end)
@@ -439,6 +440,14 @@ def verify_runtime(runtime, capsule, image, bound_blob, storage=None, *, experim
                 check(service(marker,4)==struct.pack('<I',route) and
                       'w'not in by_va[marker&~4095]['permissions'],
                       'Nest fixed-route marker differs in retained resident pages')
+            if module.get('ndless_boot'):
+                from build_si34_nest import resident_ndless_binding
+                marker=resident_ndless_binding(capsule['initial_elf']['path'])
+                check(runtime['nest_authority'].get('authority_version')==2 and
+                      runtime['nest_authority'].get('ndless_resource_protocol')==marker and
+                      hashlib.sha256(service(marker['address'],marker['bytes'])).hexdigest()==marker['sha256'] and
+                      'w'not in by_va[marker['address']&~4095]['permissions'],
+                      'Ndless fixed resource authority/retained capability differs')
             if browser_rows:
                 from si34_nest_layout import final_extent
                 used_end=final_extent(used_end)

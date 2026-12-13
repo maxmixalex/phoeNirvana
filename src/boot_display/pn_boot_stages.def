@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MIT
+ * Real synchronous boundaries, in execution order. No equal-duration promise.
+ * The native owner retains the last line until it yields to the first OS UI.
+ */
+PN_BOOT_STAGE(LOAD_IMAGE, "Loading system image")
+PN_BOOT_STAGE(VERIFY_IMAGE, "Verifying system image")
+PN_BOOT_STAGE(VIRTUAL_DISK, "Checking virtual disk")
+PN_BOOT_STAGE(MEMORY, "Preparing memory")
+PN_BOOT_STAGE(DISPLAY, "Preparing display")
+PN_BOOT_STAGE(CLOSE_ORIGINAL, "Closing original OS")
+PN_BOOT_STAGE(CHECK_INPUT, "Checking loaded image")
+PN_BOOT_STAGE(DECOMPRESS, "Decompressing system")
+PN_BOOT_STAGE(VERIFY_OUTPUT, "Verifying system")
+PN_BOOT_STAGE(RUNTIME, "Preparing runtime")
+PN_BOOT_STAGE(START_SYSTEM, "Starting system")

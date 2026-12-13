@@ -131,6 +131,23 @@ int main(int argc,char**argv){assert(argc==2);bind();
   assert(!pnnj31_adopt(&journal,hash,stamp)&&journal.active);
   source_removed=1;assert(!pnnj31_phase(&journal,4,hash)&&!pnnj31_finish(&journal));
  }
+ else if(!strcmp(argv[1],"route1-double-interruption")){
+  assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));ready(3);
+  /* Restart with the published target intact but without any old live grant. */
+  bind();assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));
+  assert(begin(0,8192)==PNNEST_PENDING_DURABILITY&&journal.phase==3&&!journal.active);
+  assert(pnnj31_finish(&journal)==PNNEST_INVALID&&!unlinks);
+  uint8_t fresh[16]={42,1};assert(!pnnj31_adopt(&journal,hash,fresh));
+  source_removed=1;assert(!pnnj31_phase(&journal,4,hash));
+  /* The cleanup callback removed two early slots before losing its reply. */
+  bad_remove=3;assert(pnnj31_finish(&journal)==PNNEST_IO&&journal.faulted);
+  assert(files[3].present&&!files[0].present&&!files[1].present&&!barriers);
+  bind();bad_remove=0;assert(!pnnj31_select_route(&journal,1,"A:\\documents\\"));
+  assert(pnnj31_inspect_completed(&journal,"笔记 甲.tns",2,1)==PNNEST_PENDING_DURABILITY);
+  assert(journal.cleanup_only&&!journal.active&&pnnj31_finish(&journal)==PNNEST_INVALID);
+  fresh[0]++;assert(!pnnj31_adopt(&journal,hash,fresh)&&!pnnj31_finish(&journal));
+  assert(!files[3].present&&barriers==2&&opens==closes&&!journal.active);
+ }
  else if(!strcmp(argv[1],"route-invalid")){
   assert(pnnj31_select_route(&journal,3,"A:\\documents\\")==PNNEST_INVALID);
   assert(pnnj31_select_route(&journal,1,"bad")==PNNEST_INVALID);

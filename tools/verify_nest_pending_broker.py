@@ -36,7 +36,8 @@ def execute(build,name,direction,phase,gap=False,route=0):
     u.mem_write(root,native_root.encode()+b'\0');u.mem_write(leaf,b'recover.tns\0')
     content=hashlib.sha256(b'complete target validated by paired consumer').digest()
     u.mem_write(digest,content);u.mem_write(stamp,struct.pack('<4I',epoch,7,2,0))
-    u.mem_write(s['pnr_nest_authority'],struct.pack('<4I',0x414e4e50,1,epoch,528))
+    version=2 if 'pnr_ndless_resource_protocol' in s else 1
+    u.mem_write(s['pnr_nest_authority'],struct.pack('<4I',0x414e4e50,version,epoch,528))
     u.mem_write(s['pnr_nest_authority']+16,native_root.encode()+b'\0')
     u.mem_write(s['pnr_nest_authority']+272,docs_root.encode()+b'\0')
     put(s['lifecycle'],1);put(s['pnr_stats']+4,1);put(s['pnr_stats']+8,1)

@@ -72,6 +72,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
         sources += [legacy/'vendor/7zip/Sha256.c',legacy/'memory.c']
         nest_headers=[ROOT/'src/nest'/name for name in ('pn_nest.h','pn_nest_utf8.h','pn_nest_rel31.h','pn_nest_stock31.h','pn_nest_stock31_protocol.h','pn_nest_capacity.h')]
         nest_headers += [ROOT/'src/nest/pn_nest_commit31.h',ROOT/'src/nest/pn_nest_journal31.h',ROOT/'src/nest/pn_nest_sha256.h']
+        nest_headers += [ROOT/'src/native_app/pn_ndless_resource.h']
         nest_headers += list((legacy/'vendor/7zip').glob('*.h'))+list((legacy/'freestanding').glob('*.h'))
 
     linker=ROOT/'src/resident/resident31.ld';elf_path=out/'resident31.elf'
@@ -125,7 +126,7 @@ def build(history,out,raw_path=None,compiler=None,container_format=2,physical=Fa
             'pnr_physical31_deny_format','pnnest_rel31_first_lower','pnnest_rel31_next_lower',
             'pnr3_layout','pnr_nest_layout','pnnest_rel31_observer_bytes','pnnest_rel31_observer_protocol',
             'pnr_nest_destination_queue','pnr_nest_route','pnr_nest_commit_protocol','pnr_nest_journal_bytes','pnr_nest_session_bytes',
-            'pnr_nest_tree_peak_bytes',
+            'pnr_nest_tree_peak_bytes','pnr_ndless_resource_protocol',
             'pnr_physical31_barrier_kind'}
         command=command[:source_at]+['-Wl,--gc-sections']+['-Wl,--undefined='+n for n in sorted(retained)]+[
             x['path'] for x in objects]+['-lgcc','-o',str(elf_path)]

@@ -8,8 +8,9 @@
  * record. It deliberately does NOT invent persistent object/revision IDs.
  * Removal authority exists only in the uninterrupted, exclusive live lease;
  * a newly mounted instance returns PENDING for every unfinished old intent.
- * An explicit recovery action must freshly compare current source/target and
- * establish a new live lease before asking to adopt the old records. */
+ * A new live lease and content equality cannot establish the original source
+ * generation. The native resident only adopts after source absence and full
+ * target verification, for journal cleanup without a source-delete call. */
 struct pnnj31 {
  const struct pnns_api *api;
  int (*lease)(void *,uint32_t);
@@ -48,10 +49,13 @@ int pnnj31_inspect_completed(struct pnnj31 *,const char *,uint32_t,uint32_t);
  * this context. No arbitrary parent path or source object is admitted. */
 int pnnj31_discover(struct pnnj31 *,const char *,uint32_t);
 int pnnj31_phase(struct pnnj31 *,uint32_t,const uint8_t[32]);
-/* Caller must have a NEW explicit user request, a current uninterrupted
- * namespace lease, and complete current source/target content comparison.
+/* This low-level journal operation does not grant source deletion rights.
+ * The native caller must have a NEW explicit user request, a current
+ * uninterrupted namespace lease, proven source absence and full target
+ * content comparison before adopting for metadata-only cleanup.
  * This writes a new exclusive authorization record and real volume barrier.
- * It never treats an old record, name or hash as current deletion authority. */
+ * It never treats an old record, name or hash as current deletion authority.
+ * The portable engine's persistent identity contract is separate. */
 int pnnj31_adopt(struct pnnj31 *,const uint8_t[32],const uint8_t[16]);
 int pnnj31_finish(struct pnnj31 *);
 int pnnj31_cancel(struct pnnj31 *);

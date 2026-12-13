@@ -9,6 +9,7 @@
 #include "pn_legacy_lcd_context.h"
 #include "pn_compressed.h"
 #include "pn_compressed_launch.h"
+#include "pn_stage_record.h"
 #include "pn_watchdog_reset.h"
 #define R32(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define R8(a) (*(volatile uint8_t *)(uintptr_t)(a))
@@ -111,6 +112,9 @@ int pnda_begin(void) {
        R32(LCD+24u)!=(p->control&~0x801u) || !panel_prepare(&panel))return 0;
     if(!pnba_begin(&render,(volatile uint16_t *)PNDA_DECODER_FRAME,76800u,320u,
                    (p->control&0x100u)?PNBA_RGB565:PNBA_BGR565,PNBA_OWNER_DECODER,tick()))return 0;
+    /* The copied image header/model has already been checked by the caller.
+     * Put its ongoing input-validation stage in the frame before panel-on. */
+    (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CHECK_INPUT,0u,0u);
     /* Same GPIO23 direction/low output as the existing legacy panel driver. */
     R8(0x90000090u)&=0x7fu;R8(0x90000094u)&=0x7fu;drain();
     R32(LCD+24u)=0;
@@ -131,12 +135,22 @@ void pnda_progress(uint32_t current,uint32_t done,uint32_t total) {
     if(!active)return;
     if(R32(LCD+16u)!=PNDA_DECODER_FRAME || R32(LCD+24u)!=screen_control)
         pn_watchdog_reset_original();
-    if(pnba_step(&render,PNBA_OWNER_DECODER,tick(),current,done,total))drain();
+    uint32_t display_stage=0;
+    if(current>=PN_STAGE_DECODE_HEADER && current<=PN_STAGE_PACKED_SHA)
+        display_stage=PNBA_STAGE_CHECK_INPUT;
+    else if(current==PN_STAGE_LZMA)display_stage=PNBA_STAGE_DECOMPRESS;
+    else if(current==PN_STAGE_RAW_CRC || current==PN_STAGE_RAW_SHA)
+        display_stage=PNBA_STAGE_VERIFY_OUTPUT;
+    else if(current==PN_STAGE_DECODE_VERIFIED)display_stage=PNBA_STAGE_RUNTIME;
+    else if(current==PN_STAGE_FINAL_COPY_READY)display_stage=PNBA_STAGE_START_SYSTEM;
+    if(pnba_step(&render,PNBA_OWNER_DECODER,tick(),display_stage,done,total))drain();
 }
 void pnda_hash_progress(uint32_t done,uint32_t total) {pnda_progress(stage,done,total);}
 int pnda_handoff(void) {
     if(!active)return 1;
-    pnda_progress(stage,1u,1u);
+    /* The complete output and runtime bindings have passed at this caller.
+     * The native display owner copies this exact line and keeps it until UI. */
+    pnda_progress(PN_STAGE_FINAL_COPY_READY,1u,1u);
     int result=((int (*)(uint32_t,uint32_t,uint32_t,uint32_t))(uintptr_t)PNDA_NATIVE_CODE)
                 (PNDA_DECODER_FRAME,screen_control,PNDA_ABI,(render.last_tick<<16)|render.frame);
     if(result) {pnba_release(&render,PNBA_OWNER_DECODER);active=0;}

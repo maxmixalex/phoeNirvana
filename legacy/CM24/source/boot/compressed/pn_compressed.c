@@ -96,6 +96,7 @@ int pncp_decode(const void *source,uint32_t source_bytes,void *destination,uint3
   ELzmaStatus status=LZMA_STATUS_NOT_SPECIFIED;
   SRes result;
   STAGE(PN_STAGE_DECODE_HEADER, source_bytes, capacity);
+  PROGRESS(PN_STAGE_DECODE_HEADER,0,0);
   /* Subtraction checks avoid overflow, and precede every source dereference. */
   if(address<PNCP_INPUT_BASE || address>=PNCP_INPUT_END ||
      source_bytes>PNCP_INPUT_END-address || source_bytes>=PNCP_INPUT_END-PNCP_INPUT_BASE ||
@@ -130,6 +131,7 @@ int pncp_decode(const void *source,uint32_t source_bytes,void *destination,uint3
   if(!equal(hash,header+72,32)) return PNCP_INPUT_HASH;
   in_size=packed-13u; out_size=raw; allocated=0;
   STAGE(PN_STAGE_LZMA, packed, raw);
+  PROGRESS(PN_STAGE_LZMA,0,raw);
 #ifdef PN_DECODE_ANIMATION
   result=decode_chunks(dst,&out_size,src+13,&in_size,src,&status);
 #else

@@ -59,6 +59,10 @@ int pnnest_rel31_bind(struct pnnest_rel31 *,const struct pnnest_rel31_api *,
  * ordinary monotonically increasing request sequence and cursor bound.
  */
 int pnnest_rel31_request(struct pnnest_rel31 *,struct pnnest_rel31_request *);
+/* Resident v2 authority only. Empty caller path selects the one fixed
+ * sibling runtime resource; READ only, no enumeration or mutation. Shares
+ * the original reader's monotonically increasing sequence and bounce. */
+int pnnest_rel31_resource_request(struct pnnest_rel31 *,struct pnnest_rel31_request *);
 /* Resident-only fixed-root variant for outbound target verification. The
  * captured queue remains the journal enumeration root; no guest pointer or
  * arbitrary path may select trusted_read_root. The resident supplies its

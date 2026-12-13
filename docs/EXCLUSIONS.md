@@ -76,3 +76,23 @@ catalog entries, power evidence, model media, source-dependent receipts,
 recorded screens and original animation resources remain excluded. Original
 animation input may be read privately by an extraction tool; no original
 bitmap or generated original-resource header is added to this repository.
+
+## R10 continuation selection
+
+The R8-to-`202c5bf` private delta contains 92 paths. The current increment exports
+91 text paths and separately updates publication metadata. The changed
+`tools/build_si3_runtime.py` remains excluded for embedded original instruction
+guards. All earlier exclusions continue to apply; no excluded path is restored
+merely because a new tool imports it.
+
+The new boot-font extractor contains no glyph payload. Its public form retains
+the full original-image and font hash checks and omits a redundant literal
+vector-word comparison. The existing public display preimage transformation
+and richer Nest documentation are preserved. The Lua review's private recovery
+link is omitted. The exact resulting file hashes and these transformations are
+recorded in `SOURCE-MANIFEST.json`.
+
+No source history, firmware, generated font/header, runtime package, disk,
+snapshot, screenshot, user document, credential or private locator is included
+in this increment. Its code and documentation are not an installation release
+or a new qualification result.

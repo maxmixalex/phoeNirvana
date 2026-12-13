@@ -41,7 +41,8 @@ def source_record(sample,metadata,launcher):
     assert words[:2]==(0x54534e50,0x400001) and words[4:6]==tuple(build['stage_build_tag_words'])
     assert words[6]in range(20,31) and not words[7]
     assert zlib.crc32(fastboot[0xf00:0xf38])==words[14] and words[15]==((~words[14])|1)&0xffffffff
-    assert struct.unpack_from('<6I',source)==(0x524e4e50,1,544,0x700,0x102dc6b0,1)
+    version=build.get('nest_handoff',{}).get('authority',{}).get('authority_version',1)
+    assert version in (1,2) and struct.unpack_from('<6I',source)==(0x524e4e50,version,544,0x700,0x102dc6b0,1)
     return source,dict(snapshot=state['snapshot'],metadata=pin(metadata),launcher=pin(launcher),
         source_sha256=hashlib.sha256(source).hexdigest(),stage=words[6],source_address=context+0x4e0)
 

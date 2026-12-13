@@ -113,6 +113,53 @@ class NestTests(unittest.TestCase):
             self.assertEqual(report['handoff_corruption_offsets'], 544)
             self.assertFalse(report['native_OS_executed'])
 
+    def test_native_return_pending_control_flow(self):
+        """Compile the real callers; only OS/transfer boundaries are host fakes."""
+        compiler = os.environ.get('CC') or shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        source = (ROOT / 'src/nest/pn_nest_native_cm24.c').read_text()
+        # Copy complete, unchanged definitions, not a second implementation of
+        # their branches. ARM-only callers outside these ranges are not run.
+        ranges = (
+            ('__attribute__((noinline)) static int soft_result(',
+             'static int guest_native_path('),
+            ('static void append(', '/* Exact original logger initialization'),
+            ('static int confirm_return_without_transfer(',
+             'static void retry_queue_setup('),
+            ('static int paused_transfer(',
+             '__attribute__((used,section(".text.pnnest_native_entry")))'),
+        )
+        definitions = []
+        for start, end in ranges:
+            begin = source.index(start)
+            finish = source.index(end, begin)
+            line = source.count('\n', 0, begin) + 1
+            definitions.append('#line %d "src/nest/pn_nest_native_cm24.c"\n%s' %
+                               (line, source[begin:finish]))
+        with tempfile.TemporaryDirectory(prefix='nest-return-flow-') as directory:
+            temporary = Path(directory)
+            (temporary / 'nest_return_flow_under_test.inc').write_text(
+                '\n'.join(definitions))
+            binary = temporary / 'test'
+            includes = (temporary, ROOT / 'src/nest', ROOT / 'src/save_service')
+            built = subprocess.run([compiler, '-std=c11', '-O1', '-Wall', '-Wextra',
+                '-Werror', '-pedantic', '-ffunction-sections', '-fdata-sections',
+                '-Wl,--gc-sections', *('-I' + str(p) for p in includes),
+                str(ROOT / 'tests/model/nest_return_flow.c'),
+                str(ROOT / 'src/nest/pn_nest_cm24.c'), '-o', str(binary)],
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            result = subprocess.run([str(binary)], text=True, capture_output=True,
+                                    timeout=10)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['status'], 'PASS')
+            self.assertTrue(report['cancel_keeps_pending'])
+            self.assertTrue(report['retry_result_propagated'])
+            self.assertTrue(report['dialogs_after_storage_release'])
+            self.assertFalse(report['native_OS_executed'])
+            self.assertFalse(report['durable_recovery_qualified'])
+
 
 if __name__ == '__main__':
     unittest.main()

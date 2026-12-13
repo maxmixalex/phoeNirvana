@@ -15,6 +15,9 @@
 #include "../lifecycle/cm24_fs_sync.h"
 #include "../lifecycle/cm24_log_pause.h"
 #include "../si3_runtime/gateway.h"
+#include "../native_app/pn_ndless_resource.h"
+#include "../native_app/pn_ndless_sync.h"
+#include "../native_app/pn_ndless_boot.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define BUDGET 128u
 #define NATIVE_ARM __attribute__((target("arm")))
@@ -46,8 +49,10 @@ static const char *source_name;
 static uint32_t tree_direction,tree_serial,tree_recovery;
 static uint32_t recovery_request;
 static void (*home_notice)(void);
-static uint32_t status_visible;
-static uint32_t active_route,legacy_completed;
+/* All three values are bounded (boolean, route0..2, completion flag).
+ * Reuse their alignment slack for the four-byte optional-extension phase. */
+static uint8_t status_visible;
+static uint8_t active_route,legacy_completed;
 static int tree_transfer(uint32_t,const char *);
 static int guest_mkdir(const char *);
 static int setup_kind(void *,const char *,uint32_t *);
@@ -57,6 +62,7 @@ static int joined(const char *,const char *,char *,uint32_t);
 static int poll(void *);
 static void zero(void *,uint32_t);
 static void copy(void *,const void *,uint32_t);
+__attribute__((noreturn)) static void storage_stop(int);
 static int host_phase(void *unused,uint32_t phase,const uint8_t digest[32]){
     int rc=poll(0);if(rc)return rc;
     zero(&output,sizeof(output));copy(output.data,digest,32);
@@ -135,6 +141,45 @@ static int host_read(void *unused,const char *name,uint32_t offset,void *data,ui
     if(input.returned>n)return PNNEST_CORRUPT;
     boot_progress();
     copy(data,input.data,input.returned);*got=input.returned;return 0;
+}
+static int ndless_read(void *unused,uint32_t offset,void *data,uint32_t n,uint32_t *got){
+    (void)unused;if(pnnest_native_cm24.source_sequence==UINT32_MAX)return PNNEST_LIMIT;
+    zero(&input,sizeof(input));input.operation=PNNEST_REL31_READ;
+    input.sequence=++pnnest_native_cm24.source_sequence;input.offset=offset;
+    input.bytes=n;input.expected_size=PNND_RESOURCE_BYTES;
+    int rc=held(0);if(rc)return rc;
+    rc=pnsg_nest_exchange(PNND_READ_OPERATION,&input,sizeof(input));if(rc)return rc;
+    rc=held(0);if(rc)return rc;
+    if(input.status)return input.status;
+    if(input.returned>n)return PNNEST_CORRUPT;
+    copy(data,input.data,input.returned);*got=input.returned;boot_progress();return 0;
+}
+static int ndless_prepare(void *unused,const char *directory){
+    (void)unused;int rc=capacity_gate(PNNEST_INBOUND,PNND_RESOURCE_BYTES,3,1);if(rc)return rc;
+    uint32_t kind;rc=setup_kind(0,directory,&kind);
+    if(!rc)return kind==PNNEST_DIRECTORY?0:PNNEST_CONFLICT;
+    if(rc!=PNNEST_ABSENT)return rc;
+    rc=poll(0);if(rc)return rc;rc=guest_mkdir(directory);if(rc)return rc;
+    rc=setup_kind(0,directory,&kind);if(rc||kind!=PNNEST_DIRECTORY)return PNNEST_IO;
+    return sync_guest(0);
+}
+static int ndless_sync(void){
+    if(pnnd_boot_phase!=PNND_UNCHECKED)return 0;
+    pnnd_boot_phase=PNND_DISABLED;
+    int rc=joined(pnnest_cm24_documents(),"ndless",tree_stage,CM24_CANONICAL_PATH_MAX_BYTES);
+    if(rc)return rc;
+    uint32_t kind;rc=setup_kind(0,tree_stage,&kind);
+    if(!rc&&kind!=PNNEST_DIRECTORY)return 0;
+    if(rc&&rc!=PNNEST_ABSENT)return rc;
+    const struct pnnd_sync_api api={&cm24_native_file_api,ndless_read,poll,held,ndless_prepare,sync_guest};
+    static const struct pnsv_fingerprint expected={PNND_RESOURCE_BYTES,PNND_RESOURCE_SHA256};
+    rc=pnnd_sync_resource(&api,0,tree_stage,input.data,&expected);
+    if(rc==PNNEST_OK){pnnd_boot_phase=PNND_READY;return 0;}
+    /* Optional-file/admission failures never activate an old guest copy.
+     * An uncertain I/O/lease/publication failure retains the stop policy. */
+    return rc==PNNEST_ABSENT||rc==PNNEST_CONFLICT||rc==PNNEST_LOW_BATTERY||
+        rc==PNNEST_CANCELLED||rc==PNNEST_NO_SPACE||rc==PNNEST_NO_MEMORY||
+        rc==PNNEST_LIMIT||rc==PNNEST_UNSUPPORTED?0:rc;
 }
 static int inbound_run(void) {
     struct pnnest_cm24_source source={host_read,poll,held,0,guest_absent,host_phase};uint32_t cursor=0;
@@ -484,7 +529,7 @@ static int outbound_run(uint32_t route) {
             copy(guest_pattern+n+2,"\\*.*",5);
             if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
             if(rc==PNNEST_UNSUPPORTED){++pnnest_native_cm24.skipped;++i;continue;}
-            if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)++legacy_completed;continue;}
+            if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)legacy_completed=1;continue;}
             if(rc!=PNNEST_PENDING_DURABILITY)return rc;
             if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
             else ++pnnest_native_cm24.copied;
@@ -498,7 +543,7 @@ static int outbound_run(uint32_t route) {
         copy(guest_path,guest_root,n);guest_path[n]='/';copy(guest_path+n+1,leaf,m+1);
         rc=export_file(bytes,leaf,0);
         if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;++i;continue;}
-        if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)++legacy_completed;continue;}
+        if(!rc){++pnnest_native_cm24.copied;if(active_route==PNNS_ROUTE_LEGACY)legacy_completed=1;continue;}
         if(rc!=PNNEST_PENDING_DURABILITY)return rc;
         if(output.state==PNNS_PENDING)++pnnest_native_cm24.recovery_pending;
         else ++pnnest_native_cm24.copied;
@@ -872,7 +917,7 @@ static int pending_cleanup(uint32_t direction){
         if(rc==PNNEST_CONFLICT){++pnnest_native_cm24.conflicts;continue;}
         if(rc)return rc;
         --pnnest_native_cm24.pending;--pnnest_native_cm24.recovery_pending;
-        if(direction==PNNEST_OUTBOUND&&active_route==PNNS_ROUTE_LEGACY)++legacy_completed;
+        if(direction==PNNEST_OUTBOUND&&active_route==PNNS_ROUTE_LEGACY)legacy_completed=1;
         cursor=0;
     }
     return PNNEST_LIMIT;
@@ -893,6 +938,7 @@ static int run(struct pnns_cm24_lease *lease,uint32_t direction) {
     pnnest_native_cm24.admission_refused=0;
     legacy_completed=0;
     int rc=select_route(direction==PNNEST_INBOUND?PNNS_ROUTE_LEGACY:PNNS_ROUTE_CURRENT);
+    if(!rc&&direction==PNNEST_INBOUND)rc=ndless_sync();
     if(!rc)rc=prepare_guest_queue();
     if(!rc)rc=direction==PNNEST_INBOUND?inbound_run():outbound_run(PNNS_ROUTE_CURRENT);
     if(direction==PNNEST_OUTBOUND&&(!rc||rc==PNNEST_PENDING_DURABILITY||rc==PNNEST_CONFLICT))
@@ -972,7 +1018,7 @@ static void show_status(void *parent) {
     }
     else append(body,&at,zh?u"传输未完成。":0,"Transfer is incomplete.");
     if(pnnest_native_cm24.pending)
-        append(body,&at,zh?u" 请检查 Nest 和目标位置，或在设置中继续传输。":0," Check Nest and the destination, or resume the transfer in Settings.");
+        append(body,&at,zh?u" 请检查 Nest 和目标位置。确认目标中的文件完整后，再手动清理 Nest 中的副本。":0," Make sure the destination copy is complete before deleting from Nest.");
     else if(pnnest_native_cm24.conflicts||pnnest_native_cm24.skipped)
         append(body,&at,zh?u" 未移交的文件仍在 Nest 中。":0," Files that were not moved remain in Nest.");
     static const char id[]="DLG PHOE - Nest status";
@@ -1036,6 +1082,9 @@ NATIVE_ARM void pnnest_cm24_home_ready(void) {
         void (*notice)(void)=home_notice;home_notice=0;notice();
     }
     show_status(0);
+    if(!pnnest_native_cm24.active&&!active_lease){
+        int rc=pnapp_cm24_boot_ready();if(rc)storage_stop(rc);
+    }
 }
 NATIVE_ARM int pnnest_cm24_set_home_notice(void (*notice)(void)){
     uint32_t address=(uint32_t)(uintptr_t)notice;
@@ -1170,8 +1219,8 @@ static int paused_transfer(uint32_t direction) {
     return rc;
 }
 NATIVE_ARM int pnnest_cm24_startup_transfer(void){return paused_transfer(PNNEST_INBOUND);}
-__attribute__((noinline)) static void review_pending(void *parent){
-    if(status_visible)return;
+__attribute__((noinline)) static int review_pending(void *parent){
+    if(status_visible)return PNNEST_BUSY;
     if(pnnest_native_cm24.recovery_pending&&!pnnest_native_cm24.active&&!active_lease&&
        !FN(uint32_t (*)(void),0x1004b704u)()){
         const char*language=FN(const char*(*)(void),0x10061c3cu)();
@@ -1179,24 +1228,31 @@ __attribute__((noinline)) static void review_pending(void *parent){
         static const char id[]="DLG PHOE - Resume Nest files";
         const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
         uint16_t english[192];
+        status_visible=1;
         int choice=FN(int32_t(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),0x10041044u)
             (parent,zh?u"继续传输":u"Resume transfer",
              zh?u"传输曾被中断。是否核对文件并继续移交？取消将保留当前文件。":
                 pnnest_cm24_english(english,"The transfer was interrupted. Check the files and resume moving them? Cancel keeps the current files."),config);
-        if(choice==0x13ef){
-            recovery_request=pnnest_native_cm24.direction;
-            (void)paused_transfer(recovery_request);recovery_request=0;
-        }
+        status_visible=0;
+        if(choice!=0x13ef)return PNNEST_CANCELLED;
+        recovery_request=pnnest_native_cm24.direction;
+        int rc=paused_transfer(recovery_request);recovery_request=0;
+        return rc;
     }
-    /* Opening Settings must not recreate an acknowledged transfer notice.
-     * A new transfer/setup result owns the flag; pending consent stays above. */
-    show_status(parent);
+    return pnnest_native_cm24.recovery_pending?PNNEST_BUSY:pnnest_native_cm24.result;
 }
 __attribute__((noinline)) static int return_transfer(void *parent) {
     pnnest_native_cm24.return_ready=0;
     /* The caller has completed the original unsaved-document pipeline. */
     if(FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
     int rc=paused_transfer(PNNEST_OUTBOUND);
+    /* A cold boot only discovers inbound recovery. Review newly discovered
+     * outbound records after releasing the lease and resuming the logger. */
+    if(rc==PNNEST_PENDING_DURABILITY&&pnnest_native_cm24.recovery_pending) {
+        rc=review_pending(parent);
+        if(rc==PNNEST_CANCELLED||rc==PNNEST_BUSY)
+            return rc;
+    }
     /* A status acknowledgement is not consent to skip the transfer. The
      * explicit original OK/Cancel choice runs after all storage is released. */
     if(rc!=PNNEST_LOW_BATTERY&&rc!=PNNEST_NO_SPACE&&rc!=PNNEST_NO_MEMORY)show_status(parent);
@@ -1213,7 +1269,11 @@ __attribute__((noinline)) static int native_entry(void *context,uint32_t directi
     if(direction==PNNEST_INBOUND)return pnnest_cm24_after_mount(context);
     if(direction==PNNEST_OUTBOUND)return pnnest_cm24_before_return(context);
     if(direction==3)return return_transfer(context);
-    if(direction==4){retry_queue_setup();review_pending(context);return 0;}
+    if(direction==4){
+        retry_queue_setup();(void)review_pending(context);
+        /* Acknowledged notices stay consumed; a new transfer/setup owns them. */
+        show_status(context);return 0;
+    }
     return PNNEST_INVALID;
 }
 

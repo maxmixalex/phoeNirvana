@@ -6,7 +6,9 @@
 #if defined(PN_NEST_RUNTIME)
 #include "../nest/pn_nest_rel31.h"
 #include "../nest/pn_nest_stock31_protocol.h"
+#include "../native_app/pn_ndless_resource.h"
 const uint32_t pnsg_nest_protocol[4]={0x474e4e50u,3,sizeof(struct pnnest_rel31_request),sizeof(struct pnns_request)};
+const uint32_t pnsg_ndless_resource_protocol[PNND_PROTOCOL_WORDS]=PNND_PROTOCOL_VALUES;
 #endif
 
 volatile struct pnsg_config pnsg_config = {PNSG_MAGIC, 0, 0, 0, 83, 15555};
@@ -58,7 +60,7 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
     pnsg_request.epoch = pnsg_config.epoch;
     pnsg_request.lba = lba;
     pnsg_request.count = count;
-    pnsg_request.payload = (op == 1 || op == 2 || op == 7 || op == 8) ? (uint32_t)pnsg_payload : 0;
+    pnsg_request.payload = (op == 1 || op == 2 || op == 7 || op == 8 || op == 9) ? (uint32_t)pnsg_payload : 0;
     pnsg_request.sequence = ++sequence;
     pnsg_request.status = -100;
     pnsg_request.completed = 0;
@@ -163,7 +165,7 @@ int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
 #if defined(PN_NEST_RUNTIME)
     uint32_t saved;int rc=PNNEST_INVALID;
     if(!record||!privileged()||
-       !((op==7&&bytes==sizeof(struct pnnest_rel31_request))||
+       !(((op==7||op==PNND_READ_OPERATION)&&bytes==sizeof(struct pnnest_rel31_request))||
          (op==8&&bytes==sizeof(struct pnns_request)))||bytes>sizeof(pnsg_payload))return rc;
     saved=exclude_interrupts();
     if(!configuration_valid()||pnsg_busy||pnsg_fault||pnsg_closed)goto done;

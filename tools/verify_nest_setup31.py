@@ -72,7 +72,7 @@ def main():
     m.create_stream('A:\\documents\\file-parent\\nest',4,[b'KEEP'])
     rows=[];record=0x1100b000
     def run(name,queue,expected,*,docs='A:\\documents\\',fault=None,mkdir_fault=None,corrupt=False,mkdirs=0):
-        value=bytearray(544);struct.pack_into('<8I',value,0,0x524e4e50,1,544,0x700,0x102dc6b0,1,0,0)
+        value=bytearray(544);struct.pack_into('<8I',value,0,0x524e4e50,2,544,0x700,0x102dc6b0,1,0,0)
         for at,text in ((32,queue),(288,docs)):
             encoded=text.encode('utf-8');assert len(encoded)<256;value[at:at+len(encoded)]=encoded
         crc=zlib.crc32(value);struct.pack_into('<2I',value,24,crc,0x524e4e50^crc)

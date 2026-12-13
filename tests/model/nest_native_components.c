@@ -3,6 +3,7 @@
 #include "pn_nest_cm24.h"
 #include "pn_nest_handoff.h"
 #include "pn_nest_rel31.h"
+#include "../../src/native_app/pn_ndless_resource.h"
 #include "pn_sram_layout.h"
 #include "pn_platform_identity.h"
 #include "pn_legacy_lcd_context.h"
@@ -14,6 +15,7 @@
 struct object {int exists;char path[256];uint32_t bytes,revision;uint8_t data[SIZE];};
 static struct object temp,target;
 static uint8_t original[SIZE];
+static uint32_t rel_bytes=SIZE;
 static int error_number,fd_live,fd_write,fd_target,reads,writes,renames,unlinks,opens,closes;
 static uint32_t position,total;
 static int fail_write,fail_close,corrupt,low_battery,busy;
@@ -79,7 +81,7 @@ static int target_absent(void *o,const char *path) {
 static void init(uint32_t bytes) {
     memset(&temp,0,sizeof(temp));memset(&target,0,sizeof(target));
     fd_live=fd_write=fd_target=reads=writes=renames=unlinks=opens=closes=0;
-    fail_write=fail_close=corrupt=low_battery=busy=0;total=bytes;
+    fail_write=fail_close=corrupt=low_battery=busy=0;total=bytes;rel_bytes=SIZE;
     lease_calls=lease_fail_at=poll_calls=poll_low_at=0;expected_name="notes.tns";
     for(uint32_t i=0;i<SIZE;i++)original[i]=(uint8_t)(i*19+7);
 }
@@ -265,8 +267,8 @@ static int32_t rel_end(void *v){(void)v;assert(!rel_lost);++rel_calls;++rel_dir_
 static int32_t rel_open(uint32_t dev,const char *path,uint32_t flags,uint32_t mode) {
     assert(!rel_lost&&!dev&&!flags&&mode==0x100);++rel_calls;++rel_opened;strcpy(actual_path,path);position=0;return 3;
 }
-static int32_t rel_seek(int32_t fd,int32_t off,uint32_t whence){assert(!rel_lost&&fd==3);++rel_calls;position=whence==2?SIZE:(uint32_t)off;return (int32_t)position;}
-static int32_t rel_read(int32_t fd,void *out,uint32_t n){assert(!rel_lost&&fd==3);++rel_calls;uint32_t got=SIZE-position;if(got>n)got=n;memcpy(out,original+position,got);position+=got;return (int32_t)got;}
+static int32_t rel_seek(int32_t fd,int32_t off,uint32_t whence){assert(!rel_lost&&fd==3);++rel_calls;position=whence==2?rel_bytes:(uint32_t)off;return (int32_t)position;}
+static int32_t rel_read(int32_t fd,void *out,uint32_t n){assert(!rel_lost&&fd==3);++rel_calls;uint32_t got=rel_bytes-position;if(got>n)got=n;if(got){assert(position+got<=SIZE);memcpy(out,original+position,got);}position+=got;return (int32_t)got;}
 static int32_t rel_close(int32_t fd){assert(!rel_lost&&fd==3);++rel_calls;++rel_closed;return 0;}
 static int32_t rel_attributes(uint8_t *attributes,const char *path) {
     assert(!rel_lost);++rel_calls;size_t n=strlen(path);
@@ -381,6 +383,31 @@ static uint32_t independent_crc(struct pnnest_handoff *r) {
     }
     return ~crc;
 }
+static void resource_route_tests(void){
+    init(SIZE);rel_bytes=PNND_RESOURCE_BYTES;rel_lost=rel_lease_fail_at=0;
+    struct pnnest_rel31 s={0};struct pnnest_rel31_request q={0};
+    assert(!pnnest_rel31_bind(&s,&rel,"D:\\User Files\\App\\nest\\",83,rel_lease,0));
+    q.operation=PNNEST_REL31_READ;q.sequence=1;q.bytes=17;q.expected_size=PNND_RESOURCE_BYTES;
+    assert(!pnnest_rel31_resource_request(&s,&q)&&q.returned==17);
+    assert(!strcmp(actual_path,"D:\\User Files\\App\\ndless\\ndless_resources.tns"));
+    assert(!memcmp(q.data,original,17)&&s.opened==s.closed);
+    unsigned before=rel_calls;
+    assert(pnnest_rel31_resource_request(&s,&q)==PNNEST_INVALID&&rel_calls==before);
+    for(unsigned bad=0;bad<6;bad++){
+        memset(&q,0,sizeof(q));q.operation=PNNEST_REL31_READ;q.sequence=2;q.bytes=1;q.expected_size=PNND_RESOURCE_BYTES;
+        if(bad==0)q.operation=PNNEST_REL31_LIST;
+        if(bad==1)q.operation=PNNEST_REL31_JOURNALS;
+        if(bad==2)strcpy(q.path,"../ndless/ndless_resources.tns");
+        if(bad==3)q.path[255]='x';
+        if(bad==4)q.expected_size--;
+        if(bad==5)q.cursor=1;
+        assert(pnnest_rel31_resource_request(&s,&q)==PNNEST_INVALID&&rel_calls==before);
+    }
+    memset(&q,0,sizeof(q));q.operation=PNNEST_REL31_READ;q.sequence=2;q.bytes=1;
+    q.expected_size=q.offset=PNND_RESOURCE_BYTES;
+    assert(!pnnest_rel31_resource_request(&s,&q)&&!q.returned&&s.opened==s.closed);
+    rel_bytes=SIZE;
+}
 static void handoff_tests(void) {
     uint8_t context[PN_BOOT_CONTEXT_BYTES];memset(context,0x5a,sizeof(context));
     struct pnnest_handoff *h=(void *)(context+PNNEST_HANDOFF_OFFSET);
@@ -395,6 +422,8 @@ static void handoff_tests(void) {
     assert(!strcmp(h->launcher_queue,"/user/App/nest/")&&!strcmp(h->host_documents,"/native-docs"));
     for(unsigned i=0;i<PNNEST_HANDOFF_OFFSET;i++)assert(context[i]==0x5a);
     struct pnnest_handoff saved=*h;
+    h->version=1;h->crc32=independent_crc(h);h->commit=h->magic^h->crc32;
+    assert(!pnnest_handoff_valid(h,sizeof(context),0x102dc6b0));*h=saved;
     for(unsigned i=0;i<sizeof(*h);i++){((uint8_t *)h)[i]^=1;assert(!pnnest_handoff_valid(h,sizeof(context),0x102dc6b0));*h=saved;}
     assert(!pnnest_handoff_valid(h,0x4e0,0x102dc6b0));assert(!pnnest_handoff_valid(h,sizeof(context),0x102f0a10));
     assert(pnnest_handoff_capture(h,sizeof(context),h->launcher_queue,"/docs",0x102dc6b0));
@@ -414,10 +443,10 @@ static void handoff_tests(void) {
     assert(pnnest_handoff_install_authority(h,sizeof(context),0x102dc6b0,authority,sizeof(authority),0));
     assert(pnnest_handoff_install_authority(h,sizeof(context),0x102dc6b0,h,sizeof(authority),83));
     assert(!pnnest_handoff_install_authority(h,sizeof(context),0x102dc6b0,authority,sizeof(authority),83));
-    assert(authority[0]==0x414e4e50&&authority[1]==1&&authority[2]==83&&authority[3]==528);
+    assert(authority[0]==0x414e4e50&&authority[1]==2&&authority[2]==83&&authority[3]==528);
     assert(!strcmp((char *)authority+16,h->launcher_queue));
     assert(!strcmp((char *)authority+272,h->host_documents));
     assert(pnnest_handoff_install_authority(h,sizeof(context),0x102dc6b0,authority,sizeof(authority),83));
     memset(h,0,sizeof(*h));assert(!pnnest_handoff_valid(h,sizeof(context),0x102dc6b0));
 }
-int main(void){inbound_tests();setup_and_return_tests();rel_tests();rel_journal_tests();handoff_tests();puts("{\"status\":\"PASS\",\"source_deletes\":0,\"handoff_corruption_offsets\":544,\"queue_setup_and_return_choice\":true,\"native_OS_executed\":false}");return 0;}
+int main(void){inbound_tests();setup_and_return_tests();rel_tests();rel_journal_tests();resource_route_tests();handoff_tests();puts("{\"status\":\"PASS\",\"source_deletes\":0,\"handoff_corruption_offsets\":544,\"fixed_resource_read\":true,\"queue_setup_and_return_choice\":true,\"native_OS_executed\":false}");return 0;}

@@ -12,15 +12,17 @@ observer=importlib.util.module_from_spec(spec);spec.loader.exec_module(observer)
 
 class NestEndpointObserver(unittest.TestCase):
     def test_retained_record_validates_generation_and_both_crcs(self):
-        inner=bytearray(struct.pack('<8I',0x524e4e50,1,544,0x700,0x102dc6b0,1,0,0))
-        for path in (b'A:\\documents\\phoenirvana\\nest\\',b'A:\\documents\\'):
-            inner+=path+bytes(256-len(path))
-        crc=zlib.crc32(inner);struct.pack_into('<2I',inner,24,crc,0x524e4e50^crc)
-        data=bytearray(struct.pack('<8I',0x434e4e50,1,576,83,crc,0,0,0))+inner
-        outer=zlib.crc32(data);struct.pack_into('<2I',data,24,outer,0x434e4e50^outer)
-        self.assertTrue(observer.retained_receipt(bytes(data),83)['valid'])
-        self.assertFalse(observer.retained_receipt(bytes(data),84)['valid'])
-        data[64]^=1;self.assertFalse(observer.retained_receipt(bytes(data),83)['valid'])
+        for version in (1,2):
+            inner=bytearray(struct.pack('<8I',0x524e4e50,version,544,0x700,0x102dc6b0,1,0,0))
+            for path in (b'A:\\documents\\phoenirvana\\nest\\',b'A:\\documents\\'):
+                inner+=path+bytes(256-len(path))
+            crc=zlib.crc32(inner);struct.pack_into('<2I',inner,24,crc,0x524e4e50^crc)
+            data=bytearray(struct.pack('<8I',0x434e4e50,1,576,83,crc,0,0,0))+inner
+            outer=zlib.crc32(data);struct.pack_into('<2I',data,24,outer,0x434e4e50^outer)
+            self.assertTrue(observer.retained_receipt(bytes(data),83,version)['valid'])
+            self.assertFalse(observer.retained_receipt(bytes(data),83,3-version)['valid'])
+            self.assertFalse(observer.retained_receipt(bytes(data),84,version)['valid'])
+            data[64]^=1;self.assertFalse(observer.retained_receipt(bytes(data),83,version)['valid'])
         self.assertTrue(observer.retained_receipt(bytes(576),83)['all_zero'])
 
     def test_exact_receipt_fields_and_signed_statuses(self):

@@ -9,6 +9,8 @@
 #endif
 #include "../nest/pn_nest_rel31.h"
 #include "../nest/pn_nest_stock31.h"
+#include "../native_app/pn_ndless_resource.h"
+const uint32_t pnr_ndless_resource_protocol[PNND_PROTOCOL_WORDS]=PNND_PROTOCOL_VALUES;
 /* The published authority is mapped by one retained page. Keep its complete
  * 528-byte object inside that page when neighboring native state grows. */
 /* The paired image validator requires the complete authority to fit one
@@ -421,6 +423,15 @@ static int nest_journal_start(uint32_t direction,uint32_t phase,const char *name
 static int nest_journal_adopt_to(const uint8_t digest[32],uint32_t through){
     uint8_t stamp[16];uint32_t seq=pnr_nest_destination.last_sequence;
     if(!seq||nest_authorization_commit||nest_lease(0,pnr_configuration.epoch))return PNNEST_BUSY;
+    /* Native REL descriptors and CM24 stat fields identify an object only
+     * while its original exclusive lease is still held. A fresh recovery
+     * choice plus identical path/bytes cannot identify the pre-reset source:
+     * it may have been removed and recreated in either original system.
+     * Retain every such source. Only the separate pending-finish caller,
+     * after source absence and complete target verification, may adopt the
+     * journal for metadata cleanup; it never invokes a source-delete API. */
+    if(through!=PNNEST_SOURCE_REMOVED||pnr_nest_journal.phase<PNNEST_PUBLISHED)
+        return PNNEST_CONFLICT;
     copy(stamp,&pnr_configuration.epoch,4);copy(stamp+4,&seq,4);
     copy(stamp+8,&pnr_format3.transaction.last_txid,8);
     nest_authorization_commit=1;
@@ -433,9 +444,10 @@ static int nest_restart_allowed(void){
     if(nest_lease(0,pnr_configuration.epoch)||!pnr_nest_journal.api||
        pnr_nest_journal.epoch!=pnr_configuration.epoch)return PNNEST_BUSY;
     if(pnr_nest_journal.faulted)return PNNEST_IO;
-    return pnr_nest_journal.api&&!pnr_nest_journal.active&&
-        pnr_nest_journal.writer<0&&pnr_nest_journal.reader<0&&
-        pnr_nest_journal.phase>=1&&pnr_nest_journal.phase<=2?0:PNNEST_CONFLICT;
+    /* The missing target does not establish the current source's original
+     * generation either. Refuse before creating another staging object;
+     * copying it first would still be unable to grant safe source removal. */
+    return PNNEST_CONFLICT;
 }
 int pnnest_stock31_transaction(uint32_t phase,const char *name,uint32_t kind,
     uint32_t bytes,uint32_t entries,const uint8_t *digest)
@@ -775,7 +787,7 @@ static int nest_inbound(struct pnns_request*q)
 static void nest_bind(void)
 {
     const struct pnr_nest_authority *a=&pnr_nest_authority;
-    if(a->magic!=PNR_NEST_AUTHORITY_MAGIC||a->version!=1||
+    if(a->magic!=PNR_NEST_AUTHORITY_MAGIC||a->version!=PNND_AUTHORITY_VERSION||
        a->epoch!=pnr_configuration.epoch||a->bytes!=sizeof(*a))return;
     if(!pnnest_rel31_cm_api()||!pnns_cm31_api())return;
     (void)pnnest_rel31_bind(&pnr_nest_source,pnnest_rel31_cm_api(),
@@ -797,7 +809,20 @@ static int nest_blocks_storage(uint32_t operation)
 }
 static void nest_request(uint32_t op,void *payload)
 {
-    if(op==PNR_NEST_READ){
+    if(op==PNR_NDLESS_READ){
+        struct pnnest_rel31_request *q=payload;q->returned=0;
+        if(pnr_nest_authority.version!=PNND_AUTHORITY_VERSION||
+           !pnr_nest_source.api){q->status=PNNEST_UNSUPPORTED;return;}
+        if(pnr_nest_source.busy||pnr_nest_source.faulted||
+           pnr_nest_source.opened!=pnr_nest_source.closed||
+           pnns_blocks_storage(&pnr_nest_destination)||pnr_nest_destination.durable
+#if defined(PNR_PHYSICAL31)
+           ||nest_source_hold.active||nest_source_tree||pnr_nest_journal.active||
+           (pnr_nest_journal.api&&(pnr_nest_journal.writer>=0||pnr_nest_journal.reader>=0))
+#endif
+           ){q->status=PNNEST_BUSY;return;}
+        q->status=pnnest_rel31_resource_request(&pnr_nest_source,q);
+    }else if(op==PNR_NEST_READ){
         struct pnnest_rel31_request *q=payload;
 #if defined(PNR_PHYSICAL31)
         if(nest_source_hold.active){q->status=nest_source_read(q);
@@ -906,8 +931,8 @@ int32_t pnr_service_entry(struct pnr_request *request)
            r.count>pnr_configuration.identity.sectors-r.lba ||
            r.payload!=pnr_configuration.payload_ptr) return PNSC_INVALID;
 #if defined(PN_RESIDENT_NEST)
-    } else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION){
-        uint32_t bytes=r.op==PNR_NEST_READ?sizeof(struct pnnest_rel31_request):sizeof(struct pnns_request);
+    } else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION||r.op==PNR_NDLESS_READ){
+        uint32_t bytes=r.op==PNR_NEST_DESTINATION?sizeof(struct pnns_request):sizeof(struct pnnest_rel31_request);
         if(r.lba||r.count!=bytes||r.payload!=pnr_configuration.payload_ptr)return PNSC_INVALID;
 #endif
     } else if(r.lba || r.count || r.payload || r.op<PNR_SYNC || r.op>PNR_STATUS) return PNSC_INVALID;
@@ -921,7 +946,7 @@ int32_t pnr_service_entry(struct pnr_request *request)
 #if defined(PN_RESIDENT_NEST)
             if((r.op==PNR_WRITE||r.op==PNR_SYNC||r.op==PNR_SHUTDOWN)&&nest_blocks_storage(r.op))
                 result=PNNEST_BUSY;
-            else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION){
+            else if(r.op==PNR_NEST_READ||r.op==PNR_NEST_DESTINATION||r.op==PNR_NDLESS_READ){
                 if(!pnr_stats.mounted)result=PNSC_STATE;
                 else {nest_request(r.op,(void *)r.payload);result=0;}
             }else
