@@ -60,6 +60,9 @@ struct pnst_context {
     uint32_t generation, slot, last_lba, last_count, last_crc;
     uint64_t last_txid;
     uint8_t scratch[PNST_SECTOR_BYTES];
+    /* Latest journal is durable but its home extent still needs applying.
+     * Volatile bookkeeping only; strict open derives recovery from the file. */
+    uint32_t pending_home;
 };
 
 /* Shared pure header validation. No I/O or modification of input/output on
@@ -111,6 +114,13 @@ int32_t pnst_read(struct pnst_context *, uint32_t lba, void *, uint32_t count);
  */
 int32_t pnst_write(struct pnst_context *, uint64_t txid, uint32_t lba,
                    const void *, uint32_t count);
+/* Same format and durable acknowledgement, with latest reads served from its
+ * committed journal until home application. The next write orders previous
+ * home data and its new payload through one shared strong barrier, followed
+ * by the new descriptor barrier. Explicit sync/close completes home data.
+ * Only owners using this API for EVERY read may select this policy. */
+int32_t pnst_write_journaled(struct pnst_context *, uint64_t txid, uint32_t lba,
+                            const void *, uint32_t count);
 int32_t pnst_sync(struct pnst_context *);
 int32_t pnst_close(struct pnst_context *);
 uint32_t pnst_context_bytes(void);

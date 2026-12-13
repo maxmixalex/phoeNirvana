@@ -47,11 +47,19 @@ static void put64(uint8_t *p, uint64_t x) {
     put32(p, (uint32_t)x); put32(p + 4, (uint32_t)(x >> 32));
 }
 static uint32_t crc_update(uint32_t crc, const void *data, uint32_t n) {
+    /* Four reflected 0xedb88320 steps per lookup. A 64-byte constant table
+     * stays in the existing resident code pages; no additional RAM or state. */
+    static const uint32_t step[16] = {
+        0x00000000u,0x1db71064u,0x3b6e20c8u,0x26d930acu,
+        0x76dc4190u,0x6b6b51f4u,0x4db26158u,0x5005713cu,
+        0xedb88320u,0xf00f9344u,0xd6d6a3e8u,0xcb61b38cu,
+        0x9b64c2b0u,0x86d3d2d4u,0xa00ae278u,0xbdbdf21cu
+    };
     const uint8_t *p = data;
     while (n--) {
         crc ^= *p++;
-        for (unsigned bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+        crc = (crc >> 4) ^ step[crc & 15u];
+        crc = (crc >> 4) ^ step[crc & 15u];
     }
     return crc;
 }
@@ -138,7 +146,7 @@ static void remember(struct pnst_context *c, const struct record *r) {
  * older slot. The older slot's payload may legitimately have been overwritten
  * by an uncommitted next transaction, so it is intentionally not validated.
  */
-static int32_t replay(struct pnst_context *c, const struct record *r) {
+static int32_t validate_payload(struct pnst_context *c, const struct record *r) {
     uint32_t crc = 0xffffffffu;
     if (r->op == OP_INITIAL) return PNST_OK;
     for (uint32_t i = 0; i < r->count; ++i) {
@@ -146,14 +154,35 @@ static int32_t replay(struct pnst_context *c, const struct record *r) {
                            c->scratch, PNST_SECTOR_BYTES)) return PNST_IO;
         crc = crc_update(crc, c->scratch, PNST_SECTOR_BYTES);
     }
-    if ((crc ^ 0xffffffffu) != r->crc) return PNST_CORRUPT;
+    return (crc ^ 0xffffffffu) == r->crc ? PNST_OK : PNST_CORRUPT;
+}
+static int32_t apply_payload(struct pnst_context *c, const struct record *r) {
+    int32_t result = validate_payload(c, r);
+    if (result || r->op == OP_INITIAL) return result;
+    /* For a single sector scratch is exactly the verified payload. Do not
+     * replace it with an unchecked re-read. No callback runs in between. */
+    if (r->count == 1u)
+        return c->io->write_at(c->owner, PNST_DATA_OFFSET + r->lba * PNST_SECTOR_BYTES,
+                               c->scratch, PNST_SECTOR_BYTES) ? PNST_IO : PNST_OK;
     for (uint32_t i = 0; i < r->count; ++i) {
         if (c->io->read_at(c->owner, payload_offset(r->slot) + i * PNST_SECTOR_BYTES,
                            c->scratch, PNST_SECTOR_BYTES) ||
             c->io->write_at(c->owner, PNST_DATA_OFFSET + (r->lba + i) * PNST_SECTOR_BYTES,
                             c->scratch, PNST_SECTOR_BYTES)) return PNST_IO;
     }
+    return PNST_OK;
+}
+static int32_t replay(struct pnst_context *c, const struct record *r) {
+    int32_t result = apply_payload(c, r);
+    if (result || r->op == OP_INITIAL) return result;
     return c->io->sync(c->owner) ? PNST_IO : PNST_OK;
+}
+static struct record pending_record(const struct pnst_context *c) {
+    struct record r;
+    r.generation=c->generation; r.slot=c->slot; r.op=OP_WRITE;
+    r.lba=c->last_lba; r.count=c->last_count; r.crc=c->last_crc;
+    r.txid=c->last_txid;
+    return r;
 }
 
 int32_t pnst_format(struct pnst_context *c, const struct pnst_io *io, void *owner,
@@ -281,13 +310,30 @@ int32_t pnst_read(struct pnst_context *c, uint32_t lba, void *data, uint32_t cou
     if (!range(c, lba, count) || !external_buffer(c, data, count * PNST_SECTOR_BYTES))
         return PNST_INVALID;
     c->busy = 1;
+    if (c->pending_home && lba < c->last_lba + c->last_count &&
+        c->last_lba < lba + count) {
+        struct record r=pending_record(c);
+        int32_t result=validate_payload(c,&r);
+        if (result) return fault(c,result);
+        /* At most four sectors; compose home/journal/home without another
+         * cache, without publishing stale data, and without a write. */
+        for (uint32_t i=0;i<count;++i) {
+            uint32_t sector=lba+i;
+            uint32_t offset=PNST_DATA_OFFSET+sector*PNST_SECTOR_BYTES;
+            if (sector>=r.lba && sector-r.lba<r.count)
+                offset=payload_offset(r.slot)+(sector-r.lba)*PNST_SECTOR_BYTES;
+            if (c->io->read_at(c->owner,offset,(uint8_t *)data+i*PNST_SECTOR_BYTES,
+                              PNST_SECTOR_BYTES)) return fault(c,PNST_IO);
+        }
+        c->busy=0; return PNST_OK;
+    }
     if (c->io->read_at(c->owner, PNST_DATA_OFFSET + lba * PNST_SECTOR_BYTES,
                        data, count * PNST_SECTOR_BYTES)) return fault(c, PNST_IO);
     c->busy = 0; return PNST_OK;
 }
 
-int32_t pnst_write(struct pnst_context *c, uint64_t txid, uint32_t lba,
-                   const void *data, uint32_t count) {
+static int32_t write_policy(struct pnst_context *c, uint64_t txid, uint32_t lba,
+                           const void *data, uint32_t count, int journaled) {
     const uint8_t *bytes = data; uint32_t crc; int32_t result;
     struct record r;
     if (!c || c->state != PNST_READY || c->busy) return PNST_STATE;
@@ -308,27 +354,68 @@ int32_t pnst_write(struct pnst_context *c, uint64_t txid, uint32_t lba,
                 identical = 0;
         }
         if ((stored_crc ^ 0xffffffffu) != c->last_crc) return fault(c, PNST_CORRUPT);
-        c->busy = 0; return identical ? PNST_ALREADY_COMMITTED : PNST_CONFLICT;
+        c->busy = 0;
+        if (!identical) return PNST_CONFLICT;
+        if (!journaled && c->pending_home) {
+            result=pnst_sync(c);
+            if (result) return result;
+        }
+        return PNST_ALREADY_COMMITTED;
     }
     if (c->generation == 0xffffffffu) return PNST_CAPACITY;
+    /* A valid caller returning to the eager policy gets original home
+     * durability. Invalid/conflicting requests above never trigger writes. */
+    if (!journaled && c->pending_home) {
+        result=pnst_sync(c);
+        if (result) return result;
+    }
     c->busy = 1;
     r.generation = c->generation + 1u; r.slot = c->slot ^ 1u; r.op = OP_WRITE;
     r.txid = txid; r.lba = lba; r.count = count; r.crc = crc;
+    if (c->pending_home) {
+        struct record previous=pending_record(c);
+        result=apply_payload(c,&previous);
+        if (result) return fault(c,result);
+    }
     if (c->io->write_at(c->owner, payload_offset(r.slot), data, count * PNST_SECTOR_BYTES) ||
         c->io->sync(c->owner)) return fault(c, PNST_IO);
+    c->pending_home=0;
+    if (journaled) {
+        /* Read and verify the durable payload before publishing its descriptor.
+         * No acknowledgement relies on a volatile caller buffer. */
+        result=validate_payload(c,&r);
+        if (result) return fault(c,result);
+    }
     encode_record(c, &r);
     if (c->io->write_at(c->owner, descriptor_offset(r.slot), c->scratch, PNST_SECTOR_BYTES) ||
         c->io->sync(c->owner)) return fault(c, PNST_IO);
-    result = replay(c, &r);
-    if (result) return fault(c, result);
+    if (journaled) c->pending_home=1;
+    else {
+        result = replay(c, &r);
+        if (result) return fault(c, result);
+    }
     remember(c, &r); c->busy = 0;
     return PNST_OK;
+}
+int32_t pnst_write(struct pnst_context *c, uint64_t txid, uint32_t lba,
+                   const void *data, uint32_t count) {
+    return write_policy(c,txid,lba,data,count,0);
+}
+int32_t pnst_write_journaled(struct pnst_context *c, uint64_t txid, uint32_t lba,
+                            const void *data, uint32_t count) {
+    return write_policy(c,txid,lba,data,count,1);
 }
 
 int32_t pnst_sync(struct pnst_context *c) {
     if (!c || c->state != PNST_READY || c->busy) return PNST_STATE;
     c->busy = 1;
+    if (c->pending_home) {
+        struct record r=pending_record(c);
+        int32_t result=apply_payload(c,&r);
+        if (result) return fault(c,result);
+    }
     if (c->io->sync(c->owner)) return fault(c, PNST_IO);
+    c->pending_home=0;
     c->busy = 0; return PNST_OK;
 }
 int32_t pnst_close(struct pnst_context *c) {

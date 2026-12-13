@@ -2,7 +2,7 @@
   "schema": "phoenirq-public-source-manifest/1",
   "baseline_commit": "202c5bfbc476889fe4cec447acd154da07a9c29e",
   "baseline_tree": "88fcdff44a2da873bf8f5b94e2d003d11a70cad7",
-  "previous_public_commit": "55ed8a3b96281d5bb213c5764ac2f8615608a24e",
+  "previous_public_commit": "c009511b7910df4f6876e4191e296613420fe2f3",
   "files": [
     {
       "path": ".github/workflows/host-checks.yml",
@@ -34,9 +34,9 @@
     },
     {
       "path": "README.md",
-      "bytes": 5110,
-      "sha256": "7e7ab8d59768165a72a170c7659fa66c51a765e374aea63667f7bf8acbc45d1b",
-      "previous_public_blob": "8b06f62acec79952893050153f047fbe8a9b24d6",
+      "bytes": 5467,
+      "sha256": "9dd985aed7b934b61d87074afd895f347033fa378ed2bb0ee9487775e312c037",
+      "previous_public_blob": "117b296579943860c3a8b44ecbd3407601c68b37",
       "publication_addition": true
     },
     {
@@ -2926,17 +2926,17 @@
     },
     {
       "path": "src/stock_container/pnsc_transaction.c",
-      "bytes": 16241,
-      "sha256": "ab192c84420738b8f07398aa6b15547aaeb9cfa3443eefd6d8272595cc699374",
+      "bytes": 20039,
+      "sha256": "1e65af882a4c6ec853a254290dec1d57c0c0cae92d69edd4e9a6b5244563d2cb",
       "previous_public_blob": "ef7e833c09a6a01864f304bf391b0412d2aff751",
-      "private_source_blob": "ef7e833c09a6a01864f304bf391b0412d2aff751"
+      "private_source_blob": "e0f1041193479995faf7c38318022d2447c885e3"
     },
     {
       "path": "src/stock_container/pnsc_transaction.h",
-      "bytes": 6384,
-      "sha256": "e1ef8d9ccc0b28ae1e78271e4c05f0d521bd30447e29b2b4a317a577eaec9e12",
+      "bytes": 7085,
+      "sha256": "cb4aec6ded861707b09e3271ca62f95c3473fd334dacd93f011a3aba19fa8de2",
       "previous_public_blob": "5d93e6a896b59d1d5fc81254f868be39820492df",
-      "private_source_blob": "5d93e6a896b59d1d5fc81254f868be39820492df"
+      "private_source_blob": "90b9a0215e7f3fff390c3c503b7aea8277a4313e"
     },
     {
       "path": "src/stock_container/pnst_rel31_cycle.c",
@@ -3327,6 +3327,13 @@
       "private_source_blob": "e6b297c5c787e1234266eec16fcb44ad96bfad8a"
     },
     {
+      "path": "tests/model/si34_transaction_journaled.c",
+      "bytes": 5633,
+      "sha256": "3142c466e927e5a34dafbfbd50896cec1a4f87be78fc18eded7ac2f97a797c32",
+      "previous_public_blob": null,
+      "private_source_blob": "0ced5c23f77c41c888e9a19817f3c20a0ce40637"
+    },
+    {
       "path": "tests/model/si34_transaction_strict.c",
       "bytes": 9054,
       "sha256": "412b98612b1aa3de2bfed46eef0d0aed3ed4faec9b82ec7aa4e8aac0ed524ab3",
@@ -3392,8 +3399,8 @@
     },
     {
       "path": "tests/public-suite.json",
-      "bytes": 892,
-      "sha256": "a5ca4bffa3155f2dad8f1c7206a324f9c4903ac600ed822ff47c35fe4f88dac9",
+      "bytes": 931,
+      "sha256": "13b6d6179e3fcea52e49c0ae5ed4ff0ee75a5fe16ea06ace37173be5279412be",
       "previous_public_blob": "feca6445aad46b55440ed47a43d9368257649a09",
       "publication_addition": true
     },
@@ -4529,6 +4536,13 @@
       "sha256": "4e662544ab7822ae13ceb1db3002db2b2efaedafbc8165b7a893d4fb6f4eb622",
       "previous_public_blob": "74927108c4ca1c0e276e2783254d107962460198",
       "private_source_blob": "74927108c4ca1c0e276e2783254d107962460198"
+    },
+    {
+      "path": "tests/test_si34_transaction_journaled.py",
+      "bytes": 1727,
+      "sha256": "651243a3718d8071090a788c3027ab35b13c76ae6bd49c5ca2a4c0ebb562417a",
+      "previous_public_blob": null,
+      "private_source_blob": "605aa95d056a934e4874802c73bb24bd4b3b1232"
     },
     {
       "path": "tests/test_si34_transaction_strict.py",
@@ -9215,5 +9229,17 @@
       ],
       "scope": "Reuse existing 4 KiB scratch after parsed header; no file byte, final read-status or close check omitted."
     }
+  },
+  "journal_update": {
+    "source_commit": "8280216981fb3cf7ed1e5f033e8e1dac337e52b9",
+    "paths": [
+      "src/stock_container/pnsc_transaction.c",
+      "src/stock_container/pnsc_transaction.h",
+      "tests/model/si34_transaction_journaled.c",
+      "tests/test_si34_transaction_journaled.py",
+      "tests/public-suite.json",
+      "README.md"
+    ],
+    "scope": "Opt-in transaction library and synthetic tests. Public resident policy unchanged."
   }
 }
