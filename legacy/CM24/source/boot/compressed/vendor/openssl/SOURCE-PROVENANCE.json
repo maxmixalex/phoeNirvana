@@ -1,0 +1,59 @@
+{
+  "schema": "phoe-boot-sha256-upstream/1",
+  "repository": "https://github.com/openssl/openssl",
+  "ref": "openssl-3.0.13",
+  "license": "Apache-2.0",
+  "sources": [
+    {
+      "file": "sha256-armv4.pl",
+      "git_blob_sha": "e8af05c2981fbb3ea0eec425f509d97078e23ee1",
+      "url": "https://github.com/openssl/openssl/blob/openssl-3.0.13/crypto/sha/asm/sha256-armv4.pl",
+      "upstream_bytes": 19014,
+      "upstream_sha256": "454976f6399d8618182702e7601fe518346cc99e90b079350a420bd486bece13",
+      "imported_bytes": 19015,
+      "imported_git_blob_sha": "4c15eee9f7e4b99c03382797e4c9215b4fe6e6a4",
+      "imported_sha256": "299fc59150a7c4c128c9f8fab7ca57ba2036d970ffb53bc86abc09befd8a3e8f",
+      "import_difference": "Exactly one additional terminal LF byte; all other bytes equal upstream."
+    },
+    {
+      "file": "arm_arch.h",
+      "git_blob_sha": "ec4a087fede2fc1a8aada98f17c5deec5baa9f3e",
+      "url": "https://github.com/openssl/openssl/blob/openssl-3.0.13/crypto/arm_arch.h",
+      "upstream_bytes": 4191,
+      "upstream_sha256": "88cee46ca8987433d41cb8c9afb2cb02014dbdaa047a15158a812052bebfeb56",
+      "imported_bytes": 4192,
+      "imported_git_blob_sha": "56c12f302b2d7dad5c31638fd167a90007d2642e",
+      "imported_sha256": "1bf136098cb4c2fc2dcda8de881e03281a8f35bdecdce98007ec128a6cdd2b95",
+      "import_difference": "Exactly one additional terminal LF byte; all other bytes equal upstream."
+    },
+    {
+      "file": "LICENSE.txt",
+      "git_blob_sha": "49cc83d2ee29d13453188217f0e4edd70c7f842f",
+      "url": "https://github.com/openssl/openssl/blob/openssl-3.0.13/LICENSE.txt",
+      "upstream_bytes": 10175,
+      "upstream_sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+      "imported_bytes": 10176,
+      "imported_git_blob_sha": "a4546c5c30633e6ca62d84e2af19f94538ca3fa1",
+      "imported_sha256": "ff420781e0005270cd1894a265e526dec4eb332f99df62a481b06672db202290",
+      "import_difference": "Exactly one additional terminal LF byte; all other bytes equal upstream."
+    }
+  ],
+  "generated": {
+    "file": "sha256-armv4.S",
+    "command": "perl sha256-armv4.pl void sha256-armv4.S",
+    "upstream_generator_unmodified": true,
+    "bytes": 63776,
+    "sha256": "ba65363c73267cae38d657010326618301213a00ee78921a078f790b0b7fc9f0"
+  },
+  "integration": {
+    "architecture": "ARM926EJ-S",
+    "macros": [
+      "__ARM_ARCH__=5",
+      "__ARM_MAX_ARCH__=5"
+    ],
+    "hardware_paths_compiled": false,
+    "adapter": "src/boot_hash/pn_sha256_armv5.c",
+    "zero_block_guard": true,
+    "scope": "ordinary Launcher, SRAM decoder and ordinary maintenance executables; all existing full-input SHA-256 checks retained"
+  }
+}

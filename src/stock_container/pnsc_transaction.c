@@ -15,12 +15,27 @@ struct record {
     uint64_t txid;
 };
 
+/* These helpers retain byte-buffer semantics. Only aligned words wholly
+ * inside the declared range use word accesses; different source/destination
+ * alignments and all tails keep the byte path. may_alias permits the native
+ * compiler to copy arbitrary wire bytes without strict-aliasing assumptions.
+ * No buffer, persistent format, transaction ordering or I/O barrier changes. */
+typedef uint32_t buffer_word __attribute__((__may_alias__));
 static void zero(void *p, uint32_t n) {
     uint8_t *b = p;
+    while (n && ((uintptr_t)b & 3u)) { *b++ = 0; --n; }
+    while (n >= 4u) { *(buffer_word *)b = 0; b += 4; n -= 4; }
     while (n--) *b++ = 0;
 }
 static void copy(void *to, const void *from, uint32_t n) {
     uint8_t *d = to; const uint8_t *s = from;
+    if (!(((uintptr_t)d ^ (uintptr_t)s) & 3u)) {
+        while (n && ((uintptr_t)d & 3u)) { *d++ = *s++; --n; }
+        while (n >= 4u) {
+            *(buffer_word *)d = *(const buffer_word *)s;
+            d += 4; s += 4; n -= 4;
+        }
+    }
     while (n--) *d++ = *s++;
 }
 static int equal(const void *a, const void *b, uint32_t n) {
@@ -29,6 +44,11 @@ static int equal(const void *a, const void *b, uint32_t n) {
     return 1;
 }
 static int is_zero(const uint8_t *p, uint32_t n) {
+    while (n && ((uintptr_t)p & 3u)) { if (*p++) return 0; --n; }
+    while (n >= 4u) {
+        if (*(const buffer_word *)p) return 0;
+        p += 4; n -= 4;
+    }
     while (n--) if (*p++) return 0;
     return 1;
 }
@@ -63,11 +83,31 @@ static uint32_t crc_update(uint32_t crc, const void *data, uint32_t n) {
     }
     return crc;
 }
+/* Header and descriptor sectors both end in reserved zero bytes. Encoding
+ * owns and zeroes the whole sector; decoding checks every reserved byte before
+ * calling here. Advance that known-zero suffix algebraically, preserving the
+ * exact on-disk CRC (including the zeroed CRC field), without rereading it.
+ * Each column is CRC(1 << bit) advanced by 1984 zero bytes, no final XOR.
+ * Generated with 8 * 1984 reflected steps using polynomial 0xedb88320. */
 static uint32_t block_crc(const uint8_t *p, uint32_t at) {
-    static const uint8_t zeros[4] = {0, 0, 0, 0};
-    uint32_t crc = crc_update(0xffffffffu, p, at);
-    crc = crc_update(crc, zeros, 4);
-    return crc_update(crc, p + at + 4, PNST_SECTOR_BYTES - at - 4) ^ 0xffffffffu;
+    static const uint32_t zero_suffix[32] = {
+        0x0b7b8ffbu,0x16f71ff6u,0x2dee3fecu,0x5bdc7fd8u,
+        0xb7b8ffb0u,0xb400f921u,0xb370f403u,0xbd90ee47u,
+        0xa050dacfu,0x9bd0b3dfu,0xecd061ffu,0x02d1c5bfu,
+        0x05a38b7eu,0x0b4716fcu,0x168e2df8u,0x2d1c5bf0u,
+        0x5a38b7e0u,0xb4716fc0u,0xb393d9c1u,0xbc56b5c3u,
+        0xa3dc6dc7u,0x9cc9ddcfu,0xe2e2bddfu,0x1eb47dffu,
+        0x3d68fbfeu,0x7ad1f7fcu,0xf5a3eff8u,0x3036d9b1u,
+        0x606db362u,0xc0db66c4u,0x5ac7cbc9u,0xb58f9792u,
+    };
+    static const uint8_t zeros[12] = {0};
+    _Static_assert(PNST_SECTOR_BYTES == 2048u && HEADER_CRC_AT == 52u &&
+                   RECORD_CRC_AT == 64u, "fixed metadata CRC suffix");
+    uint32_t crc = crc_update(0xffffffffu, p, at), result = 0;
+    crc = crc_update(crc, zeros, RECORD_CRC_AT - at);
+    for (uint32_t i = 0; i < 32u; ++i, crc >>= 1)
+        if (crc & 1u) result ^= zero_suffix[i];
+    return result ^ 0xffffffffu;
 }
 static uint32_t descriptor_offset(uint32_t slot) {
     return PNST_SECTOR_BYTES + slot * PNST_SLOT_BYTES;
@@ -124,9 +164,9 @@ static int decode_record(struct pnst_context *c, uint32_t slot, struct record *r
     uint8_t *p = c->scratch;
     if (!equal(p, record_magic, 8) || get32(p + 8) != RECORD_VERSION ||
         get32(p + 12) != PNST_SECTOR_BYTES ||
-        get32(p + RECORD_CRC_AT) != block_crc(p, RECORD_CRC_AT) ||
         !equal(p + 48, c->uuid, 16) ||
-        !is_zero(p + 68, PNST_SECTOR_BYTES - 68)) return 0;
+        !is_zero(p + 68, PNST_SECTOR_BYTES - 68) ||
+        get32(p + RECORD_CRC_AT) != block_crc(p, RECORD_CRC_AT)) return 0;
     r->generation = get32(p + 16); r->op = get32(p + 20);
     r->txid = get64(p + 24); r->lba = get32(p + 32);
     r->count = get32(p + 36); r->crc = get32(p + 44); r->slot = slot;
@@ -229,8 +269,8 @@ int32_t pnst_validate_header(const void *header, uint32_t header_bytes,
     if (!equal(p, header_magic, 8) || get32(p + 8) != PNST_FORMAT_VERSION ||
         get32(p + 12) != PNST_SECTOR_BYTES || get32(p + 16) != PNST_SECTOR_BYTES ||
         get32(p + 24) != PNST_MAX_SECTORS_PER_WRITE || get32(p + 28) != PNST_DATA_OFFSET ||
-        get32(p + 48) != 1 || get32(p + HEADER_CRC_AT) != block_crc(p, HEADER_CRC_AT) ||
-        !is_zero(p + 56, PNST_SECTOR_BYTES - 56) || is_zero(p + 32, 16))
+        get32(p + 48) != 1 || !is_zero(p + 56, PNST_SECTOR_BYTES - 56) ||
+        get32(p + HEADER_CRC_AT) != block_crc(p, HEADER_CRC_AT) || is_zero(p + 32, 16))
         return PNST_CORRUPT;
     sectors = get32(p + 20); required = pnst_required_bytes(sectors);
     if (!required || required != file_bytes) return PNST_CAPACITY;

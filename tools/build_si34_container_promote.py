@@ -89,12 +89,15 @@ def main():
     legacy=ROOT/'legacy/CM24/source';compiler=a.compiler.resolve(strict=True)
     sources=[legacy/'boot/src/start.S',ROOT/'src/installer/ordinary_syscalls.S',
         ROOT/'src/installer/ordinary_promote.c',ROOT/'src/installer/pn_container_promote.c',
-        ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',
+        ROOT/'src/stock_container/pnsc_transaction.c',ROOT/'src/boot_hash/pn_sha256_armv5.c',
+        legacy/'boot/compressed/vendor/openssl/sha256-armv4.S',
         legacy/'boot/compressed/memory.c']
     dependencies=sources+[Path(__file__),ROOT/'src/installer/pn_container_promote.h',
         ROOT/'src/stock_container/pnsc_transaction.h',legacy/'boot/loader.ld',
         legacy/'boot/tools/check_pic.py',legacy/'boot/compressed/vendor/7zip/Sha256.h',
-        legacy/'boot/compressed/vendor/7zip/7zTypes.h',legacy/'boot/compressed/vendor/7zip/Precomp.h']
+        legacy/'boot/compressed/vendor/7zip/7zTypes.h',legacy/'boot/compressed/vendor/7zip/Precomp.h',
+        legacy/'boot/compressed/vendor/openssl/arm_arch.h',
+        legacy/'boot/compressed/vendor/openssl/SOURCE-PROVENANCE.json']
     if native_mode:dependencies += [ROOT/'tools/si34_native_container_pin.py',ROOT/'tools/si34_reset_inventory_compare.py',
         ROOT/'tools/report_si34_return_inventory.py',ROOT/'tools/validate_si34_usb_cable_model.py',ROOT/'tools/si34_usb_cable_profile.py']
     pins={str(p):file_pin(p) for p in dependencies}
@@ -102,7 +105,8 @@ def main():
         '-fno-stack-protector','-fno-jump-tables','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
         '-fpie','-ffunction-sections','-fdata-sections','-DZ7_SFX','-Wall','-Wextra','-Werror',
         '-I'+str(out),'-I'+str(ROOT/'src/installer'),'-I'+str(ROOT/'src/stock_container'),
-        '-I'+str(legacy/'boot/compressed/freestanding'),'-I'+str(legacy/'boot/compressed')]
+        '-I'+str(legacy/'boot/compressed/freestanding'),'-I'+str(legacy/'boot/compressed'),
+        '-I'+str(legacy/'boot/compressed/vendor/7zip')]
     commands=[]
     def run(cmd):
         cmd=list(map(str,cmd));commands.append(cmd)
@@ -112,7 +116,8 @@ def main():
         return result.stdout
     objects=[]
     for i,source in enumerate(sources):
-        obj=out/(str(i)+'.o');run([compiler,*flags,'-c',source,'-o',obj]);objects.append(obj)
+        extra=['-D__ARM_ARCH__=5','-D__ARM_MAX_ARCH__=5'] if source.name=='sha256-armv4.S' else []
+        obj=out/(str(i)+'.o');run([compiler,*flags,*extra,'-c',source,'-o',obj]);objects.append(obj)
     elf=out/'promote.elf';binary=out/'promote.bin';tns=out/'si34-promote.tns'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+
         str(legacy/'boot/loader.ld'),*objects,'-lgcc','-o',elf])
@@ -126,7 +131,9 @@ def main():
         target_native_path='/phoe-os.pnsc',backup_native_path='/phoe-os.previous.pnsc.tns',
         backup_in_managed_path_set=not a.expect_absent,
         backup_policy='preserve_without_access' if a.expect_absent else 'verify_exact_predecessor',
-        compiler=file_pin(compiler),commands=commands,new_container=new,expected_old_container=old,
+        compiler=file_pin(compiler),commands=commands,
+        software_sha256='OpenSSL 3.0.13 ARMv4 integer routine with checked streaming ABI; complete file checks retained',
+        new_container=new,expected_old_container=old,
         expected_old_pin_scope=old_scope,
         actual_stock_parent_old_bytes_verified=native_mode,old_pin_requires_native_full_read=True,
         immutable_intent=file_pin(out/'INTENT.json'),expected_header=file_pin(out/'promotion_expected.h'),

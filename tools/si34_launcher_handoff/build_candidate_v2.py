@@ -143,6 +143,8 @@ def main():
         'src/stock_container/pnsc_transaction.c','src/stock_container/pnsc_transaction.h',
         'tools/si34_launcher_manifest.py','tools/si34_launcher_handoff/build_candidate_v2.py',
         'tools/si34_launcher_handoff/collect_static_closure.py','tools/si34_launcher_handoff/read_stock_vfs.py')]
+    hash_vendor=legacy/'boot/compressed/vendor/openssl'
+    source_paths += [ROOT/'src/boot_hash/pn_sha256_armv5.c']+list(hash_vendor.iterdir())
     sources={str(p):file_pin(p)for p in sorted(set(source_paths))}
     if boot_font:
         private_font_header=out/'pn_boot_font.private.h'
@@ -308,15 +310,19 @@ def main():
         obj=directory/(source.name+'.o')
         extra=['-DPN_DECODE_ANIMATION'] if decoder_display and kind in ('decoder','sram') else []
         if power_handoff and kind=='sram':extra.append('-DPN_POWER_HANDOFF')
-        # The unchanged vendor's normal software SHA loop costs 576 extra
-        # temporary bytes but avoids the SFX one-round loop's measured ARM
-        # overhead. Keep SFX on LZMA and retain every packed/raw digest check.
-        if source.name=='Sha256.c':extra.append('-UZ7_SFX')
+        # Keep LZMA's established compact loop. Hash rounds use the
+        # bounded ARMv5 integer
+        # routine; its preprocessor excludes every optional hardware path.
+        if source.name=='sha256-armv4.S':
+            extra += ['-D__ARM_ARCH__=5','-D__ARM_MAX_ARCH__=5']
+        if source.name=='memory.c':extra.append('-DPN_COMPRESSED_FAST_MEMORY')
+        if source.name=='crc32.c':extra.append('-DPN_COMPRESSED_FAST_CRC')
         run([compiler,*flags,*extra,'-fpie'if pie else'-fno-pie',*(['-std=c11']if source.suffix=='.c'else[]),
              '-c',source,'-o',obj]);return obj
 
     decoder=[legacy/'boot/compressed'/p for p in ('pn_compressed.c','crc32.c','memory.c',
-        'vendor/7zip/LzmaDec.c','vendor/7zip/Sha256.c')]+[legacy/'boot/src/stage_record.c']
+        'vendor/7zip/LzmaDec.c')]+[legacy/'boot/src/stage_record.c',
+        ROOT/'src/boot_hash/pn_sha256_armv5.c',hash_vendor/'sha256-armv4.S']
     if a.nest:decoder += [ROOT/'src/nest/pn_nest_handoff.c',ROOT/'src/nest/pn_nest_retained.c']
     decoder_objects=[compile_one(p,'decoder')for p in decoder]
     sram_objects=[compile_one(legacy/'boot/src'/p,'sram')for p in
@@ -345,7 +351,8 @@ def main():
     launch += [ROOT/'src/launcher_v2'/p for p in ('resident_loader.c','pn_live_vfs.c','live_enter.c','container_validate.c')]
     launch += [ROOT/'src/boot_display'/p for p in ('pn_boot_animation.c','pn_launcher_animation.c')]
     launch += [ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/crc32.c',
-        legacy/'boot/compressed/memory.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',out/'sram_blob.S']
+        legacy/'boot/compressed/memory.c',ROOT/'src/boot_hash/pn_sha256_armv5.c',
+        hash_vendor/'sha256-armv4.S',out/'sram_blob.S']
     if a.nest:
         launch += [ROOT/'src/nest'/name for name in ('pn_nest_handoff.c','pn_nest_setup31.c','pn_nest_capacity.c')]
         launch.append(ROOT/'src/launcher_v2/pn_nest_setup_capacity31.c')
@@ -363,8 +370,15 @@ def main():
         original_function_identity=range_pins,complete_static_closure=False,sources=sources,compiler=file_pin(compiler),
         compiler_version=run([compiler,'--version']).splitlines()[0],sram=sram,
         expected_payload=expected,identity_hex=identity.hex(),stage_build_tag_words=list(tag),
-        software_sha256=dict(vendor_source_unchanged=True,normal_software_loop=True,
-            compiler_override='-UZ7_SFX',packed_and_raw_checks_retained=True),
+        software_sha256=dict(streaming='boot-only compatible adapter; original 7-Zip files unchanged',
+            block_function='OpenSSL 3.0.13 sha256_block_data_order, ARMv4 integer only',
+            architecture='ARM926EJ-S; __ARM_ARCH__=5 and __ARM_MAX_ARCH__=5',
+            hardware_acceleration=False,packed_and_raw_checks_retained=True),
+        software_crc32=dict(algorithm='IEEE CRC32, little-endian slicing by four',
+            extra_readonly_bytes=3072,span_checks_retained=True,progress_chunk_bytes=65536),
+        byte_loop_optimization=dict(scope='Launcher and decoder hash/copy',compiler_override='-Os',
+            LZMA_optimization='-Os',SRAM_linker_bounds_unchanged=True,
+            memory='bounded aligned copy/fill only in Launcher and decoder; resident modules retain their original compact helpers'),
         payload_file_created=False,resource_preparation_linked=False,installer_created=False,
         stock_handoff_qualified=False,successful_transition_possible=True,
         admission='Byte-pinned native task, MMU, locks, refs, handles; normal VFS unmount; verified early-failure remount',

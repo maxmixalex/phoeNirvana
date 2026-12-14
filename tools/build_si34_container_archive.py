@@ -71,18 +71,22 @@ def main():
     legacy=ROOT/'legacy/CM24/source';compiler=args.compiler.resolve(strict=True)
     sources=[legacy/'boot/src/start.S',ROOT/'src/installer/ordinary_syscalls.S',ROOT/'src/installer/archive_syscalls.S',
              ROOT/'src/installer/ordinary_archive.c',ROOT/'src/installer/pn_container_archive.c',
-             ROOT/'src/stock_container/pnsc_transaction.c',legacy/'boot/compressed/vendor/7zip/Sha256.c',
+             ROOT/'src/stock_container/pnsc_transaction.c',ROOT/'src/boot_hash/pn_sha256_armv5.c',
+        legacy/'boot/compressed/vendor/openssl/sha256-armv4.S',
              legacy/'boot/compressed/memory.c']
     dependencies=sources+[Path(__file__),ROOT/'src/installer/pn_container_archive.h',
         ROOT/'src/stock_container/pnsc_transaction.h',legacy/'boot/loader.ld',legacy/'boot/tools/check_pic.py',
         legacy/'boot/compressed/vendor/7zip/Sha256.h',legacy/'boot/compressed/vendor/7zip/7zTypes.h',
-        legacy/'boot/compressed/vendor/7zip/Precomp.h']
+        legacy/'boot/compressed/vendor/7zip/Precomp.h',
+        legacy/'boot/compressed/vendor/openssl/arm_arch.h',
+        legacy/'boot/compressed/vendor/openssl/SOURCE-PROVENANCE.json']
     source_pins=[pin(path) for path in dependencies]
     flags=['-Os','-mcpu=arm926ej-s','-marm','-std=c11','-ffreestanding','-fno-builtin',
         '-fno-stack-protector','-fno-jump-tables','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
         '-fpie','-ffunction-sections','-fdata-sections','-DZ7_SFX','-Wall','-Wextra','-Werror',
         '-I'+str(out),'-I'+str(ROOT/'src/installer'),'-I'+str(ROOT/'src/stock_container'),
-        '-I'+str(legacy/'boot/compressed/freestanding'),'-I'+str(legacy/'boot/compressed')]
+        '-I'+str(legacy/'boot/compressed/freestanding'),'-I'+str(legacy/'boot/compressed'),
+        '-I'+str(legacy/'boot/compressed/vendor/7zip')]
     commands=[]
     def run(command):
         command=list(map(str,command));commands.append(command)
@@ -95,7 +99,8 @@ def main():
         folder=out/mode;folder.mkdir();objects=[]
         for index,source in enumerate(sources):
             obj=folder/(str(index)+'.o')
-            run([compiler,*flags,'-DPNA_RESTORE='+str(int(mode=='restore')),'-c',source,'-o',obj]);objects.append(obj)
+            extra=['-D__ARM_ARCH__=5','-D__ARM_MAX_ARCH__=5'] if source.name=='sha256-armv4.S' else []
+            run([compiler,*flags,*extra,'-DPNA_RESTORE='+str(int(mode=='restore')),'-c',source,'-o',obj]);objects.append(obj)
         elf=folder/(mode+'.elf');binary=folder/(mode+'.bin');tns=out/('si34-'+mode+'.tns')
         run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+
              str(legacy/'boot/loader.ld'),*objects,'-lgcc','-o',elf])
@@ -105,6 +110,7 @@ def main():
     require([pin(path) for path in dependencies]==source_pins,'archive source changed during build')
     record=dict(schema='si34-ordinary-container-archive-build/1',identity=identity,nonce=nonce.hex(),
         paths=paths(identity,nonce),sources=source_pins,compiler=pin(compiler),header=pin(header),
+        software_sha256='OpenSSL 3.0.13 ARMv4 integer routine with checked streaming ABI; complete file checks retained',
         commands=commands,artifacts=artifacts,hash_source='complete current file measured at runtime before namespace changes',
         previous_backup_preserved='/phoe-os.previous.pnsc.tns',payloads_and_programs_untouched=True,
         actual_guest_execution=False,physical_hardware=False,namespace_power_loss_durability_qualified=False,

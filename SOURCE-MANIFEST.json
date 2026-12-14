@@ -2,7 +2,7 @@
   "schema": "phoenirq-public-source-manifest/1",
   "baseline_commit": "202c5bfbc476889fe4cec447acd154da07a9c29e",
   "baseline_tree": "88fcdff44a2da873bf8f5b94e2d003d11a70cad7",
-  "previous_public_commit": "c009511b7910df4f6876e4191e296613420fe2f3",
+  "previous_public_commit": "0e01df96b5381d812e6e5e7c235b0d88d97b8343",
   "files": [
     {
       "path": ".github/workflows/host-checks.yml",
@@ -20,10 +20,11 @@
     },
     {
       "path": "LICENSES.md",
-      "bytes": 1709,
-      "sha256": "cbaf25df574647b5c3c56260b4d90719e67dae3267c0b43fc248be3aea92b84b",
+      "bytes": 1942,
+      "sha256": "e9c60c7baf6f1f316ac61358244548ff5dfa1a51a01c66b54694a77022d303fe",
       "previous_public_blob": "69c53594a81eeed53991fcb5b3ebb0e8d5da17b3",
-      "publication_addition": true
+      "publication_addition": true,
+      "w9_performance_increment": true
     },
     {
       "path": "LICENSES/MIT.txt",
@@ -34,10 +35,11 @@
     },
     {
       "path": "README.md",
-      "bytes": 5467,
-      "sha256": "9dd985aed7b934b61d87074afd895f347033fa378ed2bb0ee9487775e312c037",
-      "previous_public_blob": "117b296579943860c3a8b44ecbd3407601c68b37",
-      "publication_addition": true
+      "bytes": 6111,
+      "sha256": "97c233ca16ab6934556c95fe46ba030abf8014595f9a77d69c45ec169a735eac",
+      "previous_public_blob": "86f6d64ef9d61843c97c26d1a4f3542e6dc2134e",
+      "publication_addition": true,
+      "w9_performance_increment": true
     },
     {
       "path": "STATUS.md",
@@ -48,10 +50,11 @@
     },
     {
       "path": "UPSTREAM-BASELINE.md",
-      "bytes": 5538,
-      "sha256": "9ecd376a44e012c5e51a22dc052e94d8c05dda568f69f04e120fa1f73a528d7c",
-      "previous_public_blob": "b4884853adbf7a8a218e2ac25c23fa1d8dbafc00",
-      "publication_addition": true
+      "bytes": 6605,
+      "sha256": "2038322c9936c2c9b2ac48c9a716e7471ce23124412b6ec69c3f6ea929a5b217",
+      "previous_public_blob": "c968763bb40e7ce8d2579925b53cc534ed97ae83",
+      "publication_addition": true,
+      "w9_performance_increment": true
     },
     {
       "path": "assets/branding/logo.png",
@@ -288,17 +291,19 @@
     },
     {
       "path": "legacy/CM24/source/boot/compressed/Makefile",
-      "bytes": 1373,
-      "sha256": "112c8787bce1851de2d2cf6fdfe542e69a8ae39bb3f9a28735c29a1ffe895d51",
+      "bytes": 1658,
+      "sha256": "a7d01f0e0d5b656f634a1a1481c0ab232505d74d9fd01ba3ea720bbbf2569891",
       "previous_public_blob": "10f32f066c8ea22d252d5ca57fee2ac531f68e57",
-      "private_source_blob": "10f32f066c8ea22d252d5ca57fee2ac531f68e57"
+      "private_source_blob": "10f32f066c8ea22d252d5ca57fee2ac531f68e57",
+      "w9_performance_increment": true
     },
     {
       "path": "legacy/CM24/source/boot/compressed/README.md",
-      "bytes": 5161,
-      "sha256": "710547a066cf35b62933d3780b9b7ad58ee8d84b19f2e848ac198387ea677b07",
+      "bytes": 6319,
+      "sha256": "e8aaab2439017ff4fa347aa2a616eb3b6309289c5c4bd46e00084f9036a72eac",
       "previous_public_blob": "9b81201e24ec2b8ecc4342448b52b333ea1f3e04",
-      "private_source_blob": "9b81201e24ec2b8ecc4342448b52b333ea1f3e04"
+      "private_source_blob": "9b81201e24ec2b8ecc4342448b52b333ea1f3e04",
+      "w9_performance_increment": true
     },
     {
       "path": "legacy/CM24/source/boot/compressed/SOURCE-PROVENANCE.json",
@@ -316,10 +321,11 @@
     },
     {
       "path": "legacy/CM24/source/boot/compressed/crc32.c",
-      "bytes": 3777,
-      "sha256": "533cb001a130eda427e96470209f590526174d5f8db51e8323b51b4908411eaf",
+      "bytes": 14102,
+      "sha256": "930e5f787b6b75813d1ad6d95e4210325ce16bf940f42b56c119a0a8f84f187c",
       "previous_public_blob": "1eb19307304a83e3ec4ceea226da5eeefebaa831",
-      "private_source_blob": "1eb19307304a83e3ec4ceea226da5eeefebaa831"
+      "private_source_blob": "1eb19307304a83e3ec4ceea226da5eeefebaa831",
+      "w9_performance_increment": true
     },
     {
       "path": "legacy/CM24/source/boot/compressed/freestanding/errno.h",
@@ -337,10 +343,11 @@
     },
     {
       "path": "legacy/CM24/source/boot/compressed/memory.c",
-      "bytes": 1106,
-      "sha256": "6011978f4b1b287d7b36b92e068b176018ade4b273bc876571cbb833ca2730dd",
-      "previous_public_blob": "3262df327210a5bbbb0db37ac2f469b316898cda",
-      "private_source_blob": "8fd7f2de79ad0b19a79ee7b25ae16b3f7c538a37"
+      "bytes": 2105,
+      "sha256": "3ebecffc9dac37edbe8cf74306f9cf80be81413683433bd41000fbd3d5ca2ce3",
+      "previous_public_blob": "8fd7f2de79ad0b19a79ee7b25ae16b3f7c538a37",
+      "private_source_blob": "8fd7f2de79ad0b19a79ee7b25ae16b3f7c538a37",
+      "w9_performance_increment": true
     },
     {
       "path": "legacy/CM24/source/boot/compressed/pn_compressed.c",
@@ -419,6 +426,48 @@
       "sha256": "24516d74d4d7b3732995cf34967d274ee36e4d4f5724a5d8efcdbdd21fd3e456",
       "previous_public_blob": "75329cdf02267d32eb0a20358608fc08ea8c903c",
       "private_source_blob": "75329cdf02267d32eb0a20358608fc08ea8c903c"
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/LICENSE.txt",
+      "bytes": 10176,
+      "sha256": "ff420781e0005270cd1894a265e526dec4eb332f99df62a481b06672db202290",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/README.md",
+      "bytes": 1584,
+      "sha256": "1b8b71b81c98e5cb2f60423617d00b0f6860f951801b840b824bbfcb5af07add",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/SOURCE-PROVENANCE.json",
+      "bytes": 2685,
+      "sha256": "b165af77d0af5451b815df2d59a36f43699897d4c042d4a42b5bd04a9661bbc0",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/arm_arch.h",
+      "bytes": 4192,
+      "sha256": "1bf136098cb4c2fc2dcda8de881e03281a8f35bdecdce98007ec128a6cdd2b95",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/sha256-armv4.S",
+      "bytes": 63776,
+      "sha256": "ba65363c73267cae38d657010326618301213a00ee78921a078f790b0b7fc9f0",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "legacy/CM24/source/boot/compressed/vendor/openssl/sha256-armv4.pl",
+      "bytes": 19015,
+      "sha256": "299fc59150a7c4c128c9f8fab7ca57ba2036d970ffb53bc86abc09befd8a3e8f",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
     },
     {
       "path": "legacy/CM24/source/boot/compressed_launch.ld",
@@ -1575,6 +1624,13 @@
       "private_source_blob": "43e709d76f5ca23acfe4e52baf319501bce5297c"
     },
     {
+      "path": "src/boot_hash/pn_sha256_armv5.c",
+      "bytes": 2572,
+      "sha256": "c08052b4c507a7d23ec928f49d968920566880ebb7bddc7a8e0a74fd7225451b",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
       "path": "src/boot_storage/pn_capacity_bind.c",
       "bytes": 3627,
       "sha256": "debfa0c41bcdabd65a03a81bcaa4f02132831c26ef284be756a534030471d2ae",
@@ -2388,10 +2444,11 @@
     },
     {
       "path": "src/nest/pn_nest_sha256.h",
-      "bytes": 3066,
-      "sha256": "292bf1567c4de94bd7780602bab6ee17adba52d772a21db5af6761d24dbbb6c7",
+      "bytes": 3379,
+      "sha256": "976efbb16870c2cb73874f975504aea9bae20a5bde68d07e1b343b8d8d9fbb22",
       "previous_public_blob": "10cc3e6d5af4d1916b91fd46872cd6d0ee6c0f2b",
-      "private_source_blob": "10cc3e6d5af4d1916b91fd46872cd6d0ee6c0f2b"
+      "private_source_blob": "10cc3e6d5af4d1916b91fd46872cd6d0ee6c0f2b",
+      "w9_performance_increment": true
     },
     {
       "path": "src/nest/pn_nest_stock31.c",
@@ -2926,10 +2983,11 @@
     },
     {
       "path": "src/stock_container/pnsc_transaction.c",
-      "bytes": 20039,
-      "sha256": "1e65af882a4c6ec853a254290dec1d57c0c0cae92d69edd4e9a6b5244563d2cb",
-      "previous_public_blob": "ef7e833c09a6a01864f304bf391b0412d2aff751",
-      "private_source_blob": "e0f1041193479995faf7c38318022d2447c885e3"
+      "bytes": 22200,
+      "sha256": "82cbf17a8230d56366cdf5790692eb78d63867b8b63784417bcee7214c1e3c41",
+      "previous_public_blob": "e0f1041193479995faf7c38318022d2447c885e3",
+      "private_source_blob": "e0f1041193479995faf7c38318022d2447c885e3",
+      "w9_performance_increment": true
     },
     {
       "path": "src/stock_container/pnsc_transaction.h",
@@ -4912,17 +4970,19 @@
     },
     {
       "path": "tools/build_si34_container_archive.py",
-      "bytes": 7304,
-      "sha256": "b22f9d3ec64faf42a5381e4d4cabc8558bae73c5935436fa56ccf2b9e60d70c0",
+      "bytes": 7781,
+      "sha256": "0512831f8956a46aa0dd9779f6300725a5dbee34dd9ca40929b6dcc07b79bab9",
       "previous_public_blob": "4da1d11376fa310895c7437aef3688b08e9e5d48",
-      "private_source_blob": "4da1d11376fa310895c7437aef3688b08e9e5d48"
+      "private_source_blob": "4da1d11376fa310895c7437aef3688b08e9e5d48",
+      "w9_performance_increment": true
     },
     {
       "path": "tools/build_si34_container_promote.py",
-      "bytes": 10482,
-      "sha256": "fbc41bb14c87bf9ed8a45f49d7fcb35f9170c2e20012d09ad27d9bce7d313b74",
-      "previous_public_blob": "76ce9b14ff4263d82b9d528ccce3ad375d9af8ca",
-      "private_source_blob": "be048fbe4554feba5c439e99a08bc2463ecc33c8"
+      "bytes": 10964,
+      "sha256": "0cfce395a690c5a3227c61303b3bbecb116f84d9b7e364482467a57beec35555",
+      "previous_public_blob": "be048fbe4554feba5c439e99a08bc2463ecc33c8",
+      "private_source_blob": "be048fbe4554feba5c439e99a08bc2463ecc33c8",
+      "w9_performance_increment": true
     },
     {
       "path": "tools/build_si34_diagnostic_after_log.py",
@@ -7180,11 +7240,12 @@
     },
     {
       "path": "tools/si34_launcher_handoff/build_candidate_v2.py",
-      "bytes": 29764,
-      "sha256": "3a49a27aadbbee5c90d6f8f52a0234dd9cb469774f23136ef8af04e02bbe5caf",
-      "previous_public_blob": "d68ae5b495b8c8037734db57db49567f59293e94",
+      "bytes": 30807,
+      "sha256": "88ec54c9526a2e861f51b502e8fd0e0adbadb35d8e196c6d5735449ecbb1afc6",
+      "previous_public_blob": "1ea5e8a0bd309b8a118a1913c208ba6ea815894b",
       "private_source_blob": "1ea5e8a0bd309b8a118a1913c208ba6ea815894b",
-      "private_source_commit": "202c5bfbc476889fe4cec447acd154da07a9c29e"
+      "private_source_commit": "202c5bfbc476889fe4cec447acd154da07a9c29e",
+      "w9_performance_increment": true
     },
     {
       "path": "tools/si34_launcher_handoff/collect_static_closure.py",
@@ -8219,6 +8280,20 @@
       "private_source_blob": "27ff7f0539389148d45466b7bddc6ac846d284b8"
     },
     {
+      "path": "tools/test_boot_crc32_arm.py",
+      "bytes": 9904,
+      "sha256": "1610e254e9962311d1952fedaa72835fa8c393d49b9fc05fa871bc899dfaecf8",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
+      "path": "tools/test_boot_sha256_arm.py",
+      "bytes": 16772,
+      "sha256": "415cac803894275edff94414d19ee5869e2dfa5afb785a4e364ec1bb0adf1dbc",
+      "previous_public_blob": null,
+      "w9_performance_increment": true
+    },
+    {
       "path": "tools/test_cm24_native_battery.py",
       "bytes": 8468,
       "sha256": "3b0ff6036b7b6c0643b566cc85a8868fa1b6612ab5373ba510b6cd9336bace3d",
@@ -9241,5 +9316,38 @@
       "README.md"
     ],
     "scope": "Opt-in transaction library and synthetic tests. Public resident policy unchanged."
+  },
+  "w9_performance_increment": {
+    "private_source_commit": "43dbfa803f39ef80286900fc90c4a3f30e6d4ce6",
+    "public_parent": "0e01df96b5381d812e6e5e7c235b0d88d97b8343",
+    "source_paths": [
+      "LICENSES.md",
+      "legacy/CM24/source/boot/compressed/Makefile",
+      "legacy/CM24/source/boot/compressed/README.md",
+      "legacy/CM24/source/boot/compressed/crc32.c",
+      "legacy/CM24/source/boot/compressed/memory.c",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/LICENSE.txt",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/README.md",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/SOURCE-PROVENANCE.json",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/arm_arch.h",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/sha256-armv4.S",
+      "legacy/CM24/source/boot/compressed/vendor/openssl/sha256-armv4.pl",
+      "src/boot_hash/pn_sha256_armv5.c",
+      "src/nest/pn_nest_sha256.h",
+      "src/stock_container/pnsc_transaction.c",
+      "tools/build_si34_container_archive.py",
+      "tools/build_si34_container_promote.py",
+      "tools/si34_launcher_handoff/build_candidate_v2.py",
+      "tools/test_boot_crc32_arm.py",
+      "tools/test_boot_sha256_arm.py"
+    ],
+    "publication_paths": [
+      "README.md",
+      "UPSTREAM-BASELINE.md",
+      "SOURCE-MANIFEST.json"
+    ],
+    "private_ancestry_imported": false,
+    "independent_journal_overlay_preserved": true,
+    "scope": "Selected software hash/copy/transaction changes; not a unified native release or hardware qualification."
   }
 }

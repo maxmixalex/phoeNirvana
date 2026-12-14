@@ -43,7 +43,16 @@ static void start(struct sha *s) {
 }
 static void update(struct sha *s,const uint8_t *b,uint32_t n) {
     s->bytes+=n;
-    while(n--){s->block[s->used++]=*b++;if(s->used==64){transform(s,s->block);s->used=0;}}
+    /* Only a partial block needs the private staging buffer. Complete
+     * external blocks can be consumed directly by the byte-safe transform. */
+    while(n) {
+        if(!s->used&&n>=64u) {
+            transform(s,b);b+=64u;n-=64u;
+        } else {
+            do {s->block[s->used++]=*b++;--n;} while(n&&s->used<64u);
+            if(s->used==64u){transform(s,s->block);s->used=0;}
+        }
+    }
 }
 static void finish(struct sha *s,uint8_t *out) {
     uint32_t n=s->bytes;uint8_t pad=0x80;update(s,&pad,1);pad=0;
