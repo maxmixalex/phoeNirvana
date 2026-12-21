@@ -28,7 +28,7 @@ The lists live in tools/project.py. Add touched modules with their build flags a
 Install an arm-none-eabi GCC toolchain, pyelftools and Unicorn 2.1 or later. This checks a synthetic stream, truncated data, integrity failures, alignment and overlapping matches.
 
 ```sh
-python -m pip install pyelftools 'unicorn>=2.1'
+python -m pip install pyelftools==0.33 unicorn==2.1.4
 make -C legacy/CM24/source/boot/compressed TOOLCHAIN=arm-none-eabi- OUT="$PWD/out/decoder"
 python tools/test_si34_decoder_linear_arm.py --elf out/decoder/decoder.elf
 ```

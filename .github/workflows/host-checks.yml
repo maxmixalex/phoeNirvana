@@ -2,6 +2,7 @@ name: Public host checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -20,3 +21,18 @@ jobs:
         run: python3 build.py check
       - name: Compile interpreter model
         run: python3 build.py model
+
+  decoder:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install ARM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          python3 -m venv "$RUNNER_TEMP/arm"
+          "$RUNNER_TEMP/arm/bin/python" -m pip install pyelftools==0.33 unicorn==2.1.4
+      - name: Build and exercise the ARM926 decoder with synthetic data
+        run: |
+          make -C legacy/CM24/source/boot/compressed TOOLCHAIN=arm-none-eabi- OUT="$PWD/out/decoder"
+          "$RUNNER_TEMP/arm/bin/python" tools/test_si34_decoder_linear_arm.py --elf out/decoder/decoder.elf
