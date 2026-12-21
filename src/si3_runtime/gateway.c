@@ -3,6 +3,9 @@
  * The resumed build must independently validate this revision.
  */
 #include "gateway.h"
+#if defined(PN_SI34_NATIVE_WINDOWS)
+#include "native_window.h"
+#endif
 #if defined(PN_NEST_RUNTIME)
 #include "../nest/pn_nest_rel31.h"
 #include "../nest/pn_nest_stock31_protocol.h"
@@ -53,6 +56,11 @@ static int configuration_valid(void)
 static int enter(uint32_t op, uint32_t lba, uint32_t count)
 {
     int rc;
+#if defined(PN_CM31_GUARD_MARKER)
+    /* Includes the boot, Nest and close calls in which an IRQ window
+     * may be declined. Check before consuming a sequence number. */
+    if (pnsg_guard_power()) return -106;
+#endif
     if (sequence == 0xffffffffu) return -104;
     pnsg_request.magic = PNRQ_MAGIC;
     pnsg_request.version = 1;
@@ -66,7 +74,11 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
     pnsg_request.completed = 0;
     pnsg_last_op = op;
     pnsg_last_lba = lba;
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    rc = pnsg_enter_windows(&pnsg_request);
+#else
     rc = pnsg_enter(&pnsg_request);
+#endif
     ++pnsg_calls;
 #if defined(PN_NEST_RUNTIME)
     if (rc == PNNEST_BUSY && pnsg_request.status == PNNEST_BUSY) return PNNEST_BUSY;
@@ -76,6 +88,29 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
     return 0;
 }
 
+/* Called only with 1..4 whole 2048-byte sectors. Copying byte by byte
+ * extends the IRQ/FIQ exclusion over every disk read and write. Use the
+ * ARM926 multiple-register transfers on disjoint, aligned RAM. Preserve
+ * the existing forward copy for unaligned or overlapping buffers. */
+static void copy_sectors(unsigned char *dst, const unsigned char *src, uint32_t bytes)
+{
+#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI34_NATIVE_WINDOWS) && \
+        defined(__arm__) && !defined(__thumb__) && defined(__GNUC__)
+    uintptr_t d = (uintptr_t)dst, s = (uintptr_t)src;
+    if (!((d | s) & 3u) && (d > s ? d - s : s - d) >= bytes) {
+        __asm__ volatile(
+            "1: ldmia %[src]!, {r3-r6}\n"
+            "stmia %[dst]!, {r3-r6}\n"
+            "subs %[len], %[len], #16\n"
+            "bne 1b"
+            : [src] "+&r"(src), [dst] "+&r"(dst), [len] "+&r"(bytes)
+            : : "r3", "r4", "r5", "r6", "memory", "cc");
+        return;
+    }
+#endif
+    for (uint32_t i = 0; i < bytes; ++i) dst[i] = src[i];
+}
+
 int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
                           void *buffer, uint32_t count)
 {
@@ -83,6 +118,9 @@ int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
     int rc = -102;
     (void)unused;
     if (!privileged()) return -102;
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    uint32_t window_owned=pnsg_window_begin();
+#endif
     saved = exclude_interrupts();
     /* Exclusion covers serialization and bounce-buffer copies as well as
      * the address-space switch. This service has no scheduler or IRQ handler. */
@@ -101,20 +139,27 @@ int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
     if (!rc && op != 4) {
         uint32_t bytes = count * 2048;
         unsigned char *p = (unsigned char *)buffer;
-        if (op == 2)
-            for (uint32_t i = 0; i < bytes; ++i) pnsg_payload[i] = p[i];
+        if (op == 2) copy_sectors(pnsg_payload, p, bytes);
         rc = enter(op, lba, count);
-        if (!rc && op == 1)
-            for (uint32_t i = 0; i < bytes; ++i) p[i] = pnsg_payload[i];
+        if (!rc && op == 1) copy_sectors(p, pnsg_payload, bytes);
     }
     if (rc
 #if defined(PN_NEST_RUNTIME)
         && rc != PNNEST_BUSY
 #endif
        ) pnsg_fault = 1;
+#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI3_BOOT_PROGRESS) && defined(PN_SI34_NATIVE_WINDOWS)
+    if(!rc&&window_owned&&op<=3u){
+        extern void pnsg_document_progress(void);
+        pnsg_document_progress();
+    }
+#endif
     pnsg_busy = 0;
 done:
     restore_interrupts(saved);
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    if(window_owned&&pnsg_window_end()) rc=-105;
+#endif
 #if defined(PN_SI3_BOOT_PROGRESS)
     /* The private call and bounce copy have completed, the original native
      * TTBR/stack are restored, and the mailbox is no longer busy. Keep the
@@ -140,6 +185,9 @@ int pnsg_shutdown(void)
     uint32_t saved;
     int rc = -102;
     if (!privileged()) return -102;
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    uint32_t window_owned=pnsg_window_begin();
+#endif
     saved = exclude_interrupts();
     if (!configuration_valid() || pnsg_busy || pnsg_fault) goto done;
     if (pnsg_closed) { rc = 0; goto done; }
@@ -157,6 +205,9 @@ int pnsg_shutdown(void)
     pnsg_busy = 0;
 done:
     restore_interrupts(saved);
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    if(window_owned&&pnsg_window_end()) rc=-105;
+#endif
     return rc;
 }
 
@@ -167,6 +218,9 @@ int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
     if(!record||!privileged()||
        !(((op==7||op==PNND_READ_OPERATION)&&bytes==sizeof(struct pnnest_rel31_request))||
          (op==8&&bytes==sizeof(struct pnns_request)))||bytes>sizeof(pnsg_payload))return rc;
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    uint32_t window_owned=pnsg_window_begin();
+#endif
     saved=exclude_interrupts();
     if(!configuration_valid()||pnsg_busy||pnsg_fault||pnsg_closed)goto done;
     pnsg_busy=1;rc=0;
@@ -179,7 +233,11 @@ int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
     }
     if(rc&&rc!=PNNEST_BUSY)pnsg_fault=1;
     pnsg_busy=0;
-done:restore_interrupts(saved);return rc;
+done:restore_interrupts(saved);
+#if defined(PN_SI34_NATIVE_WINDOWS)
+    if(window_owned&&pnsg_window_end())rc=-105;
+#endif
+    return rc;
 #else
     (void)op;(void)record;(void)bytes;return -6106;
 #endif

@@ -7,23 +7,6 @@
 #include "pn_nest.h"
 #include "pn_nest_handoff.h"
 static const char* buttons;
-static int button(void) {
-    if (irq_mask || !*buttons)
-        abort();
-    return *buttons++ - '0';
-}
-int pn_choice2(int kind, const void* title, const void* body, const void* a, int one, const void* b,
-               int two, const char** dlg) {
-    if (kind || !title || !body || !a || !b || one != 1 || two != 2 || !dlg)
-        abort();
-    return button();
-}
-int pn_choice3(int kind, const void* title, const void* body, const void* a, int one, const void* b,
-               int two, const void* c, int three, const char** dlg) {
-    if (!c || three != 3)
-        abort();
-    return pn_choice2(kind, title, body, a, one, b, two, dlg);
-}
 int pn_fseek(FILE* f, long at, int origin) {
     return fseek(f, at, origin);
 }
@@ -38,6 +21,22 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
     return !strcmp(fault, "full") ? PNNEST_NO_SPACE : 0;
 }
 #include "disk_setup.h"
+static int menu(struct pn_disk_progress* ui, const char* title, const char* detail,
+                const char* const* items, unsigned count) {
+    if (!ui || !title || !detail || !items || !count || count > 5 || irq_mask != 7)
+        abort();
+    for (unsigned i = 0; i < count; i++)
+        if (!items[i] || !items[i][0])
+            abort();
+    if (!strcmp(title, "DISK STATUS"))
+        return 1;
+    if (!*buttons)
+        abort();
+    unsigned choice = *buttons++ - '0';
+    if (choice > count)
+        abort();
+    return choice;
+}
 static void draw(struct pn_disk_progress* ui, unsigned phase, unsigned bytes) {
     if (!ui->buffer || !ui->size || phase > 3 || bytes > ui->mib * 1048576u + 22528u)
         abort();
@@ -49,7 +48,7 @@ int main(int argc, char** argv) {
     fault = argv[2];
     buttons = argv[3];
     uint8_t buf[8192];
-    struct pn_disk_progress ui = {.draw = draw};
+    struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
     int slot = pn_disk_select("/payload.pncz.tns", buf, &host, &ui);
     if (irq_mask != 7 || *buttons)

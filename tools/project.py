@@ -29,6 +29,8 @@ C = (
 FORMAT_ONLY = (
     f"{BOOT}/include/pn_platform_identity.h",
     f"{CODEC}/pn_compressed.h",
+    "src/launcher_v2/disk_ui.h",
+    "src/launcher_v2/disk_ui.c",
     "src/launcher_v2/disk_setup.h",
     "src/launcher_v2/disk_grow.h",
     "src/launcher_v2/disk_setup.c",
@@ -71,6 +73,12 @@ def check(task: str) -> None:
             (root / "expected_image.h").write_text(
                 "extern const unsigned char pn_expected_header[128];\n"
             )
+            (root / "disk_font.private.h").write_text(
+                "#include <stdint.h>\n"
+                "struct pn_boot_glyph {uint8_t advance,width;int8_t bearing;uint8_t rows[13];};\n"
+                "extern const uint8_t pn_boot_font_map[95];\n"
+                "extern const struct pn_boot_glyph pn_boot_font_glyphs[];\n"
+            )
             (root / "disk_family.h").write_text(
                 "#include <stdint.h>\n#define PN_BASE_BYTES 512u\n#define PN_SETUP_BYTES 10752u\n"
                 "#define PN_DISK_COUNT 5u\nextern const uint8_t pn_disk_id[5][32],pn_disk_hash[5][32];\n"
@@ -81,8 +89,10 @@ def check(task: str) -> None:
                 "clang-tidy",
                 "--quiet",
                 "src/launcher_v2/disk_setup.c",
+                "src/launcher_v2/disk_ui.c",
                 "--",
                 *FLAGS,
+                "-Isrc/boot_display",
                 "-Isrc/nest",
                 "-Isrc/stock_container",
                 f"-I{root}",

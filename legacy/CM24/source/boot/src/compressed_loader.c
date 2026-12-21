@@ -501,23 +501,39 @@ static int capture_display(struct pn_legacy_lcd_boot *display, uint32_t ram) {
 #ifdef PN_LAUNCH_ANIMATION
 #include "boot_animation.inc"
 #ifdef PN_DISK_FAMILY
-/* Borrow the stock LCD only between the last dialog and the end of setup.
- * Release the backup before the large, contiguous PNCZ allocation. */
+#include "disk_ui.h"
+static void setup_close(struct pnla_host *a){
+    pnla_restore(&a->state);
+    if(a->backup)pn_free(a->backup);
+    a->backup=0;a->payload=0;a->payload_bytes=0;
+}
+static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *detail,
+                      const char *const *items,unsigned count){
+    struct pnla_host *a=ui->owner;
+    if(!journal_mmio_mapping(0x900e0000u,a->ram))return 0;
+    if(!a->backup){
+        a->backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
+        if(!a->backup||!pnla_begin(&a->state,ui->ops,a,a->backup,PNBA_WIDTH*PNBA_HEIGHT)){
+            setup_close(a);
+            error_message("Close open documents and try again.");
+            return 0;
+        }
+    }
+    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count);
+}
+/* Keep one screen backup through all setup pages. Return it before
+ * requesting the large contiguous allocation for the guest image. */
 static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done) {
     struct pnla_host *a=ui->owner;
     if(!phase){
         a->payload=(uint32_t)ui->buffer;a->payload_bytes=ui->size;
-        a->backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
-        if(a->backup)pnla_begin(&a->state,ui->ops,a,a->backup,PNBA_WIDTH*PNBA_HEIGHT);
         phase=1;
     } else if(phase==3){
-        pnla_restore(&a->state);
-        if(a->backup)pn_free(a->backup);
-        a->backup=0;a->payload=0;a->payload_bytes=0;
+        /* Keep the frame until the file is published or an error is shown. */
+        a->payload=0;a->payload_bytes=0;
         return;
     }
-    /* A private caption key, outside the stable 16-stage boot sequence. */
-    pnla_progress(&a->state,(phase<<16)|(ui->mib<<8)|(done>>20),0,0);
+    pn_disk_bar(&a->state,phase,done,ui->mib,ui->growing);
 }
 #endif
 #endif
@@ -575,8 +591,9 @@ int pn_main(int argc, char **argv) {
                    PN_DISK_SLOT+2==PN_LCD_BOOT_OFFSET,"capacity handoff padding");
     if(!sibling(path,argv[0],"payload.pncz.tns")) {error="Invalid launcher path.";goto out;}
     animation.scratch=(uint32_t)scratch;
-    struct pn_disk_progress ui={.draw=setup_frame,.owner=&animation,.ops=&animation_ops};
+    struct pn_disk_progress ui={.draw=setup_frame,.menu=setup_menu,.owner=&animation,.ops=&animation_ops};
     int slot=pn_disk_select(path,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
+    if(animation.backup)setup_close(&animation);
     if(slot<0){pn_free(scratch);return 0;}
     uint8_t token=(slot+1)|(ui.legacy?0:128);
     scratch[8192+PN_DISK_SLOT]=token;
@@ -775,6 +792,7 @@ manage:
     if(payload)pn_free(payload);
     animation.backup=0; animation.payload=0; animation.payload_bytes=0;
     pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
+    setup_close(&animation);
     pn_free(scratch);
     return 0;
 #endif

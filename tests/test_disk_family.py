@@ -86,13 +86,13 @@ class DiskFamily(unittest.TestCase):
             def play(buttons: str, fault: str = "ok") -> int:
                 return int(subprocess.check_output([exe, root, fault, buttons]))
 
-            self.assertEqual(play("3"), -1)
-            self.assertEqual(play("13"), -1)
-            self.assertEqual(play("23"), -1)
-            self.assertEqual(play("2113"), -1)
-            self.assertEqual(play("212", "full"), -1)
+            self.assertEqual(play("0"), -1)
+            self.assertEqual(play("10"), -1)
+            self.assertEqual(play("21"), -1)
+            self.assertEqual(play("51"), -1)
+            self.assertEqual(play("22", "full"), -1)
             self.assertFalse(disk.exists())
-            for i, buttons in enumerate(("12", "212", "2212", "22212", "222212")):
+            for i, buttons in enumerate(("12", "22", "32", "42", "52")):
                 self.assertEqual(play(buttons), i)
                 with disk.open("rb") as stream:
                     self.assertEqual(
