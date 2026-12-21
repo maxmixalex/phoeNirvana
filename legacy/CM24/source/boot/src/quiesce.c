@@ -4,8 +4,12 @@
  * A failure after shutdown restarts the persistent original OS.
  */
 #include <stdint.h>
+#include "pn_platform_identity.h"
 #include "pn_compressed_launch.h"
 #include "pn_compressed.h"
+#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+#include "pn_boot_display_handoff.h"
+#endif
 #include "pn_watchdog_reset.h"
 #include "pn_stage_record.h"
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
@@ -318,7 +322,7 @@ static void lcd_stop(const struct lcd_shutdown *s) {
     drain();
     pn_stage_note(PN_STAGE_LCD_OFF, 0, 0);
 }
-int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic) {
+int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
     pn_stage_note(PN_STAGE_QUIESCE_PREFLIGHT, 0, 0);
     volatile uint8_t *record = (volatile uint8_t *)diagnostic;
     for (uint32_t n = 0; n < sizeof(*diagnostic); ++n) record[n] = 0;
@@ -331,22 +335,17 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic) {
     }
     uint32_t signature = REG(0x10000020u);
     uint32_t active, code, bytes, crc, nand_code, nand_bytes, nand_crc;
-    if (signature == 0x102dc6b0u) {
-        active = 0x10b0bde8; code = 0x100afdc0; bytes = 4464; crc = 0x4260a25f;
-        nand_code = 0x1006bfd0; nand_bytes = 4184; nand_crc = 0xd08b70ed;
-    } else if (signature == 0x102f0a10u) {
-        active = 0x10ab85e8; code = 0x100b32b8; bytes = 4464; crc = 0x6a8837f3;
-        nand_code = 0x1006f5ec; nand_bytes = 4184; nand_crc = 0xfeb2ed8a;
-    } else if (signature == 0x102f11a0u) {
-        active = 0x10b145e8; code = 0x100b35a0; bytes = 4464; crc = 0x6e31eaaa;
-        nand_code = 0x1006f57c; nand_bytes = 4184; nand_crc = 0xd5e5c746;
-    } else if (signature == 0x103b1f80u) {
-        active = 0x113d1a14; code = 0x100dd200; bytes = 5572; crc = 0x39783c42;
-        nand_code = 0x1008c574; nand_bytes = 4332; nand_crc = 0x4952097f;
-    } else if (signature == 0x103b18e0u) {
-        active = 0x1136da14; code = 0x100dd318; bytes = 5572; crc = 0x91b2f184;
-        nand_code = 0x1008ca90; nand_bytes = 4332; nand_crc = 0xfd39f9e9;
-    } else {
+    switch (signature) {
+#define PN_SHUTDOWN(sig, board, read, adc, c, n, sum, nc, nn, nsum) \
+    case sig: \
+        if (model != PN_BOARD_MODEL(board)) goto unsupported; \
+        active = adc; code = c; bytes = n; crc = sum; \
+        nand_code = nc; nand_bytes = nn; nand_crc = nsum; \
+        break;
+    PN_STOCK_PROFILES(PN_SHUTDOWN)
+#undef PN_SHUTDOWN
+    default:
+    unsupported:
         diagnostic->reason = PN_QREASON_OS_PROFILE;
         return 2;
     }
@@ -433,12 +432,25 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic) {
     }
 
     /* From here a shutdown failure resets to the original flash-resident OS. */
+#ifdef PN_LAUNCH_CM31_SERVICE
+    pncm31_launcher_pause_charge();
+#endif
     pn_watchdog_enable_clock();
     REG(0x90060c00u) = 0x1acce551u;
     REG(0x90060008u) = 0;
     REG(0x9006000cu) = 1;
-    lcd_stop(&panel);
-    /* Clocks were opened and acknowledged before LCD shutdown. Drain each
+    /* Keep a compatible single TFT scanning the original frame. Nothing
+     * reuses that frame until the SRAM owner has switched both bases. */
+#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+    uint32_t fb = REG(0xc0000010u);
+    int carry = model == 2u && (REG(0xc0000018u) & 0xebfu) == 0x82du &&
+        !(fb & 7u) && fb >= PNCP_OUTPUT_BASE && fb <= PNCP_INPUT_END - PNDA_FRAME_BYTES;
+#else
+    (void)model;
+    int carry = 0;
+#endif
+    if (!carry) lcd_stop(&panel);
+    /* Clocks were opened and acknowledged before the display handoff. Drain each
      * actual controller while the original buffers are still intact.
      * Gating alone is never evidence that an earlier DMA completed. */
     pn_stage_note(PN_STAGE_USB0, 0xb0000000u, 0);

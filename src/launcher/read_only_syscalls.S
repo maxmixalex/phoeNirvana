@@ -18,4 +18,7 @@
 syscall pn_control_irqs,14
 syscall pn_show_dialog,30
 syscall pn_ferror,74
+#ifdef PN_PAIRED_DECODE
+syscall pn_fseek,33
+#endif
 .section .note.GNU-stack,"",%progbits

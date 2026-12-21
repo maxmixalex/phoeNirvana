@@ -1,7 +1,7 @@
 /* Exact platform selection. Default CM constants preserve its existing code. */
 #ifndef PN_LIVE_PLATFORM_H
 #define PN_LIVE_PLATFORM_H
-#if !defined(PNL_STOCK_SELECTION)
+#if !defined(PNL_STOCK_SELECTION) || PNL_STOCK_SELECTION == 0x102dc6b0u
 #define RAM_BASE 0x10000000u
 #define RAM_END 0x12000000u
 #define IDENTITY_END 0x11e00000u

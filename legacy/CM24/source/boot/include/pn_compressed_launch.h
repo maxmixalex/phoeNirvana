@@ -66,7 +66,8 @@ enum pn_quiesce_diag_reason {
     PN_QREASON_NAND_ID = 12,
     PN_QREASON_READID_DELAY = 13,
     PN_QREASON_USB_CLOCK = 14,
-    PN_QREASON_LCD_PREFLIGHT = 15
+    PN_QREASON_LCD_PREFLIGHT = 15,
+    PN_QREASON_CM31_POWER_CAPTURE = 16
 };
 /* Fixed, per-attempt observations in caller-owned scratch memory. Clear the
  * record at each entry; set each valid bit only
@@ -88,7 +89,13 @@ struct pn_quiesce_diagnostic {
  * diagnostic record; no mutable global state is required by this ABI. */
 int pn_compressed_enter(const struct pn_compressed_handoff *handoff,
                         struct pn_quiesce_diagnostic *diagnostic);
-int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic);
+int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model);
+#ifdef PN_LAUNCH_CM31_SERVICE
+int pncm31_launcher_quiet(void *scratch,const void *platform,
+                           int (*mapped)(uint32_t,uint32_t,uint32_t));
+int pncm31_launcher_capture(uint8_t *context,struct pn_quiesce_diagnostic *diagnostic);
+void pncm31_launcher_pause_charge(void);
+#endif
 /* Called after quiesce on retired DRAM scratch below the saved context. */
 int pn_prepare_sram_transition(uint32_t context_source, uint32_t stage_source,
                                uint32_t stage_bytes);

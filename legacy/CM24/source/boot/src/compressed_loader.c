@@ -26,7 +26,22 @@
 #define PN_PREPARE_RESOURCES pn_prepare_direct_i_resources
 #endif
 
+#ifdef PN_LAUNCH_CM31_SERVICE
+#include "cm31_service_handoff.h"
+/* All manufacturing/resource validation is over before live-enter. Reuse the
+ * low prefix until quiesce succeeds; successful entry then retires that prefix
+ * as its stack and cannot return to inspect this diagnostic. The complete
+ * 0x800-byte context still fits the existing 10 KiB allocation. */
+#define PN_DIAGNOSTIC_OFFSET 0u
+_Static_assert(8192u+PN_BOOT_CONTEXT_BYTES==10240u,"CM context scratch extent");
+_Static_assert(sizeof(struct pn_quiesce_diagnostic)<=8192u,"diagnostic prefix extent");
+_Static_assert(PN_BOOT_CONTEXT_BYTES==PNCM31_CONTEXT_BYTES&&
+               PN_NEST_CONTEXT_OFFSET+PN_NEST_CONTEXT_BYTES==PNCM31_HANDOFF_OFFSET&&
+               PNCM31_HANDOFF_OFFSET+PNCM31_HANDOFF_BYTES==PN_BOOT_CONTEXT_BYTES,
+               "CM power handoff follows the unchanged Nest record");
+#else
 #define PN_DIAGNOSTIC_OFFSET (8192u + PN_BOOT_CONTEXT_BYTES)
+#endif
 _Static_assert(PN_DIAGNOSTIC_OFFSET + sizeof(struct pn_quiesce_diagnostic) <= 10240u,
                "diagnostic record exceeds the existing validation scratch");
 _Static_assert(PN_DIAGNOSTIC_OFFSET % _Alignof(struct pn_quiesce_diagnostic) == 0,
@@ -35,10 +50,10 @@ _Static_assert(PN_LCD_BOOT_OFFSET + PN_LCD_BOOT_BYTES == PN_PLATFORM_IDENTITY_OF
                "platform identity must follow the complete private display record");
 _Static_assert(PN_PLATFORM_IDENTITY_OFFSET + PN_PLATFORM_IDENTITY_BYTES == PN_NEST_CONTEXT_OFFSET,
                "platform identity must precede Nest without changing existing fields");
-#ifdef PN_LAUNCH_NEST
+#if defined(PN_LAUNCH_NEST) && !defined(PN_LAUNCH_CM31_SERVICE)
 _Static_assert(PN_NEST_CONTEXT_OFFSET + PN_NEST_CONTEXT_BYTES == PN_BOOT_CONTEXT_BYTES,
                "Nest context extent must exactly fit the combined handoff");
-#else
+#elif !defined(PN_LAUNCH_NEST)
 _Static_assert(PN_NEST_CONTEXT_OFFSET == PN_BOOT_CONTEXT_BYTES,
                "baseline context must retain its original extent");
 #endif
@@ -54,6 +69,7 @@ typedef void PN_FILE;
 extern PN_FILE *pn_fopen(const char *, const char *);
 extern uint32_t pn_fread(void *, uint32_t, uint32_t, PN_FILE *);
 extern int pn_fclose(PN_FILE *);
+extern int pn_ferror(PN_FILE *);
 extern void *pn_malloc(uint32_t);
 extern void pn_free(void *);
 extern int pn_control_irqs(int);
@@ -65,19 +81,19 @@ extern const uint8_t __image_end[] __attribute__((visibility("hidden")));
 
 struct host { uint32_t signature, model, product, read_nand, adc_active; };
 static const struct host hosts[] = {
-    {0x102dc6b0, 2, 0x11, 0x1006e03c, 0x10b0bde8},
-    {0x102f0a10, 1, 0x10, 0x10071658, 0x10ab85e8},
-    {0x102f11a0, 1, 0x0f, 0x100715e8, 0x10b145e8},
-    {0x103b18e0, 1, 0x10, 0x1008ece8, 0x1136da14},
-    {0x103b1f80, 1, 0x0f, 0x1008e7cc, 0x113d1a14},
+#define PN_HOST(sig, board, read, adc, ...) {sig, PN_BOARD_MODEL(board), board, read, adc},
+    PN_STOCK_PROFILES(PN_HOST)
+#undef PN_HOST
 };
 static uint32_t rd32(const void *v) {
     const uint8_t *p = v;
     return p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
 }
+#ifdef PN_LAUNCH_CM31_SERVICE
 static uint32_t rd16(const void *v) {
     const uint8_t *p = v; return p[0] | (uint32_t)p[1]<<8;
 }
+#endif
 static int same(const void *a, const void *b, uint32_t bytes) {
     const uint8_t *x = a, *y = b; uint32_t difference = 0;
     while (bytes--) difference |= *x++ ^ *y++;
@@ -134,6 +150,7 @@ static const char *diagnostic_reason(uint32_t reason) {
     case PN_QREASON_READID_DELAY: return "READID timer";
     case PN_QREASON_USB_CLOCK: return "USB clock ready";
     case PN_QREASON_LCD_PREFLIGHT: return "LCD SPI preflight";
+    case PN_QREASON_CM31_POWER_CAPTURE: return "Original power state";
     default: return "Unclassified check";
     }
 }
@@ -385,23 +402,32 @@ static int capture_boot_context(uint8_t *out, uint32_t ram) {
     }
     return 1;
 }
-static void digest(const void *data, uint32_t bytes, uint8_t out[32]
+#ifndef PN_PAIRED_DECODE
+static uint32_t digest(const void *data, uint32_t bytes, uint8_t out[32]
 #ifdef PN_LAUNCH_ANIMATION
                    ,struct pnla_state *animation
 #endif
                    ) {
     CSha256 state; Sha256_Init(&state);
+    uint32_t crc=0;
 #ifdef PN_LAUNCH_ANIMATION
     for (uint32_t done=0;done<bytes;) {
         uint32_t n=bytes-done;if(n>65536u)n=65536u;
-        Sha256_Update(&state,(const uint8_t *)data+done,n);done+=n;
+        /* Advance both digests for this exact span before drawing. A
+         * second full CRC pass used to freeze the last validation frame. */
+        const uint8_t *block=(const uint8_t *)data+done;
+        Sha256_Update(&state,block,n);
+        crc=pncp_crc32_extend(crc,block,n);done+=n;
         pnla_progress(animation,PNLA_PAYLOAD_HASH,done,bytes);
     }
 #else
     Sha256_Update(&state,data,bytes);
+    crc=pncp_crc32(data,bytes);
 #endif
     Sha256_Final(&state, out);
+    return crc;
 }
+#endif
 static int manufacturing(const struct host *h, uint8_t *scratch,
                          struct pn_legacy_lcd_boot *display,
                          struct pn_platform_identity *identity) {
@@ -410,14 +436,11 @@ static int manufacturing(const struct host *h, uint8_t *scratch,
     for (unsigned n = 0; n < 4096; ++n) { scratch[n] = 0xa5; second[n] = 0x5a; }
     ((read_fn)h->read_nand)(scratch, 4096, 0, 0, 0, 0);
     ((read_fn)h->read_nand)(second, 4096, 0, 0, 0, 0);
-    if (!(same(scratch, second, 4096) && rd32(scratch) == 0x796eb03c &&
-        rd32(scratch + 0x818) == 0x4c9e5f91 && rd16(scratch + 0x804) == h->product &&
-        rd32(scratch + 0x81c) == 5 && rd32(scratch + 0x830) == 0x20000 &&
-        rd32(scratch + 0x834) == 0x2c0000 && rd32(scratch + 0x82c) == 0x320000 &&
-        rd32(scratch + 0x838) == 0x400000 &&
-        rd32(scratch + 0x840) == (h->model == 2 ? 0xfe018011u : 0xfc018012u) &&
-        rd16(scratch + 0x824) == 320 && rd16(scratch + 0x826) == 240 &&
-        rd16(scratch + 0x828) == 16 && rd16(scratch + 0x82a) == 1)) return 0;
+    if (!pn_platform_identity_capture(identity,scratch,second,
+        *(const volatile uint32_t *)0x900a0000u,
+        *(const volatile uint32_t *)0x10000020u,
+        PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1) ||
+        identity->original_OS_signature != h->signature) return 0;
     /* These fields are taken from the same two matching manufacturer reads.
      * Resource preparation later reuses only the first 4096 scratch bytes. */
     copy(&display->width, scratch + 0x824, 8);
@@ -429,10 +452,17 @@ static int manufacturing(const struct host *h, uint8_t *scratch,
     for (uint32_t i = 0; i < display->spi_count; ++i)
         if (display->spi[i].command > 0xff || display->spi[i].value > 0xff) return 0;
     display->valid = PN_LCD_BOOT_VALID_MANUFACTURING;
-    return pn_platform_identity_capture(identity,scratch,second,
-        *(const volatile uint32_t *)0x900a0000u,
-        *(const volatile uint32_t *)0x10000020u,
-        PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1);
+#ifdef PN_LAUNCH_CM31_SERVICE
+    {
+        struct pncm31_identity_seed *seed=(void *)((uint8_t *)identity+
+            PNCM31_HANDOFF_OFFSET-PN_PLATFORM_IDENTITY_OFFSET);
+        seed->magic=PNCM31_IDENTITY_SEED_MAGIC;
+        seed->hardware_revision=rd16(scratch+0x806);
+        seed->manufacturing_crc=identity->manufacturing_crc32;
+        seed->crc=pncm31_service_crc(seed,12);
+    }
+#endif
+    return 1;
 }
 
 /* Capture the running original driver's panel configuration only after all
@@ -511,7 +541,7 @@ int pn_main(int argc, char **argv) {
     copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
 #ifdef PN_LAUNCH_NEST
     if(pnnest_launcher_capture31((struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),
-        PN_BOOT_CONTEXT_BYTES,argv[0],signature)) {
+        PN_NEST_CONTEXT_OFFSET+PN_NEST_CONTEXT_BYTES,argv[0],signature)) {
         error="Nest source and Documents paths could not be verified.";goto out;
     }
 #endif
@@ -520,6 +550,15 @@ int pn_main(int argc, char **argv) {
     struct pn_platform_identity *platform_identity =
         (struct pn_platform_identity *)(scratch + 8192 + PN_PLATFORM_IDENTITY_OFFSET);
     if (!manufacturing(host, scratch, display,platform_identity)) { error = "Manufacturing, memory, display or partition layout is outside this image's hardware profile."; goto out; }
+#ifdef PN_LAUNCH_CM31_SERVICE
+    /* The PRG is entered with IRQ/FIQ masked. The original Charge task
+     * cannot run during payload I/O and hashing. Stop only the CM enable
+     * before that interval; the stock task owns all refusal recovery. */
+    if (!journal_mmio_mapping(0x90000150u,ram) ||
+        !pncm31_launcher_quiet(scratch,platform_identity,identity_span)) {
+        error="Check your battery, let the original system finish charging checks and try again.";goto out;
+    }
+#endif
 #ifdef PN_LAUNCH_ANIMATION
     animation.scratch=(uint32_t)scratch;
 #endif
@@ -559,27 +598,44 @@ int pn_main(int argc, char **argv) {
 #endif
     copy(payload, header, 128);
 #ifdef PN_LAUNCH_ANIMATION
+#ifdef PN_PAIRED_DECODE
+    /* Catch short or damaged transfers while the original OS can still
+     * report them. Hash the final relocated input once in SRAM against the
+     * embedded build header, before decoding any part of the stream. */
+    uint32_t payload_crc=0;
+#endif
     ANIMATION(PNLA_PAYLOAD_READ,128,bytes);
     for (uint32_t done=128;done<bytes;) {
         uint32_t n=bytes-done;if(n>65536u)n=65536u;
         if (pn_fread(payload+done,1,n,f)!=n) {error="Compressed image read was incomplete.";goto out;}
+#ifdef PN_PAIRED_DECODE
+        payload_crc=pncp_crc32_extend(payload_crc,payload+done,n);
+#endif
         done+=n;ANIMATION(PNLA_PAYLOAD_READ,done,bytes);
     }
 #else
     if (pn_fread(payload+128,1,bytes-128,f)!=bytes-128) {error="Compressed image read was incomplete.";goto out;}
 #endif
-    uint8_t extra, hash[32];
+    uint8_t extra;
     if (pn_fread(&extra, 1, 1, f) != 0) { error = "Compressed image has unexpected trailing data."; goto out; }
+    /* fread returns zero on error as well as EOF. Refuse a failed final
+     * read before using the payload or handing off the original volume. */
+    if (pn_ferror(f)) { error = "Could not verify the end of payload.pncz.tns. Check the file in the original OS."; goto out; }
     if (pn_fclose(f)) { f = 0; error = "Image file close failed."; goto out; } f = 0;
     journal_error = 3;
     pn_stage_note(PN_STAGE_FILE_HASH, bytes, 0);
     ANIMATION(PNLA_PAYLOAD_HASH,0,bytes-128);
-    digest(payload + 128, bytes - 128, hash
+#ifdef PN_PAIRED_DECODE
+    if (payload_crc != rd32(header + 36)) {
+#else
+    uint8_t hash[32];
+    uint32_t payload_crc = digest(payload + 128, bytes - 128, hash
 #ifdef PN_LAUNCH_ANIMATION
            ,&animation.state
 #endif
            );
-    if (!same(hash, header + 72, 32) || pncp_crc32(payload + 128, bytes - 128) != rd32(header + 36)) {
+    if (!same(hash, header + 72, 32) || payload_crc != rd32(header + 36)) {
+#endif
         error = "Compressed image integrity check failed."; goto out;
     }
     journal_error = 4;
@@ -647,13 +703,10 @@ int pn_main(int argc, char **argv) {
         (struct pn_quiesce_diagnostic *)(scratch + PN_DIAGNOSTIC_OFFSET);
     journal_error = 0;
     ANIMATION(PNLA_HANDOFF,1,1);
-#ifdef PN_LAUNCH_ANIMATION
-    /* A reversible live-enter preflight can still return. Restore the original
-     * screen before freeing its backup, then relinquish display ownership.
-     * Later quiesce turns the panel off and decode overwrites original DRAM. */
-    pnla_restore(&animation.state);
-    if (animation.backup) {pn_free(animation.backup);animation.backup=0;}
-#endif
+    /* Keep the live frame and backup through reversible preflight.
+     * Success never returns and replaces the whole stock address space.
+     * On failure the live owner is restored before the single out: path
+     * validates the frame, restores it and frees the backup exactly once. */
     int result = pn_compressed_enter(&handoff, diagnostic);
     pn_stage_failure(PN_STAGE_ERROR_PREFLIGHT, (uint32_t)result, diagnostic->reason);
     /* path[256] is no longer used as a filename. Keep the formatted message

@@ -12,7 +12,6 @@
 #include "pn_stage_record.h"
 #include "pn_watchdog_reset.h"
 #define R32(a) (*(volatile uint32_t *)(uintptr_t)(a))
-#define R8(a) (*(volatile uint8_t *)(uintptr_t)(a))
 #define LCD 0xc0000000u
 #define SSP 0x90040000u
 #define CLOCK_FIELDS 0xc01ff1feu
@@ -103,7 +102,69 @@ static int profile(const struct pn_legacy_lcd_boot *p) {
     if(lo>hi){uint32_t t=lo;lo=hi;hi=t;}
     return p->brightness_default>=lo && p->brightness_default<=hi;
 }
+#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+#include <string.h>
+static void live_base(uint32_t frame,uint32_t control) {
+    drain();
+    R32(LCD+16u)=frame;R32(LCD+20u)=frame;drain();
+    /* PL111 fetches the new base at a frame boundary. Allow two 50 Hz
+     * periods before reusing old pixels, even with display IRQs masked. */
+    checked_wait(1311u);
+    if(R32(LCD+16u)!=frame || R32(LCD+20u)!=frame || R32(LCD+24u)!=control)
+        pn_watchdog_reset_original();
+}
+void pnda_move_input(uint32_t source,uint32_t bytes) {
+    uint32_t control=R32(LCD+24u);
+    if(!(control&0x801u)) {
+        memmove((void *)PNCP_INPUT_BASE,(const void *)source,bytes);
+        return;
+    }
+    const struct pn_legacy_lcd_boot *p=(const void *)(PN_BOOT_CONTEXT_SRAM+PN_LCD_BOOT_OFFSET);
+    uint32_t old=R32(LCD+16u),ctl,cpsr;
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
+    __asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
+    if((ctl&5u) || (cpsr&0xc0u)!=0xc0u || !profile(p) || control!=p->control ||
+       old<PNCP_OUTPUT_BASE || old>PNCP_INPUT_END-PNDA_FRAME_BYTES || (old&7u))
+        pn_watchdog_reset_original();
+    for(unsigned i=0;i<4u;i++)
+        if(R32(LCD+i*4u)!=p->timing[i])pn_watchdog_reset_original();
+
+    /* The old scanout can overlap the input destination. The future
+     * decoder frame can still contain input bytes. Borrow an unused part
+     * of the as-yet empty output, spaced so a <7 MiB source and one live
+     * frame together exclude at most two of three candidate locations. */
+    uint32_t frame=PNCP_OUTPUT_BASE;
+    for(;frame<=PNCP_OUTPUT_END-PNDA_FRAME_BYTES;frame+=0x800000u)
+        if((frame+PNDA_FRAME_BYTES<=source || frame>=source+bytes) &&
+           (frame+PNDA_FRAME_BYTES<=old || frame>=old+PNDA_FRAME_BYTES))break;
+    if(frame>PNCP_OUTPUT_END-PNDA_FRAME_BYTES ||
+       !pnba_begin(&render,(volatile uint16_t *)frame,76800u,320u,
+                   (control&0x100u)?PNBA_RGB565:PNBA_BGR565,PNBA_OWNER_DECODER,tick()))
+        pn_watchdog_reset_original();
+    (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CLOSE_ORIGINAL,0,0);
+    live_base(frame,control);
+    /* Preserve memmove direction across chunk boundaries. */
+    for(uint32_t done=0;done<bytes;) {
+        uint32_t count=bytes-done;
+        if(count>131072u)count=131072u;
+        uint32_t off=source<PNCP_INPUT_BASE?bytes-done-count:done;
+        memmove((void *)(PNCP_INPUT_BASE+off),(const void *)(source+off),count);
+        done+=count;
+        (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CLOSE_ORIGINAL,done,bytes);
+    }
+    memmove((void *)PNDA_DECODER_FRAME,(const void *)frame,PNDA_FRAME_BYTES);
+    render.pixels=(volatile uint16_t *)PNDA_DECODER_FRAME;
+    live_base(PNDA_DECODER_FRAME,control);
+    screen_control=control;active=1u;
+}
+#endif
 int pnda_begin(void) {
+#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+    if(active) {
+        pnda_progress(PN_STAGE_DECODE_HEADER,0,0);
+        return 1;
+    }
+#endif
     const struct pn_legacy_lcd_boot *p=(const void *)(PN_BOOT_CONTEXT_SRAM+PN_LCD_BOOT_OFFSET);
     uint32_t ctl,cpsr;struct panel panel;
     __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
@@ -115,8 +176,9 @@ int pnda_begin(void) {
     /* The copied image header/model has already been checked by the caller.
      * Put its ongoing input-validation stage in the frame before panel-on. */
     (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CHECK_INPUT,0u,0u);
-    /* Same GPIO23 direction/low output as the existing legacy panel driver. */
-    R8(0x90000090u)&=0x7fu;R8(0x90000094u)&=0x7fu;drain();
+    /* The CM 3.1 colour panel path (102df8c0) leaves GPIO23 to the
+     * platform. Keep the ordering barrier before the CLCD transaction. */
+    drain();
     R32(LCD+24u)=0;
     for(uint32_t i=0;i<4;i++)R32(LCD+4u*i)=p->timing[i];
     R32(LCD+16u)=PNDA_DECODER_FRAME;R32(LCD+20u)=PNDA_DECODER_FRAME;

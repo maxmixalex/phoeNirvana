@@ -2,6 +2,12 @@
 
 This public repository begins from a clean source snapshot. It must not reference the private history as a Git parent or fetch dependency.
 
+## W22 source selection
+
+Public parent `26dd6bb7899288a9a4d58d0db9e9f2e599b281a6`. The selected source is based on private runtime `6bc1162cf80ada0f58397b96aeb6e8283270a426`. Private package pairing `af62d6163fbf98ef71a59d503c6ab26576b48942` and previous private commits remain external. The Git diff from the public parent identifies the selection and public-only formatting, checks, diagnostics and documentation. SOURCE-MANIFEST.json records the earlier export through W9. It is not an inventory of W22.
+
+See [scope](docs/development/W22.md) and [source checks](docs/development/quality.md). The independent public journal code and history are preserved.
+
 ## W9 performance source increment
 
 This bounded selection applies 19 source paths from private W9 source `43dbfa803f39ef80286900fc90c4a3f30e6d4ce6` to public parent `0e01df96b5381d812e6e5e7c235b0d88d97b8343`. Only the public parent is Git ancestry. The transaction changes are ported around the independent public journal overlay, whose format, write policy, barriers and recovery behavior are preserved. Builder changes supply the reviewed software hash and retain their existing external-input requirements. OpenSSL 3.0.13 provenance, generator and Apache-2.0 notice accompany the integer-only ARM routine.

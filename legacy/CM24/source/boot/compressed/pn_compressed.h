@@ -15,8 +15,14 @@
 #define PNCP_ENTRY_OFFSET 116u
 #define PNCP_MIN_RAM_OFFSET 120u
 enum pncp_result {
-  PNCP_OK=0, PNCP_ARGUMENT=1, PNCP_HEADER=2, PNCP_BOUNDS=3,
-  PNCP_PROPERTIES=4, PNCP_INPUT_HASH=5, PNCP_DECODE=6, PNCP_OUTPUT_HASH=7
+    PNCP_OK = 0,
+    PNCP_ARGUMENT = 1,
+    PNCP_HEADER = 2,
+    PNCP_BOUNDS = 3,
+    PNCP_PROPERTIES = 4,
+    PNCP_INPUT_HASH = 5,
+    PNCP_DECODE = 6,
+    PNCP_OUTPUT_HASH = 7
 };
 /* Non-reentrant. src must be wholly within the dedicated input window;
  * dst must be PNCP_OUTPUT_BASE. No allocation except a fixed SRAM probability
@@ -24,6 +30,8 @@ enum pncp_result {
  * zeroed. Earlier rejections do not write the destination. Success is solely a
  * decoded-byte integrity result; callers must separately validate execution.
  */
-int pncp_decode(const void *src, uint32_t src_bytes, void *dst, uint32_t dst_capacity);
-uint32_t pncp_crc32(const void *src, uint32_t bytes);
+int pncp_decode(const void* src, uint32_t src_bytes, void* dst, uint32_t dst_capacity);
+uint32_t pncp_crc32(const void* src, uint32_t bytes);
+/* Pass zero for the first block and the previous result thereafter. */
+uint32_t pncp_crc32_extend(uint32_t crc, const void* src, uint32_t bytes);
 #endif

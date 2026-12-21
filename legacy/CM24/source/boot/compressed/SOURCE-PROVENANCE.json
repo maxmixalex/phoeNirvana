@@ -88,5 +88,12 @@
       "github_blob_sha1": "c16b4f8e6a127f4bf12aa20d3d3fbd1f09ec04a9"
     }
   ],
-  "unmodified_upstream_files": true
+  "unmodified_upstream_files": true,
+  "local_changes": {
+    "vendor/7zip/LzmaDec.c": {
+      "sha256": "434b5a01112515c95df450487e94c4db49cd707e61b6ea3e18b2da8632ff4110",
+      "bytes": 47534,
+      "description": "Upstream values above refer to the original file. W22 adds the PN_LZMA_LINEAR full-output mode with ARM926 range decoding and forward match copies."
+    }
+  }
 }

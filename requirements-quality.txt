@@ -1,0 +1,5 @@
+ruff==0.17.8
+mypy==2.5.0
+clang-format==23.1.8
+clang-tidy==23.1.7
+lupa==2.9

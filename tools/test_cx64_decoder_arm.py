@@ -101,7 +101,7 @@ def verify(build_path,output):
         return result
     finally:
         for hook in hooks:u.hook_del(hook)
-        del u;gc.collect()
+        u = None;gc.collect()
 
 
 if __name__=='__main__':

@@ -149,7 +149,6 @@ def verify_runtime(evidence, runtime, capsule, image, bound_blob, storage=None, 
         elif identifier == 'native-font-cache-cm24-v1':
             check('native-font-pages-cm24-v1' not in seen, 'multiple font implementations')
             raise ValueError('module is outside exact production seven-to-eight revision')
-            used_end = verify_font_module(module, image, used_end, end)
         elif identifier == 'native-font-pages-cm24-v1':
             check('native-font-cache-cm24-v1' not in seen, 'multiple font implementations')
             from host_runtime_modules.si34_font_pages_runtime import verify_pages
@@ -173,7 +172,6 @@ def verify_runtime(evidence, runtime, capsule, image, bound_blob, storage=None, 
         elif identifier == 'native-OOM-pressure-diagnostic-cm24-v1':
             check(save_manifest is not None, 'OOM diagnostic lacks preceding paired save module')
             raise ValueError('module is outside exact production seven-to-eight revision')
-            used_end = verify_oom_probe(module, image, used_end, end, save_manifest)
         else:
             raise ValueError('unsupported native module: ' + str(identifier))
     check(inner_requested == ('native-inner-return-cm24-v1' in seen), 'inner menu/backend completeness differs')

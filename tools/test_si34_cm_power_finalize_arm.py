@@ -295,7 +295,7 @@ def execute(a,module,case,followup=None):
   (a.output/(case+'.finalizer-before-followup.json')).write_text(json.dumps(report,indent=2)+'\n')
   report['component_followup']=followup(u,m,s,dict(original_SP=old_sp,VIC_fixture=vic_fixture,
    capture_state=state,registers=vic_registers))
- del u;gc.collect();return report
+ u = None;gc.collect();return report
 
 def main():
  p=argparse.ArgumentParser(description=__doc__)

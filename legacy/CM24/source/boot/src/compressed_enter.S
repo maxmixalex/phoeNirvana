@@ -25,15 +25,28 @@ pn_compressed_enter:
     orr r0, r9, #0xc0
     msr cpsr_c, r0
     STAGE_NOTE PN_STAGE_ENTER_MASKED
+#ifdef PN_LAUNCH_CM31_SERVICE
+    /* The last original power/filter/calibration state is read atomically
+     * before quiesce changes any device. Failure returns on the original
+     * stack with the caller's exact CPSR; no GPIO/ADC write is performed. */
+    push {r1,r2}
+    ldr r0, [r10,#20]
+    bl pncm31_launcher_capture
+    pop {r1,r2}
+    cmp r0, #0
+    bne .Lreturn
+#endif
     /* r1 is the caller-owned diagnostic record in validated scratch memory. */
     mov r0, r1
+    ldr r1, [r10,#16] /* validated handoff.model */
     bl pn_quiesce
     cmp r0, #0
     bne .Lreturn
     /* r9 is the sixth handoff field only after quiesce has succeeded. */
     ldmia r10, {r4-r9}
     /* Retire the old stack into the now-unused validation scratch BEFORE
-     * touching SRAM. r9 is scratch+8192; context and diagnostics are above it.
+     * touching SRAM. r9 is scratch+8192; the context is above it. Diagnostics
+     * are now dead and may occupy the retired prefix in the CM service build.
      * Existing normal launches include word-aligned, non-8-byte-aligned tops.
      * Align SP down inside the retired block (at least 8188 bytes remain),
      * without changing the context source in r9. All six handoff fields are

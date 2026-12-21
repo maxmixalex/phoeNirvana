@@ -19,17 +19,30 @@ pn_ecc_register_loop:
     mov r4,#0
     mov r5,#0
     mov r6,#0
-.Lbyte:
-    ldrb r3,[r0,r2]
+    /* Pair i and i+1 with even i. Their high seven row bits match,
+     * so only unequal parity contributes i. The low bit is the XOR
+     * of all odd-position parities, accumulated separately in r6.
+     * Keep byte reads in the same order, including unaligned buffers. */
+.Lpair:
+    ldrb r7,[r0],#1
+    ldrb r7,[r1,r7]
+    ldrb r3,[r0],#1
     ldrb r3,[r1,r3]
-    eor r4,r4,r3
-    tst r3,#0x40
+    eor r6,r6,r3
+    eor r7,r7,r3
+    tst r7,#0x40
     eorne r5,r5,r2
-    mvnne r7,r2
-    eorne r6,r6,r7
-    add r2,r2,#1
+    eor r4,r4,r7
+    add r2,r2,#2
     cmp r2,#256
-    bne .Lbyte
+    bne .Lpair
+    tst r6,#0x40
+    eorne r5,r5,#1
+    /* XOR of complemented row numbers is the same XOR with
+     * 0xff toggled once per selected byte. */
+    tst r4,#0x40
+    moveq r6,r5
+    mvnne r6,r5
     and r4,r4,#0x3f
     strb r4,[fp,#-17]
     strb r5,[fp,#-15]

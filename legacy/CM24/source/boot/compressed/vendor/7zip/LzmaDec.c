@@ -56,6 +56,62 @@
   i -= 0x40; }
 #endif
 
+/* phoeNirvana: ARM-state fast path for the PNCZ linear, 16-bit model.
+ * Use carry from code >= bound both to append the next symbol bit and
+ * to choose the SDK's UPDATE_0/UPDATE_1. The bound register becomes the
+ * new range. Only the slow normalization branch consumes an input byte.
+ * Keep the checked SDK tail, dictionary bounds and final marker handling.
+ * Explicit early clobbers protect the base and ARMv5 MUL operands. */
+#if defined(PN_LZMA_LINEAR) && defined(__arm__) && !defined(__thumb__) && !defined(Z7_LZMA_PROB32)
+#define PN_LINEAR_ARM
+/* Keep the normal range path contiguous on ARM926. A byte refill is
+ * relatively infrequent, so put each refill in the same function's cold
+ * assembler subsection. Every branch returns before the current bit is
+ * consumed. The checked SDK lookahead continues to use NORMALIZE_CHECK. */
+#define PN_REFILL \
+   "blo .Lpn_refill%=\n" \
+   ".Lpn_resumed%=:\n" \
+   ".subsection 1\n" \
+   ".Lpn_refill%=:\n" \
+   "ldrb %[c],[%[buf]],#1\n" \
+   "mov %[range],%[range],lsl #8\n" \
+   "orr %[code],%[c],%[code],lsl #8\n" \
+   "b .Lpn_resumed%=\n" \
+   ".previous\n"
+#undef NORMALIZE
+#define NORMALIZE do { \
+  UInt32 c; \
+  __asm__ ( \
+    "cmp %[range],#0x1000000\n" \
+    PN_REFILL \
+    : [range] "+&r"(range), [code] "+&r"(code), [buf] "+&r"(buf), \
+      [c] "=&r"(c) : : "cc","memory"); \
+} while (0);
+#undef TREE_GET_BIT
+#define TREE_GET_BIT(probs, i) do { \
+  UInt32 addr, pv, c, b; \
+  __asm__ ( \
+   "add %[addr],%[base],%[sym],lsl #1\n" \
+   "cmp %[range],#0x1000000\n" \
+   "ldrh %[pv],[%[addr]]\n" \
+   PN_REFILL \
+   "mov %[c],%[range],lsr #11\n" \
+   "mul %[b],%[c],%[pv]\n" \
+   "rsb %[c],%[pv],#2048\n" \
+   "cmp %[code],%[b]\n" \
+   "adc %[sym],%[sym],%[sym]\n" \
+   "subhs %[code],%[code],%[b]\n" \
+   "subhs %[b],%[range],%[b]\n" \
+   "addlo %[pv],%[pv],%[c],lsr #5\n" \
+   "subhs %[pv],%[pv],%[pv],lsr #5\n" \
+   "strh %[pv],[%[addr]]" \
+   : [range] "+&r"(range),[code] "+&r"(code),[buf] "+&r"(buf),[sym] "+&r"(i), \
+     [addr] "=&r"(addr),[pv] "=&r"(pv),[c] "=&r"(c),[b] "=&r"(b) \
+   : [base] "r"(probs) : "cc","memory"); \
+  range = b; \
+} while(0);
+#endif
+
 #define NORMAL_LITER_DEC TREE_GET_BIT(prob, symbol)
 #define MATCHED_LITER_DEC \
   matchByte += matchByte; \
@@ -236,15 +292,27 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
   CLzmaProb *probs = GET_PROBS;
   unsigned state = (unsigned)p->state;
   UInt32 rep0 = p->reps[0], rep1 = p->reps[1], rep2 = p->reps[2], rep3 = p->reps[3];
+  #ifdef PN_LZMA_LINEAR
+  /* phoeNirvana PNCZ uses a single contiguous, never recycled output
+     dictionary and lc/lp/pb = 3/0/2. Check these invariants at each real
+     decode entry before sharing the output and context cursors. The
+     distance limit still switches to the declared dictionary size. */
+  const unsigned pbMask = 3;
+  if (p->prop.pb != 2 || p->prop.lc != 3 || p->prop.lp != 0 ||
+      p->processedPos != p->dicPos || limit > p->dicBufSize)
+    return SZ_ERROR_DATA;
+  #else
   unsigned pbMask = ((unsigned)1 << (p->prop.pb)) - 1;
   unsigned lc = p->prop.lc;
   unsigned lpMask = ((unsigned)0x100 << p->prop.lp) - ((unsigned)0x100 >> lc);
 
-  Byte *dic = p->dic;
-  SizeT dicBufSize = p->dicBufSize;
-  SizeT dicPos = p->dicPos;
-  
   UInt32 processedPos = p->processedPos;
+  #endif
+  Byte *dic = p->dic;
+  #ifndef PN_LZMA_LINEAR
+  SizeT dicBufSize = p->dicBufSize;
+  #endif
+  SizeT dicPos = p->dicPos;
   UInt32 checkDicSize = p->checkDicSize;
   unsigned len = 0;
 
@@ -257,18 +325,73 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
     CLzmaProb *prob;
     UInt32 bound;
     unsigned ttt;
+    #ifdef PN_LZMA_LINEAR
+    const UInt32 processedPos = (UInt32)dicPos;
+    #endif
     unsigned posState = CALC_POS_STATE(processedPos, pbMask);
 
+    #ifdef PN_LINEAR_ARM
+    /* IsMatch is a negative offset from probs_1664. Scale the position
+     * and state in ADD, then subtract the constant 16-bit model offset. */
+    __asm__("add %0,%1,%2,lsl #1\n"
+            "sub %0,%0,%3"
+            : "=&r"(prob) : "r"(probs), "r"(COMBINED_PS_STATE), "I"(-IsMatch * 2));
+    #else
     prob = probs + IsMatch + COMBINED_PS_STATE;
+    #endif
     IF_BIT_0(prob)
     {
       unsigned symbol;
       UPDATE_0(prob)
       prob = probs + Literal;
+      #ifdef PN_LZMA_LINEAR
+      /* lc=3 selects one of eight 0x300-entry literal contexts. */
+      if (dicPos != 0)
+        prob += ((UInt32)(dic[dicPos - 1] >> 5) * 3u) << 8;
+      #else
       if (processedPos != 0 || checkDicSize != 0)
         prob += (UInt32)3 * ((((processedPos << 8) + dic[(dicPos == 0 ? dicBufSize : dicPos) - 1]) & lpMask) << lc);
       processedPos++;
+      #endif
 
+      #ifdef PN_LINEAR_ARM
+      /* A matched literal uses the extra contexts only while every decoded
+       * bit agrees with the history byte. At the first difference, finish
+       * in the matching suffix of the ordinary eight-bit tree. */
+      symbol = 1;
+      if (state >= kNumLitStates)
+      {
+        if (rep0 > dicPos || !rep0) return SZ_ERROR_DATA;
+        unsigned matchByte = dic[dicPos - rep0];
+        state -= (state < 10) ? 3 : 6;
+#define PN_MATCH_BIT(k, lab) { \
+          const unsigned bit = (matchByte >> (k)) & 1; \
+          TREE_GET_BIT(prob + 0x100 + (bit << 8), symbol) \
+          if ((symbol & 1) != bit) goto lab; \
+        }
+        PN_MATCH_BIT(7, plain7)
+        PN_MATCH_BIT(6, plain6)
+        PN_MATCH_BIT(5, plain5)
+        PN_MATCH_BIT(4, plain4)
+        PN_MATCH_BIT(3, plain3)
+        PN_MATCH_BIT(2, plain2)
+        PN_MATCH_BIT(1, plain1)
+        TREE_GET_BIT(prob + 0x100 + ((matchByte & 1) << 8), symbol)
+#undef PN_MATCH_BIT
+      }
+      else
+      {
+        state -= (state < 4) ? state : 3;
+        NORMAL_LITER_DEC
+        plain7: NORMAL_LITER_DEC
+        plain6: NORMAL_LITER_DEC
+        plain5: NORMAL_LITER_DEC
+        plain4: NORMAL_LITER_DEC
+        plain3: NORMAL_LITER_DEC
+        plain2: NORMAL_LITER_DEC
+        plain1: NORMAL_LITER_DEC
+      }
+      #else
       if (state < kNumLitStates)
       {
         state -= (state < 4) ? state : 3;
@@ -288,7 +411,12 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
       }
       else
       {
+        #ifdef PN_LZMA_LINEAR
+        if (rep0 > dicPos || !rep0) return SZ_ERROR_DATA;
+        unsigned matchByte = dic[dicPos - rep0];
+        #else
         unsigned matchByte = dic[dicPos - rep0 + (dicPos < rep0 ? dicBufSize : 0)];
+        #endif
         unsigned offs = 0x100;
         state -= (state < 10) ? 3 : 6;
         symbol = 1;
@@ -316,6 +444,7 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
         #endif
       }
 
+      #endif
       dic[dicPos++] = (Byte)symbol;
       continue;
     }
@@ -347,9 +476,16 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
             // so we don't need the following check:
             // if (dicPos == limit) { state = state < kNumLitStates ? 9 : 11; len = 1; break; }
             
+            #ifdef PN_LZMA_LINEAR
+            if (rep0 > dicPos || !rep0) return SZ_ERROR_DATA;
+            dic[dicPos] = dic[dicPos - rep0];
+            #else
             dic[dicPos] = dic[dicPos - rep0 + (dicPos < rep0 ? dicBufSize : 0)];
+            #endif
             dicPos++;
+            #ifndef PN_LZMA_LINEAR
             processedPos++;
+            #endif
             state = state < kNumLitStates ? 9 : 11;
             continue;
           }
@@ -490,11 +626,43 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
           else
           {
             numDirectBits -= kNumAlignBits;
+            #ifdef PN_LINEAR_ARM
+            /* A direct distance bit halves range exactly once. After
+             * NORMALIZE, 1..8 successive halves can be consumed before
+             * the next refill. Enter the last n of eight fixed-width
+             * ARM steps, bounded by both the leading bit and the count.
+             * No speculative reads past the end of the coded distance. */
+            do
+            {
+              UInt32 n, skip;
+              NORMALIZE
+              __asm__(
+                "clz %[n],%[range]\n"
+                "and %[n],%[n],#7\n"
+                "rsb %[n],%[n],#8\n"
+                "cmp %[n],%[count]\n"
+                "movhi %[n],%[count]\n"
+                "rsb %[skip],%[n],#8\n"
+                "sub %[count],%[count],%[n]\n"
+                "add pc,pc,%[skip],lsl #4\n"
+                "nop\n"
+                ".rept 8\n"
+                "mov %[range],%[range],lsr #1\n"
+                "cmp %[code],%[range]\n"
+                "adc %[dist],%[dist],%[dist]\n"
+                "subhs %[code],%[code],%[range]\n"
+                ".endr"
+                : [range] "+&r"(range), [code] "+&r"(code),
+                  [dist] "+&r"(distance), [count] "+&r"(numDirectBits),
+                  [skip] "=&r"(skip), [n] "=&r"(n) : : "cc");
+            }
+            while (numDirectBits);
+            #else
             do
             {
               NORMALIZE
               range >>= 1;
-              
+              #ifndef PN_LZMA_LINEAR
               {
                 UInt32 t;
                 code -= range;
@@ -502,16 +670,17 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
                 distance = (distance << 1) + (t + 1);
                 code += range & t;
               }
-              /*
+              #else
               distance <<= 1;
               if (code >= range)
               {
                 code -= range;
                 distance |= 1;
               }
-              */
+              #endif
             }
             while (--numDirectBits);
+            #endif
             prob = probs + Align;
             distance <<= kNumAlignBits;
             {
@@ -564,6 +733,84 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
         }
         
         curLen = ((rem < len) ? (unsigned)rem : len);
+        #ifdef PN_LZMA_LINEAR
+        if (rep0 > dicPos || !rep0) return SZ_ERROR_DATA;
+        len -= curLen;
+        pos = dicPos - rep0;
+        #ifdef PN_LINEAR_ARM
+        /* Matches can overlap. In the word loop rep0 is a nonzero
+         * multiple of four: every LDR sees four bytes already produced,
+         * even at distance four. Short unaligned runs and chunk tails
+         * retain strict byte order. Both cursors end at or before limit. */
+        {
+          Byte *dst = dic + dicPos;
+          const Byte *src = dic + pos;
+          UInt32 n = curLen, tmp;
+          __asm__ volatile(
+              "cmp %[n],#4\n"
+              "blo 4f\n"
+              "tst %[dist],#3\n"
+              "bne 3f\n"
+              "tst %[dst],#1\n"
+              "ldrneb %[t],[%[src]],#1\n"
+              "strneb %[t],[%[dst]],#1\n"
+              "subne %[n],%[n],#1\n"
+              "tst %[dst],#2\n"
+              "ldrneh %[t],[%[src]],#2\n"
+              "strneh %[t],[%[dst]],#2\n"
+              "subne %[n],%[n],#2\n"
+              "subs %[n],%[n],#4\n"
+              "blo 2f\n"
+              "1: ldr %[t],[%[src]],#4\n"
+              "str %[t],[%[dst]],#4\n"
+              "subs %[n],%[n],#4\n"
+              "bhs 1b\n"
+              "2: adds %[n],%[n],#4\n"
+              "beq 5f\n"
+              "b 4f\n"
+              "3: cmp %[dist],#1\n"
+              "bne 4f\n"
+              "ldrb %[t],[%[src]]\n"
+              "orr %[t],%[t],%[t],lsl #8\n"
+              "orr %[t],%[t],%[t],lsl #16\n"
+              "1: tst %[dst],#3\n"
+              "strneb %[t],[%[dst]],#1\n"
+              "subne %[n],%[n],#1\n"
+              "bne 1b\n"
+              "subs %[n],%[n],#4\n"
+              "blo 2f\n"
+              "1: str %[t],[%[dst]],#4\n"
+              "subs %[n],%[n],#4\n"
+              "bhs 1b\n"
+              "2: adds %[n],%[n],#4\n"
+              "beq 5f\n"
+              "1: strb %[t],[%[dst]],#1\n"
+              "subs %[n],%[n],#1\n"
+              "bne 1b\n"
+              "b 5f\n"
+              "4: ldrb %[t],[%[src]],#1\n"
+              "strb %[t],[%[dst]],#1\n"
+              "subs %[n],%[n],#1\n"
+              "bne 4b\n"
+              "5:\n"
+              : [dst] "+&r"(dst), [src] "+&r"(src), [n] "+&r"(n), [t] "=&r"(tmp)
+              : [dist] "r"(rep0) : "cc", "memory");
+        }
+        #else
+        /* Long fills are common in the zero regions of a RAM image.
+         * Other matches may overlap: read each newly produced byte in
+         * order, even when the requested run crosses a chunk boundary. */
+        if (rep0 == 1 && curLen >= 16)
+          memset(dic + dicPos, dic[pos], curLen);
+        else
+        {
+          SizeT i = 0;
+          do { dic[dicPos + i] = dic[pos + i]; }
+          while (++i != curLen);
+        }
+        #endif
+        dicPos += curLen;
+        #else
         pos = dicPos - rep0 + (dicPos < rep0 ? dicBufSize : 0);
 
         processedPos += (UInt32)curLen;
@@ -589,6 +836,7 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
           }
           while (--curLen != 0);
         }
+        #endif
       }
     }
   }
@@ -601,7 +849,11 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
   p->code = code;
   p->remainLen = (UInt32)len; // & (kMatchSpecLen_Error_Data - 1); // we can write real length for error matches too.
   p->dicPos = dicPos;
+  #ifdef PN_LZMA_LINEAR
+  p->processedPos = (UInt32)dicPos;
+  #else
   p->processedPos = processedPos;
+  #endif
   p->reps[0] = rep0;
   p->reps[1] = rep1;
   p->reps[2] = rep2;

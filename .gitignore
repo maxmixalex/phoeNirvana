@@ -27,3 +27,7 @@ out/
 private-inputs/
 private-overlay/
 phoe-harness
+
+.mypy_cache/
+.ruff_cache/
+.venv/

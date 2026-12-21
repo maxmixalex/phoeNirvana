@@ -3,7 +3,7 @@ TOOLCHAIN ?= $(ROOT)/boot/deps/toolchain/usr/bin/arm-none-eabi-
 CC := $(TOOLCHAIN)gcc
 OUT ?= $(ROOT)/boot/build/compressed
 FLAGS := -std=c11 -Os -mcpu=arm926ej-s -marm -ffreestanding -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -ffunction-sections -fdata-sections -fstack-usage -DZ7_SFX -Wall -Wextra -I. -Ifreestanding -Ivendor/7zip
-FLAGS += $(STAGE_FLAGS) -DPN_COMPRESSED_FAST_MEMORY -DPN_COMPRESSED_FAST_CRC
+FLAGS += $(STAGE_FLAGS) -DPN_LZMA_LINEAR -DPN_COMPRESSED_FAST_MEMORY -DPN_COMPRESSED_FAST_CRC
 DEPFLAGS := -MMD -MP
 OBJECTS := $(OUT)/pn_compressed.o $(OUT)/crc32.o $(OUT)/memory.o $(OUT)/LzmaDec.o $(OUT)/pn_sha256_armv5.o $(OUT)/sha256-armv4.o
 ifneq ($(strip $(STAGE_FLAGS)),)

@@ -1,0 +1,11 @@
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-memset-usage,
+  bugprone-undefined-memory-manipulation,
+  performance-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(boot/include|boot/compressed|src/boot_hash)/.*'
+FormatStyle: file

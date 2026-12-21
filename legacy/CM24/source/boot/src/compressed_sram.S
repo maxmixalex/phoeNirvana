@@ -172,3 +172,41 @@ pn_compressed_final_begin:
 pn_compressed_final_end:
 .size pn_compressed_final_begin, .-pn_compressed_final_begin
 .section .note.GNU-stack,"",%progbits
+
+#if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+/* DDI0198D sections 3.6 and 4. All VAs retain their original PA.
+ * IRQ/FIQ excluded by the SRAM entry. No DACR domain manager access.
+ * The first four argument registers pass directly to the decoder.
+ * No stack access between the last clean and disabling translation. */
+.section .text.pn_cm_decode_cached,"ax",%progbits
+.global pn_cm_decode_cached
+.type pn_cm_decode_cached,%function
+pn_cm_decode_cached:
+    push {r4-r8,lr}
+    mrc p15,0,r4,c1,c0,0
+    mrc p15,0,r5,c2,c0,0
+    mrc p15,0,r6,c3,c0,0
+    mov r7,#0
+    mcr p15,0,r7,c7,c10,4
+    mcr p15,0,r7,c7,c6,0
+    ldr r8,=0x11840000
+    mcr p15,0,r8,c2,c0,0
+    mov r8,#1
+    mcr p15,0,r8,c3,c0,0
+    mcr p15,0,r7,c8,c7,0
+    orr r8,r4,#5
+    mcr p15,0,r8,c1,c0,0
+    b 1f
+1:  bl pncp_decode
+2:  mrc p15,0,pc,c7,c14,3
+    bne 2b
+    mcr p15,0,r7,c7,c10,4
+    mcr p15,0,r4,c1,c0,0
+    b 3f
+3:  mcr p15,0,r5,c2,c0,0
+    mcr p15,0,r6,c3,c0,0
+    mcr p15,0,r7,c8,c7,0
+    pop {r4-r8,pc}
+.size pn_cm_decode_cached,.-pn_cm_decode_cached
+.ltorg
+#endif

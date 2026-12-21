@@ -96,3 +96,7 @@ No source history, firmware, generated font/header, runtime package, disk,
 snapshot, screenshot, user document, credential or private locator is included
 in this increment. Its code and documentation are not an installation release
 or a new qualification result.
+
+## W22
+
+The public increment omits the original-image instruction checks used to bind the guest layout and suppress InstallOS. The paired service handoff, device firmware, installer inputs, media, traces and test packages remain private. The standalone decoder and Lua fixture use generated inputs. The earlier counts and source manifest remain historical.

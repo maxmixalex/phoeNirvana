@@ -134,7 +134,7 @@ def probe(build,raw):
             private_RAM_prologue_restorations=changes,entry_visits=visits,
             allocator_request_bytes=allocations,expected_unmapped=expected,
             call_assertion=caught,machine=m.report()))
-        del m;gc.collect()
+        m = None;gc.collect()
     return dict(expected_boundaries_observed=all(r['expected_boundary_observed'] for r in results),
         cases=results,physical_backend_passed=False,NTM_initialization_completed=False,
         MMIO_mapped=False,NAND_file_opened=False,host_heap=False,host_file=False,

@@ -1,4 +1,6 @@
-# CM-C CAS qualification status
+# Historical qualification records
+
+These entries record their own revisions. See [W22](development/W22.md) for current results.
 
 ## R10 source continuation — 2026-12-13
 

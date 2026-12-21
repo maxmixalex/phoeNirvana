@@ -9,6 +9,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install source check tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/quality"
+          "$RUNNER_TEMP/quality/bin/python" -m pip install -r requirements-quality.txt
+          echo "$RUNNER_TEMP/quality/bin" >> "$GITHUB_PATH"
+      - name: Python and C static checks
+        run: python3 build.py static-check
       - name: Synthetic host and C component tests
         run: python3 build.py check
       - name: Compile interpreter model

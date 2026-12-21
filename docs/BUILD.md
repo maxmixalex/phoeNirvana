@@ -1,5 +1,7 @@
 # Public source build and checks
 
+Current CI and standalone ARM checks are in [development/quality.md](development/quality.md). The notes below describe optional components.
+
 The optional Save cut-admission wrapper has 21 synthetic refusal and identity
 tests. They need the separately provisioned `pyelftools` package in addition
 to Python; they execute no model, original code or guest:

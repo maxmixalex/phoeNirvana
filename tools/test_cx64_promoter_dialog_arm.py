@@ -52,7 +52,7 @@ def verify(build_path):
    assert u.reg_read(UC_ARM_REG_PC)==0x40000000 and u.reg_read(UC_ARM_REG_R0)==result&0xffffffff
    assert len(dialog)==1 and mask==7 and calls.count('pn_control_irqs')==2
    cases.append({'path':label,'load_address':hex(base),'result':result,'SDK_calls':calls,'dialog':dialog[0],'original_interrupt_mask_restored':True})
-   u.hook_del(handle);del u
+   u.hook_del(handle);u = None
  return {'schema':'cx64-promoter-dialog-ARM-boundary/1','result':'pass','build':pin(build_path),'tester':pin(Path(__file__)),'cases':cases,'original_OS_executed':False,'NAND_or_guest_files_touched':False,'filesystem_semantics_qualified_by_this_test':False,'instruction_boundary':'Actual compiled ARM pn_main/message; malloc/free/promotion and public SDK calls intercepted at their entry boundaries.'}
 if __name__=='__main__':
  ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--build',type=Path,required=True);ap.add_argument('--output',type=Path,required=True);a=ap.parse_args();r=verify(a.build)

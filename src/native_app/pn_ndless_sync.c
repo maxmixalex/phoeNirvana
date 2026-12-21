@@ -14,6 +14,28 @@ static int path(char out[256],const char*dir,const char*name){
 }
 static int stream(const struct pnnd_sync_api*a,void*owner,uint8_t*buf,
                   const struct pnsv_fingerprint*expected,int32_t fd){
+#ifdef PNND_EMBEDDED_ADDRESS
+    /* The paired provider verifies the original file in bounded spans.
+     * A copy is needed only on install or repair. Read the paired image
+     * instead of re-opening the host. The staged file is independently
+     * read back and checked before publication. */
+    uint32_t got=0;
+    for(uint32_t at=0;at<expected->bytes;){
+        int rc=a->poll(owner);if(rc)return rc;
+        if(fd<0){
+            rc=a->read(owner,at,buf,0,&got);if(rc)return rc;
+            at+=PNND_VERIFY_SPAN;
+            if(at>=expected->bytes&&
+               (got!=32||!same(buf,expected->sha256,32)))return PNNEST_CONFLICT;
+        }else{
+            uint32_t n=expected->bytes-at;if(n>4096)n=4096;
+            const uint8_t *p=(const uint8_t *)(uintptr_t)PNND_EMBEDDED_ADDRESS;
+            if(a->files->write(fd,p+at,n)!=(int32_t)n||a->lease(owner))return PNNEST_IO;
+            at+=n;
+        }
+    }
+    return 0;
+#else
     struct sha hash;uint8_t digest[32];uint32_t done=0,got=0;start(&hash);int rc=0;
     while(!rc&&done<expected->bytes){
         rc=a->poll(owner);if(rc)break;rc=a->lease(owner);if(rc)break;
@@ -30,6 +52,7 @@ static int stream(const struct pnnd_sync_api*a,void*owner,uint8_t*buf,
     if(rc)return rc;
     finish(&hash,digest);
     return same(digest,expected->sha256,32)?0:PNNEST_CONFLICT;
+#endif
 }
 int pnnd_sync_resource(const struct pnnd_sync_api*a,void*owner,const char*dir,uint8_t*buf,
                        const struct pnsv_fingerprint*expected){

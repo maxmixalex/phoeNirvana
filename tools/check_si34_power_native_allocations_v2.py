@@ -162,7 +162,7 @@ def main():
             finally:
                 for handle in handles: machine.hook_del(handle)
                 for address, size in reversed(regions): machine.mem_unmap(address, size)
-                del machine
+                machine = None
     require(inputs == [pin(row['path']) for row in inputs] and pin(image_pin['path']) == image_pin,
             'original input changed')
     report = dict(schema='si34-pn0306-native-SDK-allocation-component/2', passed=True,

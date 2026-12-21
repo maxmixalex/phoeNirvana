@@ -265,7 +265,7 @@ def execute(run_path, runtime_path, candidate_path, memory_path):
         for hook in hooks:
             m.hook_del(hook)
         hooks.clear()
-        del m
+        m = None
         gc.collect()
     report['hooks_explicitly_deleted_and_Uc_collected'] = True
     report['peak_RSS_KiB'] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

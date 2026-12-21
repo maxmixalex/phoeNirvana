@@ -19,6 +19,14 @@ _Static_assert(PN_NEST_AUTHORITY_EPOCH!=0,"Nest authority needs matched epoch");
 _Static_assert(PN_NEST_RETAINED_ADDRESS==PNNEST_RETAINED_ADDRESS&&
                PN_NEST_RETAINED_BYTES==sizeof(struct pnnest_retained),"retained Nest target ABI");
 #endif
+
+#ifdef PN_LAUNCH_CM31_SERVICE
+#include "cm31_service_handoff.h"
+#include "pn_cm31_service_handoff.generated.h"
+_Static_assert(PN_BOOT_CONTEXT_BYTES==PNCM31_CONTEXT_BYTES&&
+    PN_BOOT_CONTEXT_SRAM+PNCM31_HANDOFF_OFFSET==PN_CM31_SERVICE_HANDOFF_SRAM,
+    "CM original power state source differs");
+#endif
 #include "pn_compressed.h"
 #include "pn_watchdog_reset.h"
 #include "pn_stage_record.h"
@@ -36,6 +44,19 @@ _Static_assert(PN_PLATFORM_IDENTITY_BYTES == PN_CM_POWER_IDENTITY_BYTES,
                "power identity record size differs");
 #endif
 
+#if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+#include "pn_boot_display_handoff.h"
+/* After memmove the old OS has no remaining DRAM clients. A transient
+ * 16 KiB first-level table fits between the live decoder LCD and input.
+ * Section 118 contains the display, this table, and the boot handoff.
+ * It must never be buffered/cached. All I/O is identity mapped NCNB. */
+#define CM_DECODE_TABLE 0x11840000u
+_Static_assert(PNCP_OUTPUT_END == 0x11800000u &&
+    PNDA_DECODER_FRAME + PNDA_FRAME_BYTES <= CM_DECODE_TABLE &&
+    CM_DECODE_TABLE + 16384u <= PNCP_INPUT_BASE &&
+    (CM_DECODE_TABLE & 16383u)==0, "temporary L1 overlap");
+extern int pn_cm_decode_cached(const void *,uint32_t,void *,uint32_t);
+#endif
 extern int pn_runtime_bind(void);
 #if defined(PN_CAPACITY_BIND)
 extern int pn_capacity_bind_runtime(void);
@@ -87,7 +108,11 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
     }
     pn_stage_note(PN_STAGE_BOOT_API_VALID, api, 8);
     pn_stage_note(PN_STAGE_INPUT_COPY_BEGIN, source, bytes);
-    memmove((void *)PNCP_INPUT_BASE, (const void *)(uintptr_t)source, bytes);
+#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+    if (model == 2u) pnda_move_input(source, bytes);
+    else
+#endif
+        memmove((void *)PNCP_INPUT_BASE, (const void *)(uintptr_t)source, bytes);
     pn_stage_note(PN_STAGE_INPUT_COPIED, PNCP_INPUT_BASE, bytes);
     const uint32_t *header = (const uint32_t *)PNCP_INPUT_BASE;
     if (header[27] != model) {
@@ -99,8 +124,22 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
 #ifdef PN_DECODE_ANIMATION
     if(model==2u)(void)pnda_begin();
 #endif
-    int result = pncp_decode((const void *)PNCP_INPUT_BASE, bytes,
-                            (void *)PNCP_OUTPUT_BASE, PNCP_OUTPUT_END - PNCP_OUTPUT_BASE);
+    int result;
+#if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+    if (model == 2u) {
+        volatile uint32_t *table=(volatile uint32_t *)CM_DECODE_TABLE;
+        for(uint32_t i=0;i<4096u;i++) table[i]=0;
+        for(uint32_t i=0x100u;i<0x120u;i++)
+            table[i]=(i<<20)|(i==0x118u ? 0x412u : 0x41eu);
+        table[0xa40]=0xa400041eu; /* SRAM code, stack, decoder workspace */
+        table[0x900]=0x90000412u; /* timers, retained record, watchdog */
+        table[0xc00]=0xc0000412u; /* CLCD */
+        result=pn_cm_decode_cached((const void *)PNCP_INPUT_BASE, bytes,
+                    (void *)PNCP_OUTPUT_BASE, PNCP_OUTPUT_END - PNCP_OUTPUT_BASE);
+    } else
+#endif
+        result=pncp_decode((const void *)PNCP_INPUT_BASE, bytes,
+                    (void *)PNCP_OUTPUT_BASE, PNCP_OUTPUT_END - PNCP_OUTPUT_BASE);
     status[5] = (uint32_t)result;
     if (result) {
         status[1] = 0xe003u;
@@ -136,6 +175,19 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
         reset_original(entry_control);
     }
 #endif
+#ifdef PN_LAUNCH_CM31_SERVICE
+    /* Verified native pages take ownership of the actual original snapshot
+     * before pnda_handoff can reuse any temporary context. A failed identity
+     * or snapshot check cannot continue into the new OS. */
+    int cm31_captured=((int (*)(const struct pn_platform_identity *,uint32_t,uint32_t))
+        (uintptr_t)PN_CM31_SERVICE_CAPTURE_ADDRESS)(
+        (const struct pn_platform_identity *)(uintptr_t)PN_CM_POWER_IDENTITY_SRAM,
+        PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1);
+    if(cm31_captured!=1){
+        pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING,PNCM31_HANDOFF_MAGIC,(uint32_t)cm31_captured);
+        reset_original(entry_control);
+    }
+#endif
 #ifdef PN_DECODE_ANIMATION
     if(!pnda_handoff()) {
         pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING,0x41444e50u,1u);
@@ -154,14 +206,14 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
      * pins this zero-initialized private symbol's exact physical translation.
      * Install roots before any guest instruction, never from a later request. */
     if(pnnest_handoff_install_authority((const struct pnnest_handoff *)(PN_BOOT_CONTEXT_SRAM+PN_NEST_CONTEXT_OFFSET),
-        PN_BOOT_CONTEXT_BYTES,0x102dc6b0u,(void *)PN_NEST_AUTHORITY_PHYSICAL,
+        PN_NEST_CONTEXT_OFFSET+PN_NEST_CONTEXT_BYTES,0x102dc6b0u,(void *)PN_NEST_AUTHORITY_PHYSICAL,
         PN_NEST_AUTHORITY_BYTES,PN_NEST_AUTHORITY_EPOCH)) {
         pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING,PNNEST_HANDOFF_MAGIC,2u);
         reset_original(entry_control);
     }
     if(pnnest_retained_install((struct pnnest_retained *)PN_NEST_RETAINED_ADDRESS,
         PN_NEST_RETAINED_BYTES,(const struct pnnest_handoff *)(PN_BOOT_CONTEXT_SRAM+PN_NEST_CONTEXT_OFFSET),
-        PN_BOOT_CONTEXT_BYTES,0x102dc6b0u,PN_NEST_AUTHORITY_EPOCH)) {
+        PN_NEST_CONTEXT_OFFSET+PN_NEST_CONTEXT_BYTES,0x102dc6b0u,PN_NEST_AUTHORITY_EPOCH)) {
         pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING,PNNEST_RETAINED_MAGIC,3u);
         reset_original(entry_control);
     }
