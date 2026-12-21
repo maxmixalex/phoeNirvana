@@ -16,18 +16,24 @@ static int distinct(const void *a,uint32_t an,const void *b,uint32_t bn) {
 int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
     void *scratch,uint32_t scratch_bytes,const uint8_t identity[32],
     struct pnl_observation *observation) {
-    uint8_t *buffer=scratch;void *file;uint32_t remaining,got;
+    uint8_t *buffer=scratch;void *file;uint32_t got;
     int32_t result=PNL_ARGUMENT;struct pnst_identity parsed;
     if(!io||!io->open||!io->read||!io->error||!io->close||!identity||!observation||
        scratch_bytes<PNL_SCRATCH_BYTES||
-       !distinct(scratch,PNL_SCRATCH_BYTES,identity,32)||
-       !distinct(scratch,PNL_SCRATCH_BYTES,observation,sizeof(*observation))||
-       !distinct(scratch,PNL_SCRATCH_BYTES,io,sizeof(*io))||
+       !distinct(scratch,scratch_bytes,identity,32)||
+       !distinct(scratch,scratch_bytes,observation,sizeof(*observation))||
+       !distinct(scratch,scratch_bytes,io,sizeof(*io))||
        !distinct(observation,sizeof(*observation),identity,32)||
        !distinct(observation,sizeof(*observation),io,sizeof(*io))) return result;
     clear(observation,sizeof(*observation));
-    if(read32(identity+16)!=PNL_CONTAINER_SECTORS||
-       read32(identity+20)!=PNL_CONTAINER_BYTES||read32(identity+24)!=1||read32(identity+28))
+    uint32_t sectors=read32(identity+16);
+#ifdef PN_DISK_FAMILY
+    if(!sectors||sectors>32768u||sectors%8192u)goto finished;
+#else
+    if(sectors!=PNL_CONTAINER_SECTORS)goto finished;
+#endif
+    uint32_t bytes=22528u+2048u*sectors;
+    if(read32(identity+20)!=bytes||read32(identity+24)!=1||read32(identity+28))
         goto finished;
     file=io->open(owner,"/phoe-os.pnsc");
     if(!file) {result=PNL_OPEN;goto finished;}
@@ -37,17 +43,28 @@ int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
     if(got>PNST_SECTOR_BYTES) {result=PNL_READ;goto close;}
     observation->bytes_read+=got;
     if(got!=PNST_SECTOR_BYTES||io->error(owner,file)) {result=PNL_READ;goto close;}
-    if(pnst_validate_header(buffer,PNST_SECTOR_BYTES,PNL_CONTAINER_BYTES,
-                            identity,PNL_CONTAINER_SECTORS,&parsed)) {
+    if(pnst_validate_header(buffer,PNST_SECTOR_BYTES,bytes,
+                            identity,sectors,&parsed)) {
         result=PNL_HEADER;goto close;
     }
     observation->header_valid=1;
+#if defined(PN_PAIRED_DECODE) && PNL_CONTAINER_SECTORS == 8192u
+    /* Same open handle as the validated format-3 header. A read of the
+     * last expected byte followed by EOF detects both short and long files.
+     * Data and recovery records stay with the filesystem that owns them. */
+    extern int pn_fseek(void *,long,int);
+    if(pn_fseek(file,(long)(bytes-1u),0)) {result=PNL_READ;goto close;}
+    got=io->read(owner,file,buffer,1);
+    observation->read_calls++;
+    if(got!=1u||io->error(owner,file)) {result=PNL_READ;goto close;}
+    observation->bytes_read++;
+#else
     /* Header validation is complete and parsed owns its result. Reuse the
      * whole already-owned scratch area for the sequential readability scan;
      * no header pointer is retained and no file byte or final check is skipped. */
-    remaining=PNL_CONTAINER_BYTES-PNST_SECTOR_BYTES;
+    uint32_t remaining=bytes-PNST_SECTOR_BYTES;
     while(remaining) {
-        uint32_t n=remaining>PNL_SCRATCH_BYTES?PNL_SCRATCH_BYTES:remaining;
+        uint32_t n=remaining>scratch_bytes?scratch_bytes:remaining;
         got=io->read(owner,file,buffer,n);
         observation->read_calls++;
         if(got>n) {result=PNL_READ;goto close;}
@@ -55,6 +72,7 @@ int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
         if(got!=n) {result=PNL_READ;goto close;}
         remaining-=n;
     }
+#endif
     got=io->read(owner,file,buffer+PNST_SECTOR_BYTES,1);
     observation->read_calls++;
     if(got||io->error(owner,file)) {result=PNL_TRAILING;goto close;}
@@ -100,7 +118,7 @@ const char *pn_launcher_error(int result) {
     switch(result) {
     case PNL_ARGUMENT:return "Container identity or validation memory is invalid.";
     case PNL_OPEN:return "Cannot open existing /phoe-os.pnsc. No container was created.";
-    case PNL_READ:return "Existing container could not be completely read.";
+    case PNL_READ:return "Cannot read the virtual disk. Its file may be incomplete.";
     case PNL_HEADER:return "Container header, UUID, capacity or protocol does not match.";
     case PNL_TRAILING:return "Container length or final read status does not match.";
     case PNL_CLOSE:return "Container file close failed. No handoff attempted.";

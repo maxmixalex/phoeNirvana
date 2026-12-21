@@ -57,4 +57,8 @@ unsigned pnba_advance(uint32_t *last_tick, uint32_t *frame, uint32_t tick);
  * owns cache synchronization. Sequence is reduced to our 44-frame cycle. */
 void pnba_pulse(volatile uint16_t *, uint32_t stride, uint32_t format,
                 uint32_t sequence);
+#ifdef PN_BOOT_FONT_HEADER
+/* Owner has already verified the active screen and its bounds. */
+int pnba_caption(volatile uint16_t *pixels, uint32_t stride, uint32_t stage);
+#endif
 #endif

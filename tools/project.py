@@ -12,6 +12,7 @@ PYTHON = (
     "build.py",
     "tools/project.py",
     "tools/si34_state_writer.py",
+    "tools/si34_launcher_handoff/disk_family.py",
     "tools/cx64_raster.py",
     "tools/test_cx64_raster_arm.py",
 )
@@ -23,7 +24,13 @@ C = (
     f"{CODEC}/pn_compressed.c",
     "src/boot_hash/pn_sha256_armv5.c",
 )
-HEADERS = (f"{BOOT}/include/pn_platform_identity.h", f"{CODEC}/pn_compressed.h")
+FORMAT_ONLY = (
+    f"{BOOT}/include/pn_platform_identity.h",
+    f"{CODEC}/pn_compressed.h",
+    "src/launcher_v2/disk_setup.h",
+    "src/launcher_v2/disk_setup.c",
+    "tests/model/si34_disk_setup_shim.c",
+)
 FLAGS = (
     "-std=c11",
     "-Wall",
@@ -51,9 +58,30 @@ def check(task: str) -> None:
     elif task == "type-check":
         run("mypy", *PYTHON)
     elif task == "c-format-check":
-        run("clang-format", "--dry-run", "--Werror", *C, *HEADERS)
+        run("clang-format", "--dry-run", "--Werror", *C, *FORMAT_ONLY)
     elif task == "c-tidy":
         run("clang-tidy", "--quiet", *C, "--", *FLAGS)
+        with TemporaryDirectory() as folder:
+            # Shape-only declarations for analysis without any private inputs.
+            root = Path(folder)
+            (root / "expected_image.h").write_text(
+                "extern const unsigned char pn_expected_header[128];\n"
+            )
+            (root / "disk_family.h").write_text(
+                "#include <stdint.h>\n#define PN_BASE_BYTES 512u\n#define PN_SETUP_BYTES 10752u\n"
+                "extern const uint8_t pn_disk_id[4][32],pn_disk_hash[4][32];\n"
+                "extern const uint16_t pn_first[5];\n"
+                "extern const struct {uint16_t index,count;} pn_runs[];\n"
+            )
+            run(
+                "clang-tidy",
+                "--quiet",
+                "src/launcher_v2/disk_setup.c",
+                "--",
+                *FLAGS,
+                "-Isrc/nest",
+                f"-I{root}",
+            )
     elif task == "identity":
         with TemporaryDirectory() as folder:
             exe = str(Path(folder) / "identity")
@@ -61,7 +89,7 @@ def check(task: str) -> None:
             run(exe)
     elif task == "format":
         run("ruff", "format", *PYTHON)
-        run("clang-format", "-i", *C, *HEADERS)
+        run("clang-format", "-i", *C, *FORMAT_ONLY)
     elif task == "static-check":
         for name in CHECKS:
             check(name)

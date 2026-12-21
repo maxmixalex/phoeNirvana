@@ -1,6 +1,7 @@
 {
   "scope": "Synthetic host and C component tests; no proprietary images or historical evidence required",
   "modules": [
+    "test_disk_family",
     "test_si34_state_writer",
     "test_checkpoint",
     "test_recovery",

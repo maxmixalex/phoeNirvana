@@ -500,6 +500,26 @@ static int capture_display(struct pn_legacy_lcd_boot *display, uint32_t ram) {
 
 #ifdef PN_LAUNCH_ANIMATION
 #include "boot_animation.inc"
+#ifdef PN_DISK_FAMILY
+/* Borrow the stock LCD only between the last dialog and the end of setup.
+ * Release the backup before the large, contiguous PNCZ allocation. */
+static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done) {
+    struct pnla_host *a=ui->owner;
+    if(!phase){
+        a->payload=(uint32_t)ui->buffer;a->payload_bytes=ui->size;
+        a->backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
+        if(a->backup)pnla_begin(&a->state,ui->ops,a,a->backup,PNBA_WIDTH*PNBA_HEIGHT);
+        phase=1;
+    } else if(phase==3){
+        pnla_restore(&a->state);
+        if(a->backup)pn_free(a->backup);
+        a->backup=0;a->payload=0;a->payload_bytes=0;
+        return;
+    }
+    /* A private caption key, outside the stable 16-stage boot sequence. */
+    pnla_progress(&a->state,(phase<<16)|(ui->mib<<8)|(done>>20),0,0);
+}
+#endif
 #endif
 
 int pn_main(int argc, char **argv) {
@@ -550,6 +570,22 @@ int pn_main(int argc, char **argv) {
     struct pn_platform_identity *platform_identity =
         (struct pn_platform_identity *)(scratch + 8192 + PN_PLATFORM_IDENTITY_OFFSET);
     if (!manufacturing(host, scratch, display,platform_identity)) { error = "Manufacturing, memory, display or partition layout is outside this image's hardware profile."; goto out; }
+#ifdef PN_DISK_FAMILY
+    _Static_assert(0x310u+PN_BOOT_IDENTITY_BYTES==PN_DISK_SLOT &&
+                   PN_DISK_SLOT+2==PN_LCD_BOOT_OFFSET,"capacity handoff padding");
+    if(!sibling(path,argv[0],"payload.pncz.tns")) {error="Invalid launcher path.";goto out;}
+    animation.scratch=(uint32_t)scratch;
+    struct pn_disk_progress ui={.draw=setup_frame,.owner=&animation,.ops=&animation_ops};
+    int slot=pn_disk_select(path,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
+    if(slot<0){pn_free(scratch);return 0;}
+    scratch[8192+PN_DISK_SLOT]=(uint8_t)(slot+1);
+    scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~(slot+1);
+    const uint8_t *volume=pn_disk_id[slot];
+    uint32_t volume_bytes=rd32(volume+20);
+#else
+    const uint8_t *volume=pn_resource_sha;
+    uint32_t volume_bytes=PN_RESOURCE_BYTES;
+#endif
 #ifdef PN_LAUNCH_CM31_SERVICE
     /* The PRG is entered with IRQ/FIQ masked. The original Charge task
      * cannot run during payload I/O and hashing. Stop only the CM enable
@@ -617,7 +653,13 @@ int pn_main(int argc, char **argv) {
     if (pn_fread(payload+128,1,bytes-128,f)!=bytes-128) {error="Compressed image read was incomplete.";goto out;}
 #endif
     uint8_t extra;
-    if (pn_fread(&extra, 1, 1, f) != 0) { error = "Compressed image has unexpected trailing data."; goto out; }
+    if (pn_fread(&extra, 1, 1, f) != 0) {
+#ifdef PN_DISK_FAMILY
+        /* Installed W22 has no trailer. W23 skips the entire setup dictionary. */
+        if(!pn_disk_tail(f))
+#endif
+        {error="Unexpected payload length.";goto out;}
+    }
     /* fread returns zero on error as well as EOF. Refuse a failed final
      * read before using the payload or handing off the original volume. */
     if (pn_ferror(f)) { error = "Could not verify the end of payload.pncz.tns. Check the file in the original OS."; goto out; }
@@ -639,9 +681,9 @@ int pn_main(int argc, char **argv) {
         error = "Compressed image integrity check failed."; goto out;
     }
     journal_error = 4;
-    pn_stage_note(PN_STAGE_RESOURCE, PN_RESOURCE_BYTES, 0);
-    ANIMATION(PNLA_CONTAINER,0,PN_RESOURCE_BYTES);
-    int prepared = PN_PREPARE_RESOURCES(argv[0], scratch, PN_RESOURCE_BYTES, pn_resource_sha);
+    pn_stage_note(PN_STAGE_RESOURCE, volume_bytes, 0);
+    ANIMATION(PNLA_CONTAINER,0,volume_bytes);
+    int prepared = PN_PREPARE_RESOURCES(argv[0], scratch, volume_bytes, volume);
     if (prepared) { journal_detail = (uint32_t)prepared; error = pn_resource_error(prepared); goto out; }
 #ifdef PN_LAUNCH_NEST
     /* Ordinary stock filesystem ownership still applies here. Only after

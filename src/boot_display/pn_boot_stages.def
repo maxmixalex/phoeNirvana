@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT
  * Real synchronous boundaries, in execution order. No equal-duration promise.
- * The native owner retains the last line until it yields to the first OS UI.
+ * After the decoder's last stage the native owner follows the actual
+ * filesystem startup receipt. A short stage need not reach a panel refresh.
  */
+#ifndef PNBA_OMIT_PRE_NATIVE
 PN_BOOT_STAGE(LOAD_IMAGE, "Loading system image")
 PN_BOOT_STAGE(VERIFY_IMAGE, "Verifying system image")
 PN_BOOT_STAGE(VIRTUAL_DISK, "Checking virtual disk")
@@ -13,3 +15,9 @@ PN_BOOT_STAGE(DECOMPRESS, "Decompressing system")
 PN_BOOT_STAGE(VERIFY_OUTPUT, "Verifying system")
 PN_BOOT_STAGE(RUNTIME, "Preparing runtime")
 PN_BOOT_STAGE(START_SYSTEM, "Starting system")
+#endif
+PN_BOOT_STAGE(MOUNT_FILES, "Starting file system")
+PN_BOOT_STAGE(CHECK_SAVES, "Checking saved files")
+PN_BOOT_STAGE(DOCUMENTS, "Preparing documents")
+PN_BOOT_STAGE(NEST, "Checking Nest and Ndless")
+PN_BOOT_STAGE(HOME, "Starting user interface")

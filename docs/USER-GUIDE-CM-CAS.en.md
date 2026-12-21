@@ -1,29 +1,11 @@
-# W22 on CM-C CAS
+# phoeNirvana W23
 
-Use only the paired private package for a 32 MiB CM-C CAS with original OS 3.1.0.392, Ndless r914, guest 6.4.0.74 and a 16 MiB disk. Back up documents and game saves first. Charge the handheld before starting.
+Use the private package on a 32 MiB CM-C CAS with original OS 3.1.0.392 and Ndless r914. Charge first and back up important files. The guest is 6.4.0.74.
 
-## Update W21
+Copy Launcher.tns and payload.pncz.tns to My Documents → phoeNirvana on the original system. Disconnect USB and open Launcher. An existing W22 disk can keep its W22 payload. The full W23 payload is needed to create a new disk.
 
-Return to the original OS. Extract phoeNirvana-W22-CM16.zip. In WebTILP open My Documents → phoeNirvana. Replace payload.pncz.tns and then launcher-u3-16.tns. Keep the disk and ndless folders. If interrupted, resend both. Disconnect USB and open launcher-u3-16.
+Choose a size group, then 16, 32, 48 or 64 MiB, then Create. Tab moves focus. Esc cancels. If you expected an existing disk, cancel and check your archives. Let both disk passes finish without resetting. Choose your language and font size. Try saving and reopening a copy. Do not send OS updates. Return from Home with 5 → 9 → Enter.
 
-## First installation
+After a successful launch, old phoe-seed.tns, si34-promote.tns, launcher-u3-16.tns and completed phoe-install- folders can be removed. Keep nest, ndless and archives.
 
-Start with over 28 MiB free and no existing disk. Extract phoeNirvana-W22-setup.zip and transfer all four files in one session.
-
-| Original OS folder | Files |
-| --- | --- |
-| My Documents | phoe-seed.tns |
-| My Documents → phoeNirvana | si34-promote.tns, payload.pncz.tns, launcher-u3-16.tns |
-
-Disconnect USB. Run si34-promote once. If it reports an error or an existing disk, stop and keep all files. After success open launcher-u3-16 and select a language and font size.
-
-For optional guest Ndless, put the r2023 ndless_resources.tns in phoeNirvana/ndless on the original system. Leave its top-level ndless folder alone.
-
-## Try it and exit
-
-Try Scratchpad, then save, close and reopen a disposable document. For sleep press Ctrl+On and release. Press On to wake. Use USB for documents only. Do not send system updates.
-
-- From Home press 5 → 9 → Enter to return to the original OS. To roll back, replace both files with the W21 pair.
-- If saving fails, keep the document open and try Save As under another name. Stop writing if that fails. Avoid formatting or factory reset.
-- Avoid Reset during writes or transfers. For a persistent black screen, try On. If still unresponsive after one minute, press rear Reset once. Unsaved work will be lost. For a red screen, photograph the error and wait for RESTART ORIGINAL OS before Reset. Stop if the original OS fails to boot.
-- Maintenance tools belong in phoeNirvana on the original OS. Use si34-archive and si34-restore for the disk. Use si34-uninstall and si34-reinstate for this paired installation. Archives continue to occupy space.
+The disk lives at /phoe-os.pnsc outside Documents. Removing the launcher leaves it intact. Export important guest files first. Copy Archive.tns and Restore.tns for the existing capacity to the launcher folder. Run Archive in the original OS. Wait for success before touching any files. Keep the entire new phoe-archive- folder and the matching Restore tool. Restoring requires an empty live slot. Archiving does not free space. Deleting the archive permanently discards the disk. A newly created disk does not migrate documents.

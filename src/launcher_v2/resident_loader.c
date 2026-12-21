@@ -5,6 +5,10 @@
  */
 #include "pn_live_vfs.h"
 #include "pn_launcher_preflight.h"
+#ifdef PN_DISK_FAMILY
+#include "disk_family.h"
+#include "disk_setup.h"
+#endif
 #define pn_prepare_direct_i_resources pnl_validate_container
 #define pn_resource_error pn_launcher_error
 #define pn_compressed_enter pnl_live_enter

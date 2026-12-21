@@ -1,5 +1,5 @@
-# W22
+# W23
 
-The current target is one CM-C CAS using the 16 MiB disk. W21 has owner feedback. W22 has offline model results only. The public repository publishes selected source and host checks.
+One launcher supports four disk sizes. The device target remains CM-C CAS with original OS 3.1.0.392 and Ndless r914. Testing of this revision is offline.
 
-[W22 engineering notes](docs/development/W22.md) · [Earlier records](docs/STATUS.md)
+[Engineering notes](docs/development/W23.md) · [Earlier records](docs/STATUS.md)

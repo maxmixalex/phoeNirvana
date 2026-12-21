@@ -110,3 +110,14 @@ int pnnest_setup_capacity31(const struct pnnest_handoff *r) {
     if(!same(r,&before))return -6102;
     return rc;
 }
+#ifdef PN_DISK_FAMILY
+/* Run on the same stock mount as the captured launcher directory. */
+int pnnest_disk_space31(const struct pnnest_handoff *r,uint32_t bytes) {
+    struct namespace_identity before;
+    if(!pnnest_handoff_valid(r,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u)||
+       r->reserved!=1||identity(r,&before))return -6102;
+    int rc=pnnest_capacity_check(FN(pnnest_capacity_api *,0x10395410u),before.handle,
+        r->host_documents,59008u*2048u,bytes,1,1);
+    return same(r,&before)?rc:-6102;
+}
+#endif

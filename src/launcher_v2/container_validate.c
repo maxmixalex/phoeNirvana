@@ -9,6 +9,8 @@ extern void *pn_fopen(const char *,const char *);
 extern uint32_t pn_fread(void *,uint32_t,uint32_t,void *);
 extern int pn_ferror(void *);
 extern int pn_fclose(void *);
+extern void *pn_malloc(uint32_t);
+extern void pn_free(void *);
 extern int pn_control_irqs(int);
 static void *open_existing(void *owner,const char *path) {(void)owner;return pn_fopen(path,"rb");}
 static uint32_t read_existing(void *owner,void *f,void *data,uint32_t bytes) {
@@ -37,17 +39,33 @@ int pnl_validate_container_progress(const char *program,uint8_t *scratch,uint32_
     struct container_progress progress={animation,0};
 #endif
     struct pnl_read_io io;struct pnl_observation observation;(void)program;
+#ifdef PN_DISK_FAMILY
+    if(bytes<PNL_CONTAINER_BYTES||bytes>22528u+32768u*2048u)return PNL_ARGUMENT;
+#else
     if(bytes!=PNL_CONTAINER_BYTES)return PNL_ARGUMENT;
+#endif
     io.open=open_existing;io.read=read_existing;io.error=read_error;io.close=close_existing;
+#if defined(PN_PAIRED_DECODE) && PNL_CONTAINER_SECTORS == 8192u
+    /* No allocation or full-volume scan before mounting the 16 MiB disk. */
+    int result=pnl_check_existing(&io,&progress,scratch,PNL_SCRATCH_BYTES,identity,&observation);
+#else
     /* This success means only complete ordinary-file validation. The separate
      * late pnl_live_enter gate remains mandatory after all memory checks. */
-    return pnl_check_existing(&io,
+    /* This buffer belongs only to the ordinary sequential scan and is freed
+     * before the transition checks. Keep the original validation scratch and
+     * its boot-context tail untouched. Under memory pressure the same full
+     * scan works with its existing small scratch; no check is omitted. */
+    uint8_t *scan=pn_malloc(65536u);
+    int result=pnl_check_existing(&io,
 #ifdef PN_LAUNCH_ANIMATION
         &progress,
 #else
         0,
 #endif
-        scratch,PNL_SCRATCH_BYTES,identity,&observation);
+        scan?scan:scratch,scan?65536u:PNL_SCRATCH_BYTES,identity,&observation);
+    if(scan)pn_free(scan);
+#endif
+    return result;
 }
 int pnl_control_irqs_exact(int mask) {
     uint32_t before;

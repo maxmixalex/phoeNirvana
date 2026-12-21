@@ -151,24 +151,44 @@ _Static_assert(PN_BOOT_FONT_HEIGHT==PNBA_TEXT_HEIGHT && PNBA_STAGE_COUNT<100u,
                "private boot font and bounded stage numbering differ");
 /* The ordinary Launcher is a position-independent PRG with no writable
  * globals. A string table of pointers would require .data.rel.ro fixups.
- * Eleven bounded NUL-terminated names need no pointer relocation. */
+ * Bounded NUL-terminated names need no pointer relocation. */
+/* The native owner starts at Mount. Keep all sixteen IDs in the
+ * shared header, but store only its five reachable strings in this ELF. */
+#ifdef PNBA_NATIVE_CAPTIONS
+#define PNBA_OMIT_PRE_NATIVE
+#define PNBA_FIRST_CAPTION PNBA_STAGE_MOUNT_FILES
+#else
+#define PNBA_FIRST_CAPTION 1u
+#endif
 static const char stage_names[]=
 #define PN_BOOT_STAGE(name, text) text "\0"
 #include "pn_boot_stages.def"
 #undef PN_BOOT_STAGE
+#undef PNBA_OMIT_PRE_NATIVE
 ;
 static unsigned number(char *text,unsigned used,unsigned value) {
     unsigned tens=small_quotient(value,10u);
     if(tens)text[used++]=(char)('0'+tens);
     text[used++]=(char)('0'+value-tens*10u);return used;
 }
-static int stage_text(struct pnba_state *s,uint32_t stage) {
-    if(!stage || stage>PNBA_STAGE_COUNT)return 0;
+int pnba_caption(volatile uint16_t *pixels,uint32_t stride,uint32_t stage) {
     char text[64];unsigned used=0,width=0;
     const char *name=stage_names;
-    for(uint32_t index=1;index<stage;index++){
-        while(*name)++name;
-        ++name;
+    unsigned total=PNBA_STAGE_COUNT;
+#if defined(PN_DISK_FAMILY) && !defined(PN_DECODE_ANIMATION)
+    if((stage>>16)==1u||(stage>>16)==2u){
+        name=(stage>>16)==1u?"Creating disk":"Checking disk";
+        total=(stage>>8)&255u;
+        stage&=255u;
+        if(!total||total>64u||stage>total)return 0;
+    }else
+#endif
+    {
+        if(stage<PNBA_FIRST_CAPTION || stage>PNBA_STAGE_COUNT)return 0;
+        for(uint32_t index=PNBA_FIRST_CAPTION;index<stage;index++){
+            while(*name)++name;
+            ++name;
+        }
     }
     while(*name) {
         if(used>=sizeof(text)-13u)return 0;
@@ -176,7 +196,7 @@ static int stage_text(struct pnba_state *s,uint32_t stage) {
     }
     text[used++]=' ';text[used++]='(';
     used=number(text,used,stage);text[used++]='/';
-    used=number(text,used,PNBA_STAGE_COUNT);text[used++]=')';
+    used=number(text,used,total);text[used++]=')';
     text[used++]='.';text[used++]='.';text[used++]='.';
     for(unsigned i=0;i<used;++i) {
         unsigned c=(unsigned char)text[i];
@@ -187,7 +207,7 @@ static int stage_text(struct pnba_state *s,uint32_t stage) {
     /* One small line in the existing owner's frame. Glyph advances, signed
      * bearings and all 13 original rows are kept without scaling or smoothing. */
     for(unsigned y=0;y<PNBA_TEXT_HEIGHT;++y)
-        for(unsigned x=0;x<PNBA_WIDTH;++x)s->pixels[(PNBA_TEXT_Y+y)*s->stride+x]=0;
+        for(unsigned x=0;x<PNBA_WIDTH;++x)pixels[(PNBA_TEXT_Y+y)*stride+x]=0;
     unsigned pen=(PNBA_WIDTH-width)/2u;
     for(unsigned i=0;i<used;++i) {
         const struct pn_boot_glyph *g=&pn_boot_font_glyphs[pn_boot_font_map[(unsigned char)text[i]-32u]];
@@ -197,7 +217,7 @@ static int stage_text(struct pnba_state *s,uint32_t stage) {
                 if(g->rows[y]&(0x80u>>x)) {
                     int pixel=left+(int)x;
                     if(pixel>=0 && pixel<(int)PNBA_WIDTH)
-                        s->pixels[(PNBA_TEXT_Y+y)*s->stride+(unsigned)pixel]=0xffffu;
+                        pixels[(PNBA_TEXT_Y+y)*stride+(unsigned)pixel]=0xffffu;
                 }
         pen+=g->advance;
     }
@@ -211,7 +231,7 @@ int pnba_step(struct pnba_state *s, uint32_t owner, uint32_t tick,
     if (s->stage==stage && !advanced) return 0;
     int changed=PNBA_DIRTY_BAR;
 #ifdef PN_BOOT_FONT_HEADER
-    if(s->stage!=stage && stage_text(s,stage))changed|=PNBA_DIRTY_TEXT;
+    if(s->stage!=stage && pnba_caption(s->pixels,s->stride,stage))changed|=PNBA_DIRTY_TEXT;
 #endif
     s->stage=stage;
     /* The same loading animation spans all boot phases. A hash/decode byte

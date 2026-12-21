@@ -1,32 +1,29 @@
-# W22 使用说明
+# phoeNirvana W23
 
-仅适用于 32 MiB 的 CM-C CAS、原厂 3.1.0.392 和原厂 Ndless r914。客体为 6.4.0.74，虚拟盘为 16 MiB。上机前备份重要文档和存档，确认电量充足。GitHub 不提供上机包。
+适用机型为 32 MiB 的 CM-C CAS，原厂 3.1.0.392 已装 Ndless r914。客体为 6.4.0.74。先备份重要文档和游戏存档，充足电。GitHub 只提供源码。
 
-## 已经在用 W21
+## 日常使用
 
-1. 回原厂，解压 phoeNirvana-W22-CM16.zip。用 WebTILP 打开“我的文档 → phoeNirvana”。
-2. 先覆盖 payload.pncz.tns，再覆盖 launcher-u3-16.tns。保留原来的盘和 ndless 目录。中断时补传两个文件。
-3. 传完拔线，打开 launcher-u3-16。无需再次运行安装程序。
+在原厂“我的文档 → phoeNirvana”打开 **Launcher**。已有盘会直接启动。回原厂时在 6.4 主页按 **5 → 9 → Enter**。
+
+已装 W22 且已有盘，只需把新版 Launcher.tns 传入原目录，旧的 payload.pncz.tns 可以继续用。版本不确定就传新版两个文件。成功一次后可以删掉旧的 launcher-u3-16.tns、si34-promote.tns、我的文档根目录的 phoe-seed.tns 和以 phoe-install- 开头的旧安装记录文件夹。保留 nest 和 ndless。
 
 ## 第一次安装
 
-原厂须有超过 28 MiB 可用空间，且没有旧虚拟盘。解压 phoeNirvana-W22-setup.zip。按目录一次传完四个文件。
+1. 解压主包。用 WebTILP 把 phoeNirvana 文件夹里的 Launcher.tns 和 payload.pncz.tns 放在原厂“我的文档 → phoeNirvana”。传完拔线。
+2. 打开 Launcher。先选容量组，再选 16、32、48 或 64 MiB，最后选“创建”。Tab 切换，Enter 确认，Esc 退出。容量越大，占用的原厂空间越多。第一次用建议选 16 MiB。
+3. 写盘和读回时会显示进度。不要复位。完成后自动进入 6.4，选语言和字号。若刚才已有存档却出现建盘框，请按 Esc 退出，先检查是否做过归档。
+4. 打开 Scratchpad 算一道题，用文档副本试保存、关闭和重开。客体 Ndless 可选，把 r2023 的 ndless_resources.tns 放进原厂 phoeNirvana/ndless，保留原厂根目录的 ndless。不要传系统升级包。
 
-| 原厂位置 | 文件 |
-| --- | --- |
-| 我的文档根目录 | phoe-seed.tns |
-| 我的文档 → phoeNirvana | si34-promote.tns、payload.pncz.tns、launcher-u3-16.tns |
+## 移除虚拟盘或换容量
 
-拔线，打开 si34-promote 一次。提示成功后打开 launcher-u3-16，按提示选语言和字号。安装报错或提示旧盘时停止，保留所有文件。
+盘在原厂根目录 /phoe-os.pnsc，里面有 6.4 的文档、设置和存档。删除启动器不会删除盘。
 
-客体 Ndless 可选。把 r2023 的 ndless_resources.tns 放入原厂 phoeNirvana/ndless。不要替换原厂根目录里的 ndless。
+1. 先在 6.4 中另存并导出需要的文件，确认能读。回原厂。解压单独的磁盘工具包，按**原来的容量**选文件夹。W22 默认用 16MiB。
+2. 把 Archive.tns、Restore.tns 传入原厂 phoeNirvana 文件夹。拔线，只打开 **Archive**。等它明确提示成功。提示 Nest 未完成或归档失败时请保留原文件。
+3. “我的文档”里会出现 phoe-archive- 开头的文件夹。保留整个文件夹和配套工具，打开 **Restore** 可以恢复。只复制 container.pnsc.tns 不足以还原。归档仍占空间。
+4. 想彻底腾出空间，确认已经备份、放弃整盘恢复后，再删除这次生成的整个归档目录。想换容量，用完整版两个文件重新打开 Launcher。新盘是空白初始系统，不会自动迁移旧文档。有新盘时不能直接覆盖恢复旧盘。
 
-## 试用和退出
+## 出现问题
 
-先打开 Scratchpad 算一道题，再用文档副本保存、关闭、重开。有需要再试 USB 传文档和 Ctrl+On 休眠，短按 On 唤醒。请勿发送系统升级包。
-
-- 回原厂，在主页按 5 → 9 → Enter。想停用，留在原厂即可。
-- 保存失败，保留当前文档，换名另存。仍失败就停止写入。不要恢复出厂或格式化。
-- 传输或写盘时不要按 Reset。无操作且持续黑屏时先按 On，等一分钟仍无反应再按一次背面 Reset，未保存的内容会丢失。红屏先拍错误码，出现 RESTART ORIGINAL OS 后再按 Reset。
-- 回退时，回原厂成对换回 W21 的两个文件。若原厂也进不去，停止操作。
-- 私有包 maintenance 下的工具放到原厂 phoeNirvana 中使用。si34-archive 归档盘，si34-restore 恢复盘。si34-uninstall 撤下本版并留档，si34-reinstate 恢复。留档仍占空间。
+保存失败时保留当前文档，尝试换名另存。仍失败就停止写入。传输中断请重传配套文件。建盘意外中断，确认是本次未完成的新盘后，仅清理“我的文档”中的 phoe-DiskSetup 再重试。不要删除归档、格式化或恢复出厂。非写入期间黑屏先按 On，持续无反应再用背面 Reset，未保存内容会丢失。
