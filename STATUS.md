@@ -1,5 +1,5 @@
-# W23
+# W28
 
-One launcher supports four disk sizes. The device target remains CM-C CAS with original OS 3.1.0.392 and Ndless r914. Testing of this revision is offline.
+One launcher supports 16, 32, 48, 64 and 80 MiB disks beside the program. The hardware target remains CM-C CAS with original OS 3.1.0.392 and Ndless r914. This revision has offline testing only.
 
-[Engineering notes](docs/development/W23.md) · [Earlier records](docs/STATUS.md)
+[Engineering notes](docs/development/W28.md) · [Earlier records](docs/STATUS.md)

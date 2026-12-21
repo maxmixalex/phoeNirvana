@@ -15,7 +15,7 @@ int pn_capacity_bind_runtime(void) {
     if((cpsr&0xc0u)!=0xc0u||(control&5u))return PNCB_ARGUMENT;
 #ifdef PN_DISK_FAMILY
     volatile uint8_t *key=(volatile uint8_t *)(PN_BOOT_CONTEXT_SRAM+PN_DISK_SLOT);
-    uint32_t token=key[0],slot=token&127u;
+    uint32_t token=key[0],slot=token;
     if(!slot||slot>PN_DISK_COUNT||key[1]!=(token^255u))return PNCB_ARGUMENT;
     key[0]=key[1]=0;
     const uint8_t *selected=pn_disk_id[slot-1];
@@ -25,7 +25,7 @@ int pn_capacity_bind_runtime(void) {
     int result=pncb_apply((void *)0x10000000u,pncb_expected_layout.image_bytes,
                           &pncb_expected_layout,selected);
 #ifdef PN_DISK_FAMILY
-    if(!result&&(token&128u)) {
+    if(!result) {
         /* The handoff holds a checked native launcher directory ending in nest\. */
         const char *queue=(const char *)(PN_BOOT_CONTEXT_SRAM+PN_NEST_CONTEXT_OFFSET+32);
         char *path=(char *)(0x10000000u+PN_DISK_PATH_OFFSET);

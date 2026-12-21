@@ -203,9 +203,14 @@ static void frame(Screen* s, unsigned x, unsigned y, unsigned w, unsigned h) {
     rect(s, x + w - 1, y, 1, h, INK);
 }
 static void panel(Screen* s, const char* title, const char* detail) {
-    rect(s, 0, 0, 320, 240, BLUE);
-    logo(s);
-    rect(s, 29, 65, 274, 139, SHADOW);
+    if (s->stage != 0x4d454e55u) {
+        rect(s, 0, 0, 320, 240, BLUE);
+        logo(s);
+    }
+    s->stage = 0x4d454e55u;
+    rect(s, 0, 210, 320, 30, BLUE);
+    rect(s, 297, 65, 6, 139, SHADOW);
+    rect(s, 29, 199, 268, 5, SHADOW);
     rect(s, 23, 60, 274, 139, PAPER);
     frame(s, 28, 66, 264, 128);
     frame(s, 30, 68, 260, 124);
@@ -242,7 +247,7 @@ static void panel(Screen* s, const char* title, const char* detail) {
 }
 static void legend(Screen* s, unsigned x, const char* key, const char* action) {
     unsigned end = text(s, key, x, 216, GOLD, CELL);
-    text(s, action, end + 7, 216, WHITE, CELL);
+    text(s, action, end + 2, 216, WHITE, CELL);
 }
 static void draw(Screen* s, const char* const* items, unsigned count, unsigned selected) {
     unsigned longest = 0;
@@ -313,6 +318,9 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     ops->unlock(a->owner, mask);
 }
 static unsigned key(const volatile uint16_t* k) {
+    /* On is active low on the CM power controller, outside the keypad scan. */
+    if (!(*(const volatile uint32_t*)0x900b0028u & 16u))
+        return 10;
     if (k[6] & 128)
         return 8;
     if (k[0] & 2)
@@ -332,9 +340,9 @@ static unsigned key(const volatile uint16_t* k) {
     return 0;
 }
 int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
-                 const char* detail, const char* const* items, unsigned count) {
+                 const char* detail, const char* const* items, unsigned count, int can_back) {
     if (!a || !a->render.active || !keys || !count || count > 5)
-        return 0;
+        return -1;
     const struct pnla_ops* ops = a->ops;
     unsigned cursor = 0;
     int first = 1;
@@ -344,10 +352,19 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         Screen* s = &a->render;
         if (first) {
             panel(s, title, detail);
-            if (count > 1) {
-                legend(s, 20, "[Tab]", "Next");
-                legend(s, 110, "[Enter]", "Select");
-                legend(s, 230, "[Esc]", "Exit");
+            if (!can_back && count > 1) {
+                legend(s, 33, "[Tab]", "Next");
+                legend(s, 128, "[Enter]", "Select");
+                legend(s, 233, "[On]", "Exit");
+            } else if (count > 1) {
+                legend(s, 8, "[Tab]", "Next");
+                legend(s, 81, "[Enter]", "Select");
+                legend(s, 182, "[Esc]", "Back");
+                legend(s, 251, "[On]", "Exit");
+            } else if (can_back) {
+                legend(s, 28, "[Enter]", "Select");
+                legend(s, 142, "[Esc]", "Back");
+                legend(s, 233, "[On]", "Exit");
             } else
                 legend(s, 125, "[Enter]", "OK");
         }
@@ -363,6 +380,8 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         } while (!k);
         while (key(keys)) {
         }
+        if (k == 10)
+            return -1;
         if (k == 8)
             return 0;
         if (k == 7)

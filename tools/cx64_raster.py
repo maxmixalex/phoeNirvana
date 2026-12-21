@@ -29,6 +29,16 @@ ROWS = (
 )
 
 
+DAMAGE = (
+    ".damage",
+    0x66B04,
+    0x30,
+    0x6691C,
+    0x66B8C,
+    "9975f9926b4be0b35f98c4187c301b51b83dcc11b2624917be3840aed2b13a23",
+)
+
+
 def apply_raster(
     patch: Callable[[int, bytes, bytes, str], None],
     image: bytearray,
@@ -47,7 +57,7 @@ def apply_raster(
         elf = ELFFile(stream)
         if any(s["sh_type"] in ("SHT_REL", "SHT_RELA") for s in elf.iter_sections()):
             raise ValueError("raster loops must be self-contained")
-        for name, offset, size, start, end, digest in ROWS:
+        for name, offset, size, start, end, digest in (*ROWS, DAMAGE):
             if hashlib.sha256(image[start:end]).hexdigest() != digest:
                 raise ValueError(f"unexpected guest context around {name}")
             section = elf.get_section_by_name(name)

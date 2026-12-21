@@ -72,3 +72,22 @@ copy_tail:
     b copy_end
 .org 0x78
 copy_end:
+
+/* Restore a cached translucent window onto the active paint region.
+ * Keep the caller's display-space clip (GC + 12). A full-screen restore
+ * darkens pixels outside the freshly painted area on every scroll.
+ * The dialog's own box is too small: the shade also covers its backdrop.
+ * Preserve full canvas dimensions on the stack, zero origin and offsets. */
+.section .damage,"ax",%progbits
+    ldr r0, [r4,#12]
+    add ip, r0, #12
+    ldmia ip, {r1,r2,r3,r7}
+    ldr ip, [sp,#0x50]
+    str ip, [sp]
+    add ip, sp, #4
+    stmia ip, {r1,r2,r3,r7}
+    mov r7, #0
+    mov r1, r7
+    mov r2, r7
+    ldr r3, [sp,#0x54]
+    nop

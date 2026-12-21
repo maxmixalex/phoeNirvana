@@ -26,13 +26,12 @@ extern void* pn_malloc(uint32_t);
 extern void pn_free(void*);
 extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 
-#define LEGACY "/phoe-os.pnsc"
 #define WORK "/documents/phoe-DiskSetup"
 #define PART WORK "/partial.tns"
 #define CHUNK 32768u
 static int stop(struct pn_disk_progress* ui, const char* msg) {
     const char* items[1];
-    items[0] = "Return to original OS";
+    items[0] = "Exit";
     ui->menu(ui, "Disk Status", msg, items, 1);
     return -1;
 }
@@ -56,12 +55,12 @@ static int confirm(struct pn_disk_progress* ui, const char* title, const char* m
     const char* items[2];
     items[0] = "Cancel";
     items[1] = action;
-    return ui->menu(ui, title, msg, items, 2) == 2;
+    return ui->menu(ui, title, msg, items, 2);
 }
-static int choose(struct pn_disk_progress* ui, int current_slot) {
+static int choose_size(struct pn_disk_progress* ui, int current_slot) {
     int first = current_slot + 1;
     if (first >= (int)PN_DISK_COUNT)
-        return stop(ui, "Already at the largest size.");
+        return -1;
     char sizes[PN_DISK_COUNT][8];
     const char* items[PN_DISK_COUNT];
     unsigned count = PN_DISK_COUNT - first;
@@ -71,21 +70,33 @@ static int choose(struct pn_disk_progress* ui, int current_slot) {
         items[i] = sizes[i];
     }
     int create = current_slot < 0;
-    int n = ui->menu(ui, create ? "Create Disk" : "Expand Disk",
-                     create ? "Choose a size" : "Choose a larger size", items, count);
-    if (n < 1 || (unsigned)n > count)
-        return -1;
-    int slot = first + n - 1;
-    char label[] = "Create 00 MiB disk";
-    char grow[] = "Grow to 00 MiB";
-    digits(label + 7, slot);
-    digits(grow + 8, slot);
-    return confirm(ui, create ? "Create Disk" : "Expand Disk",
-                   create ? "Save disk.pnsc.tns beside the launcher?"
-                          : "Keep the old disk as backup.pnsc.tns?",
-                   create ? label : grow)
-               ? slot
-               : -1;
+    for (;;) {
+        int n = ui->menu(ui, create ? "Create Disk" : "Expand Disk",
+                         create ? "Choose a size" : "Choose a larger size", items, count);
+        if (n < 0 || (unsigned)n > count)
+            return -2;
+        if (!n)
+            return -1;
+        int slot = first + n - 1;
+        char label[] = "Create 00 MiB disk";
+        char grow[] = "Grow to 00 MiB";
+        digits(label + 7, slot);
+        digits(grow + 8, slot);
+        int action = confirm(ui, create ? "Create Disk" : "Expand Disk",
+                             create ? "Save disk.pnsc.tns beside the launcher?"
+                                    : "Keep the old disk as backup.pnsc.tns?",
+                             create ? label : grow);
+        if (action < 0)
+            return -2;
+        if (action == 2)
+            return slot;
+    }
+}
+static int choose(struct pn_disk_progress* ui, int current_slot) {
+    ui->can_back = 1;
+    int slot = choose_size(ui, current_slot);
+    ui->can_back = 0;
+    return slot;
 }
 static int equal(const uint8_t* a, const uint8_t* b, unsigned n) {
     while (n--)
@@ -249,43 +260,32 @@ static int identify(const char* path, uint8_t* buf, int full) {
 }
 int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_handoff* host,
                    struct pn_disk_progress* ui) {
-    char backup[128];
-    if (!beside(ui->live, host, "disk.pnsc.tns") || !beside(backup, host, "backup.pnsc.tns"))
+    if (!beside(ui->live, host, "disk.pnsc.tns"))
         return stop(ui, "Move the launcher to a shorter path.");
-    ui->legacy = 0;
     int slot = identify(ui->live, scratch, 0);
-    if (slot >= 0 && absent(LEGACY))
-        return slot;
-    if (slot == -1) {
-        slot = identify(LEGACY, scratch, 0);
-        if (slot >= 0) {
-            ui->legacy = 1;
-            memcpy(ui->live, LEGACY, sizeof(LEGACY));
-            return slot;
-        }
-    }
-
     if (slot >= 0)
-        return stop(ui, "Two disks found. Move disk.pnsc.tns aside first.");
+        return slot;
     if (slot != -1)
         return stop(ui, "Cannot read the disk. Nothing changed.");
-    if (!absent(backup)) {
+    char backup[128];
+    if (!beside(backup, host, "backup.pnsc.tns") || !absent(backup))
+        return stop(ui, "Check backup.pnsc.tns before creating a disk.");
+    for (;;) {
+        slot = choose(ui, -1);
+        if (slot >= 0)
+            break;
+        if (slot == -2)
+            return -1;
         const char* items[2];
-        items[0] = "Restore backup";
-        items[1] = "Create a separate disk";
-        int action = ui->menu(ui, "Disk Recovery", "Found backup.pnsc.tns", items, 2);
-        if (action == 1) {
-            slot = identify(backup, scratch, 1);
-            if (slot >= 0 && absent(ui->live) && absent(LEGACY) && !pn_rename(backup, ui->live))
-                return slot;
-            return stop(ui, "Cannot restore disk.");
-        }
-        if (action != 2)
+        items[0] = "Create disk";
+        items[1] = "Exit";
+        int a;
+        do {
+            a = ui->menu(ui, "Boot Menu", "No disk beside launcher", items, 2);
+        } while (a == 0);
+        if (a != 1)
             return -1;
     }
-    slot = choose(ui, -1);
-    if (slot < 0)
-        return -1;
     unsigned bytes = disk_bytes(slot);
     if (pnnest_disk_space31(host, bytes))
         return stop(ui, "Check free space or choose a smaller disk.");
@@ -366,7 +366,7 @@ static int resize_disk(int src, int dst, const char* backup, const char* live,
         ok = check_copy(&t, buf);
     ui->draw(ui, 3, 0);
     pn_free(buf);
-    if (ok && absent(backup) && (!ui->legacy || absent(live)) && !pn_rename(ui->live, backup)) {
+    if (ok && absent(backup) && !pn_rename(ui->live, backup)) {
         if (!pn_rename(PART, live)) {
             pn_rmdir(WORK);
             return 1;
@@ -382,54 +382,47 @@ static int resize_disk(int src, int dst, const char* backup, const char* live,
 static int native_scan(const char* path, pnnest_rel31_visit visit, void* owner) {
     return pnnest_rel31_scan(path, visit, owner);
 }
-void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* host,
-                    struct pn_disk_progress* ui) {
-
-    char live[128], backup[128];
-    if (!beside(live, host, "disk.pnsc.tns") || !beside(backup, host, "backup.pnsc.tns"))
-        return;
-    char legacy[] = "00 MiB    /phoe-os.pnsc";
-    char local[] = "00 MiB    disk.pnsc.tns";
-    char* detail = ui->legacy ? legacy : local;
+int pn_boot_menu(int slot, struct pn_disk_progress* ui) {
+    char detail[] = "00 MiB    disk.pnsc.tns";
     digits(detail, slot);
     const char* items[3];
-    items[0] = "Grow disk";
-    items[1] = ui->legacy ? "Move beside launcher" : "Move to root";
-    items[2] = "Archive Disk";
-    int a = ui->menu(ui, "Disk Manager", detail, items, 3);
-    int dst = -1;
-    if (a == 1) {
-        dst = choose(ui, slot);
+    unsigned count = 0;
+    items[count++] = "Start system";
+    if (slot + 1 < (int)PN_DISK_COUNT)
+        items[count++] = "Grow disk";
+    items[count++] = "Exit";
+    for (;;) {
+        int a = ui->menu(ui, "Boot Menu", detail, items, count);
+        if (a < 0 || a == (int)count)
+            return 0;
+        if (a == 1)
+            return 1;
+        if (a != 2)
+            continue;
+        int dst = choose(ui, slot);
+        if (dst == -2)
+            return 0;
         if (dst < 0)
-            return;
-    } else if (a == 2) {
-        if (!confirm(ui, "Move Disk",
-                     ui->legacy ? "Move to disk.pnsc.tns beside the launcher?"
-                                : "Move to /phoe-os.pnsc at the root?",
-                     items[1]))
-            return;
-    } else if (a == 3) {
-        if (!confirm(ui, "Archive Disk", "Rename the disk to backup.pnsc.tns?", items[2]))
-            return;
-    } else
+            continue;
+        ui->destination = dst;
+        return 2;
+    }
+}
+void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* host,
+                    struct pn_disk_progress* ui) {
+    char backup[128];
+    int dst = ui->destination;
+    if (dst <= slot || dst >= (int)PN_DISK_COUNT || !beside(backup, host, "backup.pnsc.tns"))
         return;
     if (identify(ui->live, scratch, 1) != slot) {
         stop(ui, "Check disk file.");
-        return;
-    }
-    if (a == 2) {
-        const char* target = ui->legacy ? live : LEGACY;
-        if (!absent(target) || pn_rename(ui->live, target))
-            stop(ui, "Could not move disk.");
-        else
-            stop(ui, "Disk moved. Open the launcher again.");
         return;
     }
     if (!absent(backup)) {
         stop(ui, "Move backup.pnsc.tns aside first.");
         return;
     }
-    if (a == 1 && pnnest_disk_space31(host, disk_bytes(dst))) {
+    if (pnnest_disk_space31(host, disk_bytes(dst))) {
         stop(ui, "Both disks will not fit. Use the PC tool.");
         return;
     }
@@ -444,18 +437,11 @@ void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* hos
         stop(ui, "Check pending Nest transfers before continuing.");
         return;
     }
-    if (a == 3) {
-        if (pn_rename(ui->live, backup))
-            stop(ui, "Could not archive disk.");
-        else
-            stop(ui, "Archived as backup.pnsc.tns.");
-        return;
-    }
-    int result = resize_disk(slot, dst, backup, live, ui);
+    int result = resize_disk(slot, dst, backup, ui->live, ui);
     if (result == 1)
         stop(ui, "Disk expanded. Original saved as backup.pnsc.tns.");
     else if (result < 0)
-        stop(ui, "Original in backup.pnsc.tns. Reopen to restore.");
+        stop(ui, "Rename backup.pnsc.tns to disk.pnsc.tns.");
     else
         stop(ui, "Could not expand. Original unchanged.");
 }

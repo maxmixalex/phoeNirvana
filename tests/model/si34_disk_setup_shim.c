@@ -33,6 +33,8 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
     if (!*buttons)
         abort();
     unsigned choice = *buttons++ - '0';
+    if (choice == 9)
+        return -1;
     if (choice > count)
         abort();
     return choice;

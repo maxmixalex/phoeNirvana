@@ -91,6 +91,9 @@ int pn_compressed_enter(const struct pn_compressed_handoff *handoff,
                         struct pn_quiesce_diagnostic *diagnostic);
 int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model);
 #ifdef PN_LAUNCH_CM31_SERVICE
+enum { PN_POWER_PENDING, PN_POWER_READY, PN_POWER_LOW, PN_POWER_BUSY };
+int pncm31_launcher_check(void *scratch,const void *platform,
+                          int (*mapped)(uint32_t,uint32_t,uint32_t));
 int pncm31_launcher_quiet(void *scratch,const void *platform,
                            int (*mapped)(uint32_t,uint32_t,uint32_t));
 int pncm31_launcher_capture(uint8_t *context,struct pn_quiesce_diagnostic *diagnostic);

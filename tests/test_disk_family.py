@@ -86,10 +86,18 @@ class DiskFamily(unittest.TestCase):
             def play(buttons: str, fault: str = "ok") -> int:
                 return int(subprocess.check_output([exe, root, fault, buttons]))
 
-            self.assertEqual(play("0"), -1)
-            self.assertEqual(play("10"), -1)
-            self.assertEqual(play("21"), -1)
-            self.assertEqual(play("51"), -1)
+            backup = disk.with_name("backup.pnsc.tns")
+            backup.write_bytes(b"saved")
+            self.assertEqual(play(""), -1)
+            self.assertEqual(backup.read_bytes(), b"saved")
+            backup.unlink()
+            self.assertEqual(play("9"), -1)
+            self.assertEqual(play("29"), -1)
+            self.assertEqual(play("009"), -1)
+            self.assertEqual(play("02"), -1)
+            self.assertEqual(play("1002"), -1)
+            self.assertEqual(play("2102"), -1)
+            self.assertEqual(play("5102"), -1)
             self.assertEqual(play("22", "full"), -1)
             self.assertFalse(disk.exists())
             for i, buttons in enumerate(("12", "22", "32", "42", "52")):
@@ -108,9 +116,10 @@ class DiskFamily(unittest.TestCase):
                     self.assertEqual(stream.read(4), b"edit")
                 legacy = root / "phoe-os.pnsc"
                 legacy.write_bytes(disk.read_bytes()[:24])
-                self.assertEqual(play(""), -1)
-                disk.unlink()
                 self.assertEqual(play(""), i)
+                disk.unlink()
+                self.assertEqual(play("9"), -1)
+                self.assertTrue(legacy.exists())
                 legacy.unlink()
             with payload.open("r+b") as stream:
                 stream.seek(512)

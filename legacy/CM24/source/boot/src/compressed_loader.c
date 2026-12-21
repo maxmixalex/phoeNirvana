@@ -510,30 +510,36 @@ static void setup_close(struct pnla_host *a){
 static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *detail,
                       const char *const *items,unsigned count){
     struct pnla_host *a=ui->owner;
-    if(!journal_mmio_mapping(0x900e0000u,a->ram))return 0;
+    if(!journal_mmio_mapping(0x900e0000u,a->ram)||!journal_mmio_mapping(0x900b0000u,a->ram))return -1;
     if(!a->backup){
         a->backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
         if(!a->backup||!pnla_begin(&a->state,ui->ops,a,a->backup,PNBA_WIDTH*PNBA_HEIGHT)){
             setup_close(a);
             error_message("Close open documents and try again.");
-            return 0;
+            return -1;
         }
     }
-    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count);
+    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui->can_back);
 }
 /* Touchpad matrix row 2, column 8 (EE). Poll only while the host owns input. */
 static int boot_key(const volatile uint16_t *row){
     return row && (*row & (1u<<8));
 }
-static int boot_menu(struct pn_disk_progress *ui){
-    const char *items[3];
-    items[0]="Start system";
-    items[1]="Manage disk";
-    items[2]="Exit to stock OS";
-    return setup_menu(ui,"Boot Menu",ui->legacy?"/phoe-os.pnsc":"disk.pnsc.tns",items,3);
+/* Hand the borrowed display directly back to the loading animation.
+ * The single stock backup is retained until an actual exit. */
+static void setup_resume(struct pnla_host *a){
+    struct pnla_state *s=&a->state;
+    if(!s->render.active)return;
+    const struct pnla_ops *ops=s->ops;
+    uint32_t mask=ops->lock(a);
+    ops->prepare(a);
+    pnba_release(&s->render,PNBA_OWNER_LAUNCHER);
+    if(pnba_begin(&s->render,s->frame.pixels,s->frame.count,s->frame.stride,
+                  s->frame.format,PNBA_OWNER_LAUNCHER,ops->ticks(a)))
+        ops->publish(a,s->frame.pixels,s->frame.stride,0,PNBA_HEIGHT);
+    ops->unlock(a,mask);
 }
-/* Keep one screen backup through all setup pages. Return it before
- * requesting the large contiguous allocation for the guest image. */
+/* One display owner for all setup pages, including disk I/O. */
 static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done) {
     struct pnla_host *a=ui->owner;
     if(!phase){
@@ -604,18 +610,16 @@ int pn_main(int argc, char **argv) {
     animation.scratch=(uint32_t)scratch;
     struct pn_disk_progress ui={.draw=setup_frame,.menu=setup_menu,.owner=&animation,.ops=&animation_ops};
     int slot=pn_disk_select(path,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
-    if(animation.backup)setup_close(&animation);
-    if(slot<0){pn_free(scratch);return 0;}
-    uint8_t token=(slot+1)|(ui.legacy?0:128);
+    if(slot<0){setup_close(&animation);pn_free(scratch);return 0;}
+    uint8_t token=slot+1;
     scratch[8192+PN_DISK_SLOT]=token;
     scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
         (const volatile uint16_t *)0x900e0014u:0;
     int choice=0;
     if(boot_key(keys)){
-        choice=boot_menu(&ui);
+        choice=pn_boot_menu(slot,&ui);
         if(choice!=1)goto menu_done;
-        setup_close(&animation);
         keys=0;
     }
     const uint8_t *volume=pn_disk_id[slot];
@@ -628,9 +632,13 @@ int pn_main(int argc, char **argv) {
     /* The PRG is entered with IRQ/FIQ masked. The original Charge task
      * cannot run during payload I/O and hashing. Stop only the CM enable
      * before that interval; the stock task owns all refusal recovery. */
-    if (!journal_mmio_mapping(0x90000150u,ram) ||
-        !pncm31_launcher_quiet(scratch,platform_identity,identity_span)) {
-        error="Check your battery, let the original system finish charging checks and try again.";goto out;
+    int power=journal_mmio_mapping(0x90000150u,ram)?
+        pncm31_launcher_check(scratch,platform_identity,identity_span):PN_POWER_PENDING;
+    if(power!=PN_POWER_READY){
+        if(power==PN_POWER_LOW)error="Battery low. Charge before starting.";
+        else if(power==PN_POWER_BUSY)error="Charger busy. Unplug USB and try again.";
+        else error="Battery monitor not ready. Wait in the original OS and try again.";
+        goto out;
     }
 #endif
 #ifdef PN_LAUNCH_ANIMATION
@@ -663,10 +671,16 @@ int pn_main(int argc, char **argv) {
     animation.payload=(uint32_t)payload;animation.payload_bytes=bytes;
     /* Optional screen rollback memory is requested only after the large
      * compressed allocation succeeded. Failure never rejects the boot. */
+#ifdef PN_DISK_FAMILY
+    if(animation.backup) setup_resume(&animation);
+    else
+#endif
+    {
     animation.backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
     if (animation.backup && !pnla_begin(&animation.state,&animation_ops,&animation,
                                       animation.backup,PNBA_WIDTH*PNBA_HEIGHT)) {
         pn_free(animation.backup);animation.backup=0;
+    }
     }
     ANIMATION(PNLA_PREPARE,1,1);
 #endif
@@ -685,16 +699,11 @@ int pn_main(int argc, char **argv) {
     for (uint32_t done=128;;) {
 #ifdef PN_DISK_FAMILY
         if(boot_key(keys)){
-            choice=boot_menu(&ui);
+            choice=pn_boot_menu(slot,&ui);
             if(choice!=1)goto menu_done;
             /* Resume the same file and CRC, even when EE is still held. */
             keys=0;
-            pnla_restore(&animation.state);
-            if(!pnla_begin(&animation.state,&animation_ops,&animation,animation.backup,
-                           PNBA_WIDTH*PNBA_HEIGHT)){
-                pn_free(animation.backup);
-                animation.backup=0;
-            }
+            setup_resume(&animation);
             ANIMATION(PNLA_PAYLOAD_READ,done,bytes);
         }
 #endif
@@ -823,10 +832,8 @@ int pn_main(int argc, char **argv) {
     goto out;
 menu_done:
     if(f)pn_fclose(f);
-    pnla_restore(&animation.state);
-    if(animation.backup)pn_free(animation.backup);
     if(payload)pn_free(payload);
-    animation.backup=0; animation.payload=0; animation.payload_bytes=0;
+    animation.payload=0;animation.payload_bytes=0;
     if(choice==2)pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
     setup_close(&animation);
     pn_free(scratch);
