@@ -33,7 +33,7 @@ extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 static int stop(struct pn_disk_progress* ui, const char* msg) {
     const char* items[1];
     items[0] = "Return to original OS";
-    ui->menu(ui, "Disk status", msg, items, 1);
+    ui->menu(ui, "Disk Status", msg, items, 1);
     return -1;
 }
 static unsigned capacity(int slot) {
@@ -71,7 +71,7 @@ static int choose(struct pn_disk_progress* ui, int current_slot) {
         items[i] = sizes[i];
     }
     int create = current_slot < 0;
-    int n = ui->menu(ui, create ? "Create disk" : "Expand disk",
+    int n = ui->menu(ui, create ? "Create Disk" : "Expand Disk",
                      create ? "Choose a size" : "Choose a larger size", items, count);
     if (n < 1 || (unsigned)n > count)
         return -1;
@@ -80,7 +80,7 @@ static int choose(struct pn_disk_progress* ui, int current_slot) {
     char grow[] = "Grow to 00 MiB";
     digits(label + 7, slot);
     digits(grow + 8, slot);
-    return confirm(ui, create ? "Create disk" : "Expand disk",
+    return confirm(ui, create ? "Create Disk" : "Expand Disk",
                    create ? "Save disk.pnsc.tns beside the launcher?"
                           : "Keep the old disk as backup.pnsc.tns?",
                    create ? label : grow)
@@ -273,7 +273,7 @@ int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_hando
         const char* items[2];
         items[0] = "Restore backup";
         items[1] = "Create a separate disk";
-        int action = ui->menu(ui, "Disk recovery", "Found backup.pnsc.tns", items, 2);
+        int action = ui->menu(ui, "Disk Recovery", "Found backup.pnsc.tns", items, 2);
         if (action == 1) {
             slot = identify(backup, scratch, 1);
             if (slot >= 0 && absent(ui->live) && absent(LEGACY) && !pn_rename(backup, ui->live))
@@ -395,21 +395,21 @@ void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* hos
     const char* items[3];
     items[0] = "Grow disk";
     items[1] = ui->legacy ? "Move beside launcher" : "Move to root";
-    items[2] = "Archive disk";
-    int a = ui->menu(ui, "Disk manager", detail, items, 3);
+    items[2] = "Archive Disk";
+    int a = ui->menu(ui, "Disk Manager", detail, items, 3);
     int dst = -1;
     if (a == 1) {
         dst = choose(ui, slot);
         if (dst < 0)
             return;
     } else if (a == 2) {
-        if (!confirm(ui, "Move disk",
+        if (!confirm(ui, "Move Disk",
                      ui->legacy ? "Move to disk.pnsc.tns beside the launcher?"
                                 : "Move to /phoe-os.pnsc at the root?",
                      items[1]))
             return;
     } else if (a == 3) {
-        if (!confirm(ui, "Archive disk", "Rename the disk to backup.pnsc.tns?", items[2]))
+        if (!confirm(ui, "Archive Disk", "Rename the disk to backup.pnsc.tns?", items[2]))
             return;
     } else
         return;

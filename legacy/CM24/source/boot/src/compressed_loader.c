@@ -530,7 +530,7 @@ static int boot_menu(struct pn_disk_progress *ui){
     items[0]="Start system";
     items[1]="Manage disk";
     items[2]="Exit to stock OS";
-    return setup_menu(ui,"Boot menu",ui->legacy?"/phoe-os.pnsc":"disk.pnsc.tns",items,3);
+    return setup_menu(ui,"Boot Menu",ui->legacy?"/phoe-os.pnsc":"disk.pnsc.tns",items,3);
 }
 /* Keep one screen backup through all setup pages. Return it before
  * requesting the large contiguous allocation for the guest image. */

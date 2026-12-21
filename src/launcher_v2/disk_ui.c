@@ -1,11 +1,23 @@
 /* SPDX-License-Identifier: MIT
- * Original-OS disk setup. Borrow the same framebuffer as the boot animation.
- * Rows and hotkeys are 1-based. No storage operations while polling keys.
+ * Original-OS setup, rendered directly into the borrowed boot framebuffer.
+ * Menu layout is independent of the later guest boot animation.
  */
 #include "disk_ui.h"
-#include "disk_font.private.h"
 #include "pn_launcher_animation.h"
-enum { WHITE = 0xffff, GREY = 0xbdf7, TRACK = 0x4208, BLACK = 0 };
+#include "pn_boot_logo.h"
+#include "disk_font.private.h"
+
+enum {
+    WHITE = 0xffff,
+    GREY = 0xbdf7,
+    GOLD = 0xffe0,
+    BLUE = 0x0015,
+    INK = 0x000d,
+    PAPER = 0xce7a,
+    SHADOW = 0x0007,
+    BLACK = 0,
+    TRACK = 0x8c51
+};
 typedef struct pnba_state Screen;
 static uint16_t color(Screen* s, uint16_t c) {
     return s->format == PNBA_RGB565 ? c : (uint16_t)((c & 0x7e0) | ((c & 31) << 11) | (c >> 11));
@@ -18,35 +30,139 @@ static void rect(Screen* s, unsigned x, unsigned y, unsigned w, unsigned h, unsi
             p[j] = v;
     }
 }
-static unsigned text(Screen* s, const char* label, unsigned x, unsigned y, uint16_t c) {
+static const struct pn_boot_glyph* glyph(unsigned ch) {
+    if (ch < 32 || ch > 126 || pn_boot_font_map[ch - 32] == 255)
+        ch = '?';
+    return &pn_boot_font_glyphs[pn_boot_font_map[ch - 32]];
+}
+/* Original 5 by 9 terminal capitals, with two extra rows for descenders.
+ * Bit 4 is the left edge. The native proportional face remains on the splash. */
+static const uint8_t terminal[95][11] = {
+    ['!' - 32] = {4, 4, 4, 4, 4, 4, 0, 4, 4},
+    ['(' - 32] = {2, 4, 8, 8, 8, 8, 8, 4, 2},
+    [')' - 32] = {8, 4, 2, 2, 2, 2, 2, 4, 8},
+    ['+' - 32] = {0, 0, 4, 4, 31, 4, 4},
+    [',' - 32] = {0, 0, 0, 0, 0, 0, 0, 6, 6, 4, 8},
+    ['-' - 32] = {0, 0, 0, 0, 31},
+    ['.' - 32] = {0, 0, 0, 0, 0, 0, 0, 6, 6},
+    ['/' - 32] = {1, 1, 2, 2, 4, 8, 8, 16, 16},
+    ['0' - 32] = {14, 17, 17, 19, 21, 25, 17, 17, 14},
+    ['1' - 32] = {4, 12, 20, 4, 4, 4, 4, 4, 31},
+    ['2' - 32] = {14, 17, 17, 1, 2, 4, 8, 16, 31},
+    ['3' - 32] = {14, 17, 1, 1, 6, 1, 1, 17, 14},
+    ['4' - 32] = {2, 6, 10, 18, 18, 31, 2, 2, 2},
+    ['5' - 32] = {31, 16, 16, 30, 1, 1, 1, 17, 14},
+    ['6' - 32] = {6, 8, 16, 16, 30, 17, 17, 17, 14},
+    ['7' - 32] = {31, 1, 1, 2, 2, 4, 4, 8, 8},
+    ['8' - 32] = {14, 17, 17, 17, 14, 17, 17, 17, 14},
+    ['9' - 32] = {14, 17, 17, 17, 15, 1, 1, 2, 12},
+    [':' - 32] = {0, 0, 6, 6, 0, 0, 6, 6},
+    ['?' - 32] = {14, 17, 17, 1, 2, 4, 4, 0, 4},
+    ['A' - 32] = {14, 17, 17, 17, 31, 17, 17, 17, 17},
+    ['B' - 32] = {30, 17, 17, 17, 30, 17, 17, 17, 30},
+    ['C' - 32] = {14, 17, 16, 16, 16, 16, 16, 17, 14},
+    ['D' - 32] = {28, 18, 17, 17, 17, 17, 17, 18, 28},
+    ['E' - 32] = {31, 16, 16, 16, 30, 16, 16, 16, 31},
+    ['F' - 32] = {31, 16, 16, 16, 30, 16, 16, 16, 16},
+    ['G' - 32] = {14, 17, 16, 16, 23, 17, 17, 17, 15},
+    ['H' - 32] = {17, 17, 17, 17, 31, 17, 17, 17, 17},
+    ['I' - 32] = {14, 4, 4, 4, 4, 4, 4, 4, 14},
+    ['J' - 32] = {7, 2, 2, 2, 2, 2, 2, 18, 12},
+    ['K' - 32] = {17, 17, 18, 20, 24, 20, 18, 17, 17},
+    ['L' - 32] = {16, 16, 16, 16, 16, 16, 16, 16, 31},
+    ['M' - 32] = {17, 27, 21, 21, 17, 17, 17, 17, 17},
+    ['N' - 32] = {17, 17, 25, 25, 21, 19, 19, 17, 17},
+    ['O' - 32] = {14, 17, 17, 17, 17, 17, 17, 17, 14},
+    ['P' - 32] = {30, 17, 17, 17, 30, 16, 16, 16, 16},
+    ['Q' - 32] = {14, 17, 17, 17, 17, 17, 21, 18, 13},
+    ['R' - 32] = {30, 17, 17, 17, 30, 20, 18, 17, 17},
+    ['S' - 32] = {15, 16, 16, 16, 14, 1, 1, 1, 30},
+    ['T' - 32] = {31, 4, 4, 4, 4, 4, 4, 4, 4},
+    ['U' - 32] = {17, 17, 17, 17, 17, 17, 17, 17, 14},
+    ['V' - 32] = {17, 17, 17, 17, 17, 10, 10, 4, 4},
+    ['W' - 32] = {17, 17, 17, 17, 17, 21, 21, 27, 17},
+    ['X' - 32] = {17, 17, 10, 10, 4, 10, 10, 17, 17},
+    ['Y' - 32] = {17, 17, 10, 10, 4, 4, 4, 4, 4},
+    ['Z' - 32] = {31, 1, 2, 2, 4, 8, 8, 16, 31},
+    ['[' - 32] = {7, 4, 4, 4, 4, 4, 4, 4, 4, 7},
+    [']' - 32] = {28, 4, 4, 4, 4, 4, 4, 4, 4, 28},
+    ['a' - 32] = {0, 0, 14, 1, 1, 15, 17, 17, 15},
+    ['b' - 32] = {16, 16, 22, 25, 17, 17, 17, 17, 30},
+    ['c' - 32] = {0, 0, 14, 17, 16, 16, 16, 17, 14},
+    ['d' - 32] = {1, 1, 13, 19, 17, 17, 17, 17, 15},
+    ['e' - 32] = {0, 0, 14, 17, 17, 31, 16, 16, 15},
+    ['f' - 32] = {6, 9, 8, 8, 30, 8, 8, 8, 8},
+    ['g' - 32] = {0, 0, 15, 17, 17, 17, 17, 15, 1, 17, 14},
+    ['h' - 32] = {16, 16, 22, 25, 17, 17, 17, 17, 17},
+    ['i' - 32] = {4, 0, 12, 4, 4, 4, 4, 4, 14},
+    ['j' - 32] = {2, 0, 6, 2, 2, 2, 2, 2, 2, 18, 12},
+    ['k' - 32] = {16, 16, 17, 18, 20, 24, 20, 18, 17},
+    ['l' - 32] = {12, 4, 4, 4, 4, 4, 4, 4, 14},
+    ['m' - 32] = {0, 0, 26, 21, 21, 21, 17, 17, 17},
+    ['n' - 32] = {0, 0, 22, 25, 17, 17, 17, 17, 17},
+    ['o' - 32] = {0, 0, 14, 17, 17, 17, 17, 17, 14},
+    ['p' - 32] = {0, 0, 30, 17, 17, 17, 17, 17, 30, 16, 16},
+    ['q' - 32] = {0, 0, 15, 17, 17, 17, 17, 17, 15, 1, 1},
+    ['r' - 32] = {0, 0, 22, 25, 16, 16, 16, 16, 16},
+    ['s' - 32] = {0, 0, 15, 16, 16, 14, 1, 1, 30},
+    ['t' - 32] = {8, 8, 30, 8, 8, 8, 8, 9, 6},
+    ['u' - 32] = {0, 0, 17, 17, 17, 17, 17, 19, 13},
+    ['v' - 32] = {0, 0, 17, 17, 17, 10, 10, 4, 4},
+    ['w' - 32] = {0, 0, 17, 17, 17, 21, 21, 21, 10},
+    ['x' - 32] = {0, 0, 17, 17, 10, 4, 10, 17, 17},
+    ['y' - 32] = {0, 0, 17, 17, 17, 17, 17, 15, 1, 17, 14},
+    ['z' - 32] = {0, 0, 31, 1, 2, 4, 8, 16, 31},
+};
+enum { NORMAL = 0, CELL = 1, BOLD = 2 };
+static unsigned extent(const char* label, unsigned style) {
+    unsigned width = 0;
+    while (*label) {
+        const struct pn_boot_glyph* g = glyph((uint8_t)*label++);
+        width += style == NORMAL ? g->advance : 7;
+    }
+    return width;
+}
+static unsigned text(Screen* s, const char* label, unsigned x, unsigned y, unsigned c,
+                     unsigned style) {
     uint16_t ink = color(s, c);
     while (*label) {
         unsigned ch = (uint8_t)*label++;
-        if (ch < 32 || ch > 126 || pn_boot_font_map[ch - 32] == 255)
+        if (ch < 32 || ch > 126)
             ch = '?';
-        const struct pn_boot_glyph* g = &pn_boot_font_glyphs[pn_boot_font_map[ch - 32]];
-        if (x + g->advance > 310)
+        if (style != NORMAL) {
+            if (x + 7 > 316)
+                break;
+            for (unsigned i = 0; i < 11; ++i) {
+                unsigned row = terminal[ch - 32][i];
+                for (unsigned j = 0; j < 5; ++j)
+                    if (row & (16u >> j)) {
+                        volatile uint16_t* p = s->pixels + (y + i) * s->stride + x + j + 1;
+                        *p = ink;
+                        if (style == BOLD)
+                            p[1] = ink;
+                    }
+            }
+            x += 7;
+            continue;
+        }
+        const struct pn_boot_glyph* g = glyph(ch);
+        if (x + g->advance > 316)
             break;
         for (unsigned i = 0; i < 13; i++)
             for (unsigned j = 0; j < g->width; j++)
-                if (g->rows[i] & (128 >> j))
+                if (g->rows[i] & (128u >> j))
                     s->pixels[(y + i) * s->stride + x + g->bearing + j] = ink;
         x += g->advance;
     }
     return x;
 }
-static unsigned centered(const char* label) {
-    unsigned width = 0;
-    while (*label) {
-        unsigned ch = (uint8_t)*label++;
-        if (ch < 32 || ch > 126 || pn_boot_font_map[ch - 32] == 255)
-            ch = '?';
-        width += pn_boot_font_glyphs[pn_boot_font_map[ch - 32]].advance;
+static void center(Screen* s, const char* label, unsigned y, unsigned c, unsigned style) {
+    unsigned width = extent(label, style);
+    if (width > 250 && style != NORMAL) {
+        style = NORMAL;
+        width = extent(label, style);
     }
-    return width < 300 ? (320 - width) / 2 : 10;
-}
-static void center(Screen* s, const char* label, unsigned y, unsigned c) {
-    text(s, label, centered(label), y, c);
+    text(s, label, width < 300 ? (320 - width) / 2 : 10, y, c, style);
 }
 void pn_boot_hint(struct pnla_state* a, int visible) {
     if (!a->render.active)
@@ -55,32 +171,95 @@ void pn_boot_hint(struct pnla_state* a, int visible) {
     uint32_t mask = ops->lock(a->owner);
     ops->prepare(a->owner);
     if (visible)
-        center(&a->render, "Hold EE for boot menu", 218, GREY);
+        center(&a->render, "Hold [EE] for boot menu", 218, GREY, NORMAL);
     else
         rect(&a->render, 0, 218, 320, 13, BLACK);
     ops->publish(a->owner, a->render.pixels, a->render.stride, 218, 13);
     ops->unlock(a->owner, mask);
 }
-static void panel(Screen* s, const char* title, const char* detail) {
-    /* Keep the logo at its normal boot position. */
-    rect(s, 0, 0, 320, 61, BLACK);
-    rect(s, 0, 95, 320, 145, BLACK);
-    center(s, title, 106, WHITE);
-    center(s, detail, 122, GREY);
-}
-static void draw(Screen* s, const char* title, const char* detail, const char* const* items,
-                 unsigned count, unsigned selected) {
-    panel(s, title, detail);
-    for (unsigned i = 0; i < count; i++) {
-        unsigned y = 139 + 15 * i;
-        char num[3] = {'1' + i, '.', 0};
-        unsigned ink = i == selected ? BLACK : WHITE;
-        if (i == selected)
-            rect(s, 52, y, 215, 15, WHITE);
-        text(s, num, 61, y + 1, ink);
-        text(s, items[i], 80, y + 1, ink);
+/* Restore the wordmark's antialiased edge on the blue background. */
+static void logo(Screen* s) {
+    unsigned x = 0, y = 15;
+    for (unsigned i = 0; i < sizeof(pn_logo_runs); ++i) {
+        unsigned token = pn_logo_runs[i], count = (token & 15u) + 1u;
+        if (count == 16u)
+            count += pn_logo_runs[++i];
+        unsigned shade = pn_logo_gray[token >> 4];
+        unsigned b = BLUE + (((shade & 31) * (32 - BLUE)) >> 5);
+        uint16_t ink = color(s, (shade & 0xffe0) | b);
+        while (count--) {
+            s->pixels[y * s->stride + PNBA_LOGO_X + x] = ink;
+            if (++x == PNBA_LOGO_WIDTH) {
+                x = 0;
+                y++;
+            }
+        }
     }
-    center(s, count > 1 ? "Tab  Next       Enter  Select       Esc  Exit" : "Enter  OK", 221, GREY);
+}
+static void frame(Screen* s, unsigned x, unsigned y, unsigned w, unsigned h) {
+    rect(s, x, y, w, 1, INK);
+    rect(s, x, y + h - 1, w, 1, INK);
+    rect(s, x, y, 1, h, INK);
+    rect(s, x + w - 1, y, 1, h, INK);
+}
+static void panel(Screen* s, const char* title, const char* detail) {
+    rect(s, 0, 0, 320, 240, BLUE);
+    logo(s);
+    rect(s, 29, 65, 274, 139, SHADOW);
+    rect(s, 23, 60, 274, 139, PAPER);
+    frame(s, 28, 66, 264, 128);
+    frame(s, 30, 68, 260, 124);
+    unsigned width = extent(title, BOLD) + 22;
+    rect(s, (320 - width) / 2, 61, width, 14, PAPER);
+    center(s, title, 62, INK, BOLD);
+    if (extent(detail, CELL) <= 245)
+        center(s, detail, 81, INK, CELL);
+    else {
+        char first[36];
+        /* Break long prompts at the space nearest the middle. */
+        unsigned n = 0;
+        while (detail[n])
+            ++n;
+        n >>= 1;
+        if (n > 35)
+            n = 35;
+        unsigned after = n;
+        while (after < 35 && detail[after] != ' ')
+            ++after;
+        unsigned middle = n;
+        while (n && detail[n] != ' ')
+            --n;
+        if (detail[after] == ' ' && (n == 0 || after - middle < middle - n))
+            n = after;
+        if (!n)
+            n = 35;
+        for (unsigned i = 0; i < n; i++)
+            first[i] = detail[i];
+        first[n] = 0;
+        center(s, first, 82, INK, CELL);
+        center(s, detail + n + (detail[n] == ' '), 97, INK, CELL);
+    }
+}
+static void legend(Screen* s, unsigned x, const char* key, const char* action) {
+    unsigned end = text(s, key, x, 216, GOLD, CELL);
+    text(s, action, end + 7, 216, WHITE, CELL);
+}
+static void draw(Screen* s, const char* const* items, unsigned count, unsigned selected) {
+    unsigned longest = 0;
+    for (unsigned i = 0; i < count; i++) {
+        unsigned w = extent(items[i], CELL);
+        if (w > longest)
+            longest = w;
+    }
+    unsigned x = longest < 164 ? 144 - longest / 2 : 62;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned y = 101 + (5 - count) * 8 + 17 * i;
+        char num[4] = {'[', '1' + i, ']', 0};
+        int active = i == selected;
+        rect(s, 46, y, 228, 17, active ? BLUE : PAPER);
+        text(s, num, x, y + 4, active ? GOLD : BLUE, CELL);
+        text(s, items[i], x + 32, y + 4, active ? WHITE : INK, CELL);
+    }
 }
 static void decimal(char* str, unsigned n) {
     unsigned t = 0;
@@ -109,26 +288,27 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     uint32_t mask = ops->lock(a->owner);
     ops->prepare(a->owner);
     if (old != phase) {
-        panel(s, growing ? "Expanding disk" : "Creating disk",
+        panel(s, growing ? "Expanding Disk" : "Creating Disk",
               phase == 1 ? "Writing disk.pnsc.tns" : "Checking disk.pnsc.tns");
-        center(s, "Keep the calculator on.", 218, GREY);
+        center(s, "Keep the calculator on.", 216, GOLD, CELL);
+        frame(s, 58, 116, 204, 18);
     }
     unsigned fill = 0, acc = 0;
-    for (unsigned i = 0; i < 160; i++) {
+    for (unsigned i = 0; i < 25; ++i) {
         acc += done;
         if (acc >= size) {
             ++fill;
             acc -= size;
         }
     }
-    rect(s, 80, 150, 160, 3, TRACK);
-    rect(s, 80, 150, fill, 3, WHITE);
+    for (unsigned i = 0; i < 25; ++i)
+        rect(s, 61 + 8 * i, 119, 6, 12, i < fill ? BLUE : TRACK);
     char amount[] = "00 / 00 MiB";
     decimal(amount, done >> 20);
     decimal(amount + 5, mib);
-    rect(s, 125, 168, 75, 15, BLACK);
-    center(s, amount, 168, WHITE);
-    ops->publish(a->owner, s->pixels, s->stride, old != phase ? 0 : 150, old != phase ? 240 : 33);
+    rect(s, 114, 151, 92, 15, PAPER);
+    center(s, amount, 153, INK, CELL);
+    ops->publish(a->owner, s->pixels, s->stride, old != phase ? 0 : 119, old != phase ? 240 : 47);
     a->render.stage = tag;
     ops->unlock(a->owner, mask);
 }
@@ -157,11 +337,23 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         return 0;
     const struct pnla_ops* ops = a->ops;
     unsigned cursor = 0;
+    int first = 1;
     for (;;) {
         unsigned mask = ops->lock(a->owner);
         ops->prepare(a->owner);
-        draw(&a->render, title, detail, items, count, cursor);
-        ops->publish(a->owner, a->render.pixels, a->render.stride, 0, 240);
+        Screen* s = &a->render;
+        if (first) {
+            panel(s, title, detail);
+            if (count > 1) {
+                legend(s, 20, "[Tab]", "Next");
+                legend(s, 110, "[Enter]", "Select");
+                legend(s, 230, "[Esc]", "Exit");
+            } else
+                legend(s, 125, "[Enter]", "OK");
+        }
+        draw(s, items, count, cursor);
+        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 101, first ? 240 : 85);
+        first = 0;
         ops->unlock(a->owner, mask);
         while (key(keys)) {
         }
