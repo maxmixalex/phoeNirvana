@@ -4,7 +4,7 @@ This public repository begins from a clean source snapshot. It must not referenc
 
 ## W22 source selection
 
-Public parent `26dd6bb7899288a9a4d58d0db9e9f2e599b281a6`. The selected source is based on private runtime `6bc1162cf80ada0f58397b96aeb6e8283270a426`. Private package pairing `af62d6163fbf98ef71a59d503c6ab26576b48942` and previous private commits remain external. The Git diff from the public parent identifies the selection and public-only formatting, checks, diagnostics and documentation. SOURCE-MANIFEST.json records the earlier export through W9. It is not an inventory of W22.
+Public parent `26dd6bb7899288a9a4d58d0db9e9f2e599b281a6`. The selected source is based on private runtime `f960493418b5d112857d4ce152a6b4ef82a7253b`. Private package pairing `7c32bafd88fb2266bf97451b9172b67036851e2a` and previous private commits remain external. The Git diff from the public parent identifies the selection and public-only formatting, checks, diagnostics and documentation. SOURCE-MANIFEST.json records the earlier export through W9. It is not an inventory of W22.
 
 See [scope](docs/development/W22.md) and [source checks](docs/development/quality.md). The independent public journal code and history are preserved.
 

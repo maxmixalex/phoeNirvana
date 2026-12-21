@@ -52,6 +52,22 @@ class Writer(unittest.TestCase):
         for k in value:
             self.assertEqual(value[k], restored[k])
 
+    def test_guest_integer_does_not_need_extended_format(self):
+        self.lua.execute(b"""
+            local original = string.format
+            string.format = function(fmt, n)
+                if fmt == '%.17g' and n == 1048576 then
+                    return '1048575.999999999'
+                end
+                return original(fmt, n)
+            end
+        """)
+        t = self.lua.table_from({b'length': 1048576, 1048576: b'valid'})
+        saved = self.lua.compile(writer_source(WRITER.read_bytes()))(t)
+        self.assertNotIn(b'1048575.', saved)
+        restored = self.lua.execute(saved)
+        self.assertEqual((restored.length, restored[1048576]), (1048576, b'valid'))
+
     def test_distinct_float_keys_and_nonfinite_values(self):
         state = self.lua.execute(b"""
             local upper = 1 + 2^-52
@@ -102,7 +118,8 @@ class Writer(unittest.TestCase):
 
         live = session()
         for key, size, checksum, revision in ((b'a', 65536, 0x6e2890fc, 1),
-                                               (b'm', 262144, 0xb3ea440b, 2)):
+                                               (b'm', 262144, 0xb3ea440b, 2),
+                                               (b'h', 1048576, 0x83761038, 3)):
             live.globals().on.charIn(key)
             self.assertTrue(live.globals().changed)
             state = live.globals().on.save()

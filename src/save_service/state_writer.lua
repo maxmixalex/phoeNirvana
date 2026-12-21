@@ -12,11 +12,11 @@ end
 -- concatenated and quoted here. gsub uses the escape table in native code.
 local function q(x,f)
     if t(x)~="string" then
-        -- tostring can collapse distinct binary64 keys. Use 17 significant
-        -- digits for finite numbers and arithmetic for infinities and NaN
-        -- so the restore chunk needs no globals.
+        -- The guest's %.17g can turn 1048576 into 1048575.999999999.
+        -- Prefer the standard literal when it parses back exactly. Use
+        -- extended precision for nearby keys that would otherwise merge.
         return t(x)~="number" and tostring(x)
-            or x-x==0 and F("%.17g",x)
+            or x-x==0 and ((x.."")+0==x and x or F("%.17g",x))
             or (x>0 and 1 or x<0 and -1 or 0).."/0"
     end
     if x:find(u) then
@@ -44,9 +44,9 @@ local function w(k,x,r)
         end
         return
     elseif t(x)=="string" then
-        if #x>d then p[x] = k end
+        p[x] = k
         -- Fold exact equal halves only.
-        while #x>=d and #x%2==0 do
+        while #x>=d do
             local y = x:sub(1,#x/2)
             if y~=x:sub(#x/2+1) then break end
             x,r = y,r.."z=z..z\n"
