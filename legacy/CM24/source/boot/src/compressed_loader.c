@@ -521,6 +521,17 @@ static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *
     }
     return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count);
 }
+/* Touchpad matrix row 2, column 8 (EE). Poll only while the host owns input. */
+static int boot_key(const volatile uint16_t *row){
+    return row && (*row & (1u<<8));
+}
+static int boot_menu(struct pn_disk_progress *ui){
+    const char *items[3];
+    items[0]="Start system";
+    items[1]="Manage disk";
+    items[2]="Exit to stock OS";
+    return setup_menu(ui,"Boot menu",ui->legacy?"/phoe-os.pnsc":"disk.pnsc.tns",items,3);
+}
 /* Keep one screen backup through all setup pages. Return it before
  * requesting the large contiguous allocation for the guest image. */
 static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done) {
@@ -600,7 +611,13 @@ int pn_main(int argc, char **argv) {
     scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
         (const volatile uint16_t *)0x900e0014u:0;
-    if(keys&&(*keys&64u))goto manage;
+    int choice=0;
+    if(boot_key(keys)){
+        choice=boot_menu(&ui);
+        if(choice!=1)goto menu_done;
+        setup_close(&animation);
+        keys=0;
+    }
     const uint8_t *volume=pn_disk_id[slot];
     uint32_t volume_bytes=rd32(volume+20);
 #else
@@ -662,10 +679,26 @@ int pn_main(int argc, char **argv) {
     uint32_t payload_crc=0;
 #endif
     ANIMATION(PNLA_PAYLOAD_READ,128,bytes);
-    for (uint32_t done=128;done<bytes;) {
 #ifdef PN_DISK_FAMILY
-        if(keys&&(*keys&64u))goto manage;
+    if(keys)pn_boot_hint(&animation.state,1);
 #endif
+    for (uint32_t done=128;;) {
+#ifdef PN_DISK_FAMILY
+        if(boot_key(keys)){
+            choice=boot_menu(&ui);
+            if(choice!=1)goto menu_done;
+            /* Resume the same file and CRC, even when EE is still held. */
+            keys=0;
+            pnla_restore(&animation.state);
+            if(!pnla_begin(&animation.state,&animation_ops,&animation,animation.backup,
+                           PNBA_WIDTH*PNBA_HEIGHT)){
+                pn_free(animation.backup);
+                animation.backup=0;
+            }
+            ANIMATION(PNLA_PAYLOAD_READ,done,bytes);
+        }
+#endif
+        if(done==bytes)break;
         uint32_t n=bytes-done;if(n>65536u)n=65536u;
         if (pn_fread(payload+done,1,n,f)!=n) {error="Compressed image read was incomplete.";goto out;}
 #ifdef PN_PAIRED_DECODE
@@ -673,6 +706,9 @@ int pn_main(int argc, char **argv) {
 #endif
         done+=n;ANIMATION(PNLA_PAYLOAD_READ,done,bytes);
     }
+#ifdef PN_DISK_FAMILY
+    if(keys)pn_boot_hint(&animation.state,0);
+#endif
 #else
     if (pn_fread(payload+128,1,bytes-128,f)!=bytes-128) {error="Compressed image read was incomplete.";goto out;}
 #endif
@@ -785,13 +821,13 @@ int pn_main(int argc, char **argv) {
     error = path;
 #ifdef PN_DISK_FAMILY
     goto out;
-manage:
+menu_done:
     if(f)pn_fclose(f);
     pnla_restore(&animation.state);
     if(animation.backup)pn_free(animation.backup);
     if(payload)pn_free(payload);
     animation.backup=0; animation.payload=0; animation.payload_bytes=0;
-    pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
+    if(choice==2)pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
     setup_close(&animation);
     pn_free(scratch);
     return 0;

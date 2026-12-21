@@ -1,12 +1,18 @@
-# phoeNirvana W25
+# phoeNirvana W26
 
-适用 CM-C CAS，32 MiB RAM，原厂 3.1.0.392，原厂 Ndless r914，客体 6.4.0.74。W25 仅做了离线测试。
+适用 CM-C CAS，32 MiB RAM，原厂 3.1.0.392，原厂 Ndless r914，客体 6.4.0.74。W26 仅做了离线测试。
 
-## 已有盘，包括第一次启动到 14 就重启的盘
+## 从 W25 更新
+
+只覆盖原目录中的 **launcher.tns**。沿用 W25 的 payload.pncz.tns 和原盘。
+
+平时打开 launcher 就会自动启动。要进菜单，打开 launcher 后按住 **EE**，看到 **Boot menu** 再松手。选 Start system 继续启动，Manage disk 管理磁盘，Exit to stock OS 或 Esc 回原厂。提示只在读镜像期间显示。
+
+## 从 W24 或更早版本更新
 
 1. 回到原厂，充好电。把重要文档和启动器旁的 `disk.pnsc.tns` 复制到电脑。保留原盘、备份和 ndless、nest 文件夹。
 2. 用 WebTILP 把包内的 **launcher.tns** 和 **payload.pncz.tns** 一起覆盖到原来的启动器目录，传完拔线。不要多套一层文件夹。
-3. 打开 **launcher**，不按 M。若出现 **CREATE DISK** 或 **DISK RECOVERY**，按 Esc 退出，检查目录和盘文件。不要重建。
+3. 打开 **launcher**，不按 EE。若出现 **Create disk** 或 **Disk recovery**，按 Esc 退出，检查目录和盘文件。不要重建。
 4. 看到语言选择页就已过第 14 阶段。进入主页后用 **5 → 9 → Enter** 返回原厂。若又重启，停在原厂，记录画面停在哪一步和 Last Boot 的 S、D、A、B 四行即可。
 
 ## 第一次安装，没有旧盘
@@ -19,7 +25,7 @@
 
 ## 管理磁盘
 
-打开 launcher 后，在读取系统镜像时按住 **M**，看到 **DISK MANAGER** 再松手。Tab 切换，Enter 确认，Esc 取消。操作完成后重新打开 launcher。
+在 Boot menu 选 **Manage disk**。Tab 切换，Enter 确认，Esc 取消。操作完成后重新打开 launcher。
 
 | 菜单 | 用途 |
 | --- | --- |

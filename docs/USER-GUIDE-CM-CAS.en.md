@@ -1,12 +1,18 @@
-# phoeNirvana W25
+# phoeNirvana W26
 
-For CM-C CAS with 32 MiB of RAM, stock 3.1.0.392, host Ndless r914 and guest 6.4.0.74. W25 has offline results only.
+For CM-C CAS with 32 MiB of RAM, stock 3.1.0.392, host Ndless r914 and guest 6.4.0.74. W26 has offline results only.
 
-## Update an existing disk
+## From W25
+
+Replace only **launcher.tns**. Keep the W25 payload and disk.
+
+For a normal start, open launcher. To open the boot menu, hold **EE** during image loading. Release when Boot menu appears. Choose Start system to continue, Manage disk for maintenance, or Exit to stock OS to leave. Esc also exits.
+
+## From W24 or earlier
 
 1. Charge the handheld. Back up important documents and disk.pnsc.tns to your computer. Keep the original disk, backups, ndless and nest folders.
 2. From the stock OS, transfer **both launcher.tns and payload.pncz.tns** into the existing launcher folder with WebTILP. Disconnect USB.
-3. Open launcher without holding M. If CREATE DISK or DISK RECOVERY appears unexpectedly, press Esc and check the folder. Keep your existing disk, even if the first start reset at stage 14.
+3. Open launcher without holding EE. If Create disk or Disk recovery appears unexpectedly, press Esc and check the folder. Keep your existing disk, even if the first start reset at stage 14.
 4. Language selection means the guest has passed stage 14. From guest Home use **5 → 9 → Enter** to return to stock. If the device resets again, stay in stock and note the last screen and the S, D, A and B lines of Last Boot.
 
 ## Fresh installation
@@ -17,7 +23,7 @@ For guest Ndless, place r2023 ndless_resources.tns in phoeNirvana/ndless. Keep t
 
 ## Disk manager
 
-Hold **M** while the launcher reads the image. Release at DISK MANAGER. Use Tab to move, Enter to select and Esc to cancel. Reopen launcher after maintenance.
+Select **Manage disk** in the boot menu. Use Tab to move, Enter to select and Esc to cancel. Reopen launcher after maintenance.
 
 - **Move beside launcher** moves /phoe-os.pnsc from the stock root to disk.pnsc.tns beside the launcher. Copy this file for backup. Move to root reverses the move.
 - **Grow disk** keeps the old disk as backup.pnsc.tns. You need room for the entire new disk. Check your documents afterward.

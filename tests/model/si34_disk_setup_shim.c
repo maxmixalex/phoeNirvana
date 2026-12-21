@@ -28,7 +28,7 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
     for (unsigned i = 0; i < count; i++)
         if (!items[i] || !items[i][0])
             abort();
-    if (!strcmp(title, "DISK STATUS"))
+    if (!strcmp(title, "Disk status"))
         return 1;
     if (!*buttons)
         abort();

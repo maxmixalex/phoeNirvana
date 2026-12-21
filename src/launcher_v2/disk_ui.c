@@ -3,18 +3,9 @@
  * Rows and hotkeys are 1-based. No storage operations while polling keys.
  */
 #include "disk_ui.h"
-#include "pn_launcher_animation.h"
 #include "disk_font.private.h"
-enum {
-    WHITE = 0xffff,
-    TEXT = 0xdedc,
-    LINE = 0x22aa,
-    ACCENT = 0x66ff,
-    DARK = 0x08a3,
-    BLACK = 0,
-    SELECTED = 0x35dc,
-    MUTE = 0x8d15
-};
+#include "pn_launcher_animation.h"
+enum { WHITE = 0xffff, GREY = 0xbdf7, TRACK = 0x4208, BLACK = 0 };
 typedef struct pnba_state Screen;
 static uint16_t color(Screen* s, uint16_t c) {
     return s->format == PNBA_RGB565 ? c : (uint16_t)((c & 0x7e0) | ((c & 31) << 11) | (c >> 11));
@@ -44,48 +35,52 @@ static unsigned text(Screen* s, const char* label, unsigned x, unsigned y, uint1
     }
     return x;
 }
+static unsigned centered(const char* label) {
+    unsigned width = 0;
+    while (*label) {
+        unsigned ch = (uint8_t)*label++;
+        if (ch < 32 || ch > 126 || pn_boot_font_map[ch - 32] == 255)
+            ch = '?';
+        width += pn_boot_font_glyphs[pn_boot_font_map[ch - 32]].advance;
+    }
+    return width < 300 ? (320 - width) / 2 : 10;
+}
+static void center(Screen* s, const char* label, unsigned y, unsigned c) {
+    text(s, label, centered(label), y, c);
+}
+void pn_boot_hint(struct pnla_state* a, int visible) {
+    if (!a->render.active)
+        return;
+    const struct pnla_ops* ops = a->ops;
+    uint32_t mask = ops->lock(a->owner);
+    ops->prepare(a->owner);
+    if (visible)
+        center(&a->render, "Hold EE for boot menu", 218, GREY);
+    else
+        rect(&a->render, 0, 218, 320, 13, BLACK);
+    ops->publish(a->owner, a->render.pixels, a->render.stride, 218, 13);
+    ops->unlock(a->owner, mask);
+}
 static void panel(Screen* s, const char* title, const char* detail) {
-    /* Leave the logo pixels in the original 52,62 .. 266,94 rectangle. */
+    /* Keep the logo at its normal boot position. */
     rect(s, 0, 0, 320, 61, BLACK);
     rect(s, 0, 95, 320, 145, BLACK);
-    rect(s, 0, 0, 320, 20, DARK);
-    rect(s, 0, 19, 320, 1, LINE);
-    for (unsigned i = 0; i < 3; i++)
-        rect(s, 11 + 4 * i, 6, 2, 8, ACCENT);
-    text(s, "SYSTEM SETUP", 30, 3, ACCENT);
-    text(s, "REV  25", 268, 3, MUTE);
-    rect(s, 17, 39, 286, 1, LINE);
-    rect(s, 17, 37, 286, 1, LINE);
-    rect(s, 26, 30, 106, 17, BLACK);
-    text(s, title, 33, 32, WHITE);
-    rect(s, 17, 107, 286, 1, LINE);
-    text(s, detail, 22, 111, ACCENT);
-    rect(s, 0, 217, 320, 23, DARK);
-    rect(s, 0, 217, 320, 1, LINE);
+    center(s, title, 106, WHITE);
+    center(s, detail, 122, GREY);
 }
 static void draw(Screen* s, const char* title, const char* detail, const char* const* items,
                  unsigned count, unsigned selected) {
     panel(s, title, detail);
     for (unsigned i = 0; i < count; i++) {
-        unsigned y = 129 + 16 * i;
-        char num[2] = {'1' + i, 0};
-        int active = i == selected;
-        if (active)
-            rect(s, 17, y, 286, 16, SELECTED);
-        text(s, num, 26, y + 1, active ? BLACK : ACCENT);
-        rect(s, 41, y + 3, 1, 10, active ? DARK : LINE);
-        text(s, items[i], 52, y + 1, active ? BLACK : TEXT);
-        if (active)
-            text(s, ">", 286, y + 1, BLACK);
+        unsigned y = 139 + 15 * i;
+        char num[3] = {'1' + i, '.', 0};
+        unsigned ink = i == selected ? BLACK : WHITE;
+        if (i == selected)
+            rect(s, 52, y, 215, 15, WHITE);
+        text(s, num, 61, y + 1, ink);
+        text(s, items[i], 80, y + 1, ink);
     }
-    text(s, "Tab", 12, 222, WHITE);
-    text(s, "Next", 32, 222, MUTE);
-    text(s, "1-5", 84, 222, WHITE);
-    text(s, "Pick", 104, 222, MUTE);
-    text(s, "Enter", 157, 222, WHITE);
-    text(s, "Select", 184, 222, MUTE);
-    text(s, "Esc", 259, 222, WHITE);
-    text(s, "Exit", 279, 222, MUTE);
+    center(s, count > 1 ? "Tab  Next       Enter  Select       Esc  Exit" : "Enter  OK", 221, GREY);
 }
 static void decimal(char* str, unsigned n) {
     unsigned t = 0;
@@ -97,7 +92,8 @@ static void decimal(char* str, unsigned n) {
     str[1] = '0' + n;
 }
 /* The eleven header and transaction sectors occupy space on the host.
- * Scale against actual file bytes so the bar fills only after the final write. */
+ * Scale against actual file bytes so the bar fills only after the final write.
+ */
 void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned mib, int growing) {
     if (!a->render.active || mib > 80 || !mib)
         return;
@@ -113,26 +109,25 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     uint32_t mask = ops->lock(a->owner);
     ops->prepare(a->owner);
     if (old != phase) {
-        panel(s, growing ? "EXPAND DISK" : "CREATE DISK",
-              phase == 1 ? "1 / 2    Building disk.pnsc.tns" : "2 / 2    Checking disk.pnsc.tns");
-        text(s, "Keep the calculator on.", 14, 222, ACCENT);
-        rect(s, 22, 149, 276, 13, LINE);
+        panel(s, growing ? "Expanding disk" : "Creating disk",
+              phase == 1 ? "Writing disk.pnsc.tns" : "Checking disk.pnsc.tns");
+        center(s, "Keep the calculator on.", 218, GREY);
     }
     unsigned fill = 0, acc = 0;
-    for (unsigned i = 0; i < 270; i++) {
+    for (unsigned i = 0; i < 160; i++) {
         acc += done;
         if (acc >= size) {
             ++fill;
             acc -= size;
         }
     }
-    rect(s, 23, 150, 274, 11, BLACK);
-    rect(s, 25, 152, fill, 7, SELECTED);
+    rect(s, 80, 150, 160, 3, TRACK);
+    rect(s, 80, 150, fill, 3, WHITE);
     char amount[] = "00 / 00 MiB";
     decimal(amount, done >> 20);
     decimal(amount + 5, mib);
     rect(s, 125, 168, 75, 15, BLACK);
-    text(s, amount, 135, 168, WHITE);
+    center(s, amount, 168, WHITE);
     ops->publish(a->owner, s->pixels, s->stride, old != phase ? 0 : 150, old != phase ? 240 : 33);
     a->render.stage = tag;
     ops->unlock(a->owner, mask);

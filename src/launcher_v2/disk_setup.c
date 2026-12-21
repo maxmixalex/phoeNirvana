@@ -2,16 +2,16 @@
  * Original-OS file operations only. An existing disk is never a write target.
  * The setup dictionary is outside the PNCZ stream and never enters guest RAM.
  */
+#include "../nest/pn_nest_maintenance.h"
 #include "disk_family.h"
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
-#include "../nest/pn_nest_maintenance.h"
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
+#include "Sha256.h"
 #include "disk_setup.h"
 #include "expected_image.h"
-#include "pn_nest_setup_capacity31.h"
 #include "pn_nest.h"
-#include "Sha256.h"
+#include "pn_nest_setup_capacity31.h"
 #include <string.h>
 
 typedef void PN_FILE;
@@ -33,7 +33,7 @@ extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 static int stop(struct pn_disk_progress* ui, const char* msg) {
     const char* items[1];
     items[0] = "Return to original OS";
-    ui->menu(ui, "DISK STATUS", msg, items, 1);
+    ui->menu(ui, "Disk status", msg, items, 1);
     return -1;
 }
 static unsigned capacity(int slot) {
@@ -71,8 +71,8 @@ static int choose(struct pn_disk_progress* ui, int current_slot) {
         items[i] = sizes[i];
     }
     int create = current_slot < 0;
-    int n = ui->menu(ui, create ? "CREATE DISK" : "EXPAND DISK",
-                     create ? "Select disk capacity" : "Select new capacity", items, count);
+    int n = ui->menu(ui, create ? "Create disk" : "Expand disk",
+                     create ? "Choose a size" : "Choose a larger size", items, count);
     if (n < 1 || (unsigned)n > count)
         return -1;
     int slot = first + n - 1;
@@ -80,7 +80,7 @@ static int choose(struct pn_disk_progress* ui, int current_slot) {
     char grow[] = "Grow to 00 MiB";
     digits(label + 7, slot);
     digits(grow + 8, slot);
-    return confirm(ui, create ? "CREATE DISK" : "EXPAND DISK",
+    return confirm(ui, create ? "Create disk" : "Expand disk",
                    create ? "Save disk.pnsc.tns beside the launcher?"
                           : "Keep the old disk as backup.pnsc.tns?",
                    create ? label : grow)
@@ -165,7 +165,8 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
             pn_fclose(input);
         return stop(ui, "Copy the full payload.pncz.tns first.");
     }
-    /* mkdir is our ownership boundary. Never reuse a partial file after a reset. */
+    /* mkdir is our ownership boundary. Never reuse a partial file after a reset.
+     */
     if (pn_mkdir(WORK, 0700)) {
         pn_fclose(input);
         return stop(ui, "Check phoe-DiskSetup in Documents.");
@@ -272,7 +273,7 @@ int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_hando
         const char* items[2];
         items[0] = "Restore backup";
         items[1] = "Create a separate disk";
-        int action = ui->menu(ui, "DISK RECOVERY", "Found backup.pnsc.tns", items, 2);
+        int action = ui->menu(ui, "Disk recovery", "Found backup.pnsc.tns", items, 2);
         if (action == 1) {
             slot = identify(backup, scratch, 1);
             if (slot >= 0 && absent(ui->live) && absent(LEGACY) && !pn_rename(backup, ui->live))
@@ -395,20 +396,20 @@ void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* hos
     items[0] = "Grow disk";
     items[1] = ui->legacy ? "Move beside launcher" : "Move to root";
     items[2] = "Archive disk";
-    int a = ui->menu(ui, "DISK MANAGER", detail, items, 3);
+    int a = ui->menu(ui, "Disk manager", detail, items, 3);
     int dst = -1;
     if (a == 1) {
         dst = choose(ui, slot);
         if (dst < 0)
             return;
     } else if (a == 2) {
-        if (!confirm(ui, "MOVE DISK",
+        if (!confirm(ui, "Move disk",
                      ui->legacy ? "Move to disk.pnsc.tns beside the launcher?"
                                 : "Move to /phoe-os.pnsc at the root?",
                      items[1]))
             return;
     } else if (a == 3) {
-        if (!confirm(ui, "ARCHIVE DISK", "Rename the disk to backup.pnsc.tns?", items[2]))
+        if (!confirm(ui, "Archive disk", "Rename the disk to backup.pnsc.tns?", items[2]))
             return;
     } else
         return;
