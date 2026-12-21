@@ -3,7 +3,7 @@
 #include "pn_launcher_preflight.h"
 #ifdef PN_LAUNCH_ANIMATION
 #include "pn_launcher_animation.h"
-struct container_progress {struct pnla_state *animation;uint32_t read;};
+struct container_progress {struct pnla_state *animation;uint32_t read;const char *path;};
 #endif
 extern void *pn_fopen(const char *,const char *);
 extern uint32_t pn_fread(void *,uint32_t,uint32_t,void *);
@@ -12,7 +12,13 @@ extern int pn_fclose(void *);
 extern void *pn_malloc(uint32_t);
 extern void pn_free(void *);
 extern int pn_control_irqs(int);
-static void *open_existing(void *owner,const char *path) {(void)owner;return pn_fopen(path,"rb");}
+static void *open_existing(void *owner,const char *path) {
+#ifdef PN_DISK_FAMILY
+    path=((struct container_progress*)owner)->path;
+#else
+    (void)owner;
+#endif
+    return pn_fopen(path,"rb");}
 static uint32_t read_existing(void *owner,void *f,void *data,uint32_t bytes) {
     uint32_t got=pn_fread(data,1,bytes,f);
 #ifdef PN_LAUNCH_ANIMATION
@@ -36,11 +42,11 @@ int pnl_validate_container(const char *program,uint8_t *scratch,uint32_t bytes,
 }
 int pnl_validate_container_progress(const char *program,uint8_t *scratch,uint32_t bytes,
                            const uint8_t identity[32],struct pnla_state *animation) {
-    struct container_progress progress={animation,0};
+    struct container_progress progress={animation,0,program};
 #endif
     struct pnl_read_io io;struct pnl_observation observation;(void)program;
 #ifdef PN_DISK_FAMILY
-    if(bytes<PNL_CONTAINER_BYTES||bytes>22528u+32768u*2048u)return PNL_ARGUMENT;
+    if(bytes<PNL_CONTAINER_BYTES||bytes>22528u+40960u*2048u)return PNL_ARGUMENT;
 #else
     if(bytes!=PNL_CONTAINER_BYTES)return PNL_ARGUMENT;
 #endif

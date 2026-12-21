@@ -578,8 +578,12 @@ int pn_main(int argc, char **argv) {
     struct pn_disk_progress ui={.draw=setup_frame,.owner=&animation,.ops=&animation_ops};
     int slot=pn_disk_select(path,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
     if(slot<0){pn_free(scratch);return 0;}
-    scratch[8192+PN_DISK_SLOT]=(uint8_t)(slot+1);
-    scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~(slot+1);
+    uint8_t token=(slot+1)|(ui.legacy?0:128);
+    scratch[8192+PN_DISK_SLOT]=token;
+    scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
+    const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
+        (const volatile uint16_t *)0x900e0014u:0;
+    if(keys&&(*keys&64u))goto manage;
     const uint8_t *volume=pn_disk_id[slot];
     uint32_t volume_bytes=rd32(volume+20);
 #else
@@ -642,6 +646,9 @@ int pn_main(int argc, char **argv) {
 #endif
     ANIMATION(PNLA_PAYLOAD_READ,128,bytes);
     for (uint32_t done=128;done<bytes;) {
+#ifdef PN_DISK_FAMILY
+        if(keys&&(*keys&64u))goto manage;
+#endif
         uint32_t n=bytes-done;if(n>65536u)n=65536u;
         if (pn_fread(payload+done,1,n,f)!=n) {error="Compressed image read was incomplete.";goto out;}
 #ifdef PN_PAIRED_DECODE
@@ -683,7 +690,11 @@ int pn_main(int argc, char **argv) {
     journal_error = 4;
     pn_stage_note(PN_STAGE_RESOURCE, volume_bytes, 0);
     ANIMATION(PNLA_CONTAINER,0,volume_bytes);
+#ifdef PN_DISK_FAMILY
+    int prepared = PN_PREPARE_RESOURCES(ui.live, scratch, volume_bytes, volume);
+#else
     int prepared = PN_PREPARE_RESOURCES(argv[0], scratch, volume_bytes, volume);
+#endif
     if (prepared) { journal_detail = (uint32_t)prepared; error = pn_resource_error(prepared); goto out; }
 #ifdef PN_LAUNCH_NEST
     /* Ordinary stock filesystem ownership still applies here. Only after
@@ -755,6 +766,18 @@ int pn_main(int argc, char **argv) {
      * inside error_message's 159-character body limit; no new heap allocation. */
     format_device_error(path, 160, result, diagnostic);
     error = path;
+#ifdef PN_DISK_FAMILY
+    goto out;
+manage:
+    if(f)pn_fclose(f);
+    pnla_restore(&animation.state);
+    if(animation.backup)pn_free(animation.backup);
+    if(payload)pn_free(payload);
+    animation.backup=0; animation.payload=0; animation.payload_bytes=0;
+    pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
+    pn_free(scratch);
+    return 0;
+#endif
 out:
 #ifdef PN_LAUNCH_ANIMATION
     pnla_failure(&animation.state,PN_STAGE_ERROR_HOST_FILE+journal_error);

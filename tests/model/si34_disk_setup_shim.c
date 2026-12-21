@@ -33,7 +33,7 @@ int pn_unlink(const char* p) {
     return unlink(file);
 }
 int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
-    if (r || !bytes)
+    if (!r || !bytes)
         abort();
     return !strcmp(fault, "full") ? PNNEST_NO_SPACE : 0;
 }
@@ -50,7 +50,8 @@ int main(int argc, char** argv) {
     buttons = argv[3];
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw};
-    int slot = pn_disk_select("/payload.pncz.tns", buf, NULL, &ui);
+    struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
+    int slot = pn_disk_select("/payload.pncz.tns", buf, &host, &ui);
     if (irq_mask != 7 || *buttons)
         abort();
     printf("%d\n", slot);

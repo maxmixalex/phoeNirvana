@@ -57,7 +57,7 @@ int pncb_apply(void *image,uint32_t bytes,const struct pncb_layout *l,
        !uuid(l->template_identity)||word(l->template_identity+16)!=1||
        word(l->template_identity+20)!=8192u) return PNCB_LAYOUT;
     sectors=word(identity+16);
-    if(!uuid(identity)||(sectors!=8192u&&sectors!=16384u&&sectors!=24576u&&sectors!=32768u)||
+    if(!uuid(identity)||(!sectors||sectors>40960u||sectors%8192u)||
        word(identity+20)!=22528u+2048u*sectors||word(identity+24)!=1||word(identity+28))
         return PNCB_IDENTITY;
     identity_at=l->resident_identity_offset;

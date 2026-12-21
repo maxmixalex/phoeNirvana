@@ -1,3 +1,4 @@
+extern const char pnr_disk_path[128];
 #include "resident_init31_platform.h"
 #include "resident31.h"
 #include "rel31_file_service.h"
@@ -890,7 +891,7 @@ int32_t pnr_initialize(void)
         struct pnr3_config cfg;
         copy(cfg.uuid,pnr_configuration.identity.uuid,16);
         cfg.sectors=pnr_configuration.identity.sectors; cfg.epoch=pnr_configuration.epoch;
-        cfg.payload=pnr_configuration.payload_ptr; cfg.path="A:\\phoe-os.pnsc";
+        cfg.payload=pnr_configuration.payload_ptr; cfg.path=pnr_disk_path;
         if(pnr3_init(&pnr_format3,&cfg,format3_lease,0,pnr_lower_sync,0)) goto failed;
     }
 #else

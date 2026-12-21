@@ -1,11 +1,22 @@
-# phoeNirvana W23
+# phoeNirvana W24
 
-Use the private package on a 32 MiB CM-C CAS with original OS 3.1.0.392 and Ndless r914. Charge first and back up important files. The guest is 6.4.0.74.
+For CM-C CAS with 32 MiB, original 3.1.0.392 and Ndless r914. Guest 6.4.0.74. This release has offline results only. Charge first and export important documents and saves.
 
-Copy Launcher.tns and payload.pncz.tns to My Documents → phoeNirvana on the original system. Disconnect USB and open Launcher. An existing W22 disk can keep its W22 payload. The full W23 payload is needed to create a new disk.
+## Start
 
-Choose a size group, then 16, 32, 48 or 64 MiB, then Create. Tab moves focus. Esc cancels. If you expected an existing disk, cancel and check your archives. Let both disk passes finish without resetting. Choose your language and font size. Try saving and reopening a copy. Do not send OS updates. Return from Home with 5 → 9 → Enter.
+Copy both launcher.tns and payload.pncz.tns from the private package to My Documents → phoeNirvana on the original OS. Keep existing disks, nest and ndless. Disconnect USB. Open launcher. If you expected an existing disk and see a new disk prompt, press Esc and locate your disk.
 
-After a successful launch, old phoe-seed.tns, si34-promote.tns, launcher-u3-16.tns and completed phoe-install- folders can be removed. Keep nest, ndless and archives.
+For a new installation, press Tab to select Next and Enter to cycle through 16, 32, 48, 64 and 80 MiB. Select the size, then Create. Wait for both passes without resetting. Select language and font size. Save and reopen a document copy. To return from guest Home, press 5 → 9 → Enter. Avoid OS update transfers.
 
-The disk lives at /phoe-os.pnsc outside Documents. Removing the launcher leaves it intact. Export important guest files first. Copy Archive.tns and Restore.tns for the existing capacity to the launcher folder. Run Archive in the original OS. Wait for success before touching any files. Keep the entire new phoe-archive- folder and the matching Restore tool. Restoring requires an empty live slot. Archiving does not free space. Deleting the archive permanently discards the disk. A newly created disk does not migrate documents.
+## Manage
+
+Hold M while the image loads and release when the disk size appears. Use Tab and Enter. Esc cancels.
+
+- **Manage → Move here** moves /phoe-os.pnsc into the launcher directory as disk.pnsc.tns. An existing disk can stay at the root. If both exist, move the local copy aside first.
+- **Grow** needs space for the entire new disk. The old disk becomes backup.pnsc.tns. Reopen the launcher and check your documents before removing the backup.
+- **Manage → Archive** renames the disk to backup.pnsc.tns. Open the launcher with no active disk and choose Restore. To roll back a growth, first move the newer disk to your computer. Older multi-file W23 archives require their matching restore tool.
+- To uninstall, export the disk and other files you need, then remove the launcher, payload and any unwanted disk files. Archiving alone frees no space.
+
+If the disks cannot coexist, copy disk.pnsc.tns to your computer as old.tns. From an empty working directory containing the script and old.tns, run `python grow_disk.py old.tns 80` using Python 3.10 or newer. Keep both copies on your computer. Check the new disk fits before replacing the handheld copy. Large transfers still need device testing.
+
+If interrupted, preserve the original and backup files. Only clear phoe-DiskSetup after locating your disk. Keep unsaved edits open and try Save As if a save fails. Avoid factory reset.

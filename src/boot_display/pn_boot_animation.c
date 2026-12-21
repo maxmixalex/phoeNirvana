@@ -180,7 +180,7 @@ int pnba_caption(volatile uint16_t *pixels,uint32_t stride,uint32_t stage) {
         name=(stage>>16)==1u?"Creating disk":"Checking disk";
         total=(stage>>8)&255u;
         stage&=255u;
-        if(!total||total>64u||stage>total)return 0;
+        if(!total||total>80u||stage>total)return 0;
     }else
 #endif
     {

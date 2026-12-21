@@ -28,7 +28,7 @@ int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
     clear(observation,sizeof(*observation));
     uint32_t sectors=read32(identity+16);
 #ifdef PN_DISK_FAMILY
-    if(!sectors||sectors>32768u||sectors%8192u)goto finished;
+    if(!sectors||sectors>40960u||sectors%8192u)goto finished;
 #else
     if(sectors!=PNL_CONTAINER_SECTORS)goto finished;
 #endif
@@ -117,7 +117,7 @@ int pn_launcher_preflight(const char *program,uint8_t *scratch,uint32_t bytes,
 const char *pn_launcher_error(int result) {
     switch(result) {
     case PNL_ARGUMENT:return "Container identity or validation memory is invalid.";
-    case PNL_OPEN:return "Cannot open existing /phoe-os.pnsc. No container was created.";
+    case PNL_OPEN:return "Cannot open the selected disk. No container was created.";
     case PNL_READ:return "Cannot read the virtual disk. Its file may be incomplete.";
     case PNL_HEADER:return "Container header, UUID, capacity or protocol does not match.";
     case PNL_TRAILING:return "Container length or final read status does not match.";

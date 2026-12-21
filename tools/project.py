@@ -11,6 +11,7 @@ CODEC = f"{BOOT}/compressed"
 PYTHON = (
     "build.py",
     "tools/project.py",
+    "tools/grow_disk.py",
     "tools/si34_state_writer.py",
     "tools/si34_launcher_handoff/disk_family.py",
     "tools/cx64_raster.py",
@@ -23,13 +24,16 @@ C = (
     f"{CODEC}/crc32.c",
     f"{CODEC}/pn_compressed.c",
     "src/boot_hash/pn_sha256_armv5.c",
+    "src/launcher_v2/disk_grow.c",
 )
 FORMAT_ONLY = (
     f"{BOOT}/include/pn_platform_identity.h",
     f"{CODEC}/pn_compressed.h",
     "src/launcher_v2/disk_setup.h",
+    "src/launcher_v2/disk_grow.h",
     "src/launcher_v2/disk_setup.c",
     "tests/model/si34_disk_setup_shim.c",
+    "tests/model/grow.c",
 )
 FLAGS = (
     "-std=c11",
@@ -69,8 +73,8 @@ def check(task: str) -> None:
             )
             (root / "disk_family.h").write_text(
                 "#include <stdint.h>\n#define PN_BASE_BYTES 512u\n#define PN_SETUP_BYTES 10752u\n"
-                "extern const uint8_t pn_disk_id[4][32],pn_disk_hash[4][32];\n"
-                "extern const uint16_t pn_first[5];\n"
+                "#define PN_DISK_COUNT 5u\nextern const uint8_t pn_disk_id[5][32],pn_disk_hash[5][32];\n"
+                "extern const uint16_t pn_first[6];\n"
                 "extern const struct {uint16_t index,count;} pn_runs[];\n"
             )
             run(
@@ -80,6 +84,7 @@ def check(task: str) -> None:
                 "--",
                 *FLAGS,
                 "-Isrc/nest",
+                "-Isrc/stock_container",
                 f"-I{root}",
             )
     elif task == "identity":

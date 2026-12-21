@@ -1,4 +1,4 @@
-"""Pack four pinned PNSC images into a shared sector dictionary after PNCZ."""
+"""Pack the supported PNSC images into a shared sector dictionary after PNCZ."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import struct
 from pathlib import Path
 
 
-def pack(family: Path, payload: Path, out: Path) -> None:
+def pack(family: Path, payload: Path, out: Path, extra: Path | None = None) -> None:
     base = payload.read_bytes()
     pages = {bytes(2048): 0, b"\xff" * 2048: 1}
     runs: list[list[int]] = []
@@ -19,10 +19,29 @@ def pack(family: Path, payload: Path, out: Path) -> None:
     members.sort(key=lambda x: x["storage"]["sectors"])
     if [x["storage"]["sectors"] for x in members] != [8192, 16384, 24576, 32768]:
         raise ValueError("Expected the four supported volumes")
+    if extra is not None:
+        data = extra.read_bytes()
+        if (
+            len(data) != 40960 * 2048 + 22528
+            or data[32:48] != bytes.fromhex(members[-1]["storage"]["uuid"])[:15] + b"P"
+        ):
+            raise ValueError("Unexpected 80 MiB geometry")
+        members.append(
+            {
+                "storage": {
+                    "uuid": data[32:48].hex(),
+                    "sectors": 40960,
+                    "initial_container_sha256": hashlib.sha256(data).hexdigest(),
+                }
+            }
+        )
     for member in members:
         s = member["storage"]
-        source = json.loads(Path(member["binding"]["path"]).read_text())["inputs"]["container"]
-        disk = Path(source["path"]).read_bytes()
+        if extra is not None and s["sectors"] == 40960:
+            disk = data
+        else:
+            source = json.loads(Path(member["binding"]["path"]).read_text())["inputs"]["container"]
+            disk = Path(source["path"]).read_bytes()
         digest = hashlib.sha256(disk).digest()
         if (
             digest.hex() != s["initial_container_sha256"]
@@ -56,9 +75,10 @@ def pack(family: Path, payload: Path, out: Path) -> None:
     (out / "disk_family.h").write_text(
         "#pragma once\n#include <stdint.h>\n"
         f"#define PN_BASE_BYTES {len(base)}u\n#define PN_SETUP_BYTES {target.stat().st_size}u\n"
+        f"#define PN_DISK_COUNT {len(ids)}u\n"
         "#define PN_DISK_SLOT 0x41eu\n"
-        "static const uint8_t pn_disk_id[4][32]={" + ",".join(ids) + "};\n"
-        "static const uint8_t pn_disk_hash[4][32]={" + ",".join(hashes) + "};\n"
+        "static const uint8_t pn_disk_id[][32]={" + ",".join(ids) + "};\n"
+        "static const uint8_t pn_disk_hash[][32]={" + ",".join(hashes) + "};\n"
         "static const uint16_t pn_first[]={" + ",".join(map(str, offsets)) + "};\n"
         "static const struct {uint16_t index,count;} pn_runs[]={" + table + "};\n"
     )

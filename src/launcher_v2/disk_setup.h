@@ -10,7 +10,10 @@ struct pn_disk_progress {
     const struct pnla_ops* ops;
     uint8_t* buffer;
     unsigned size, mib;
+    char live[128];
+    int legacy;
 };
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
+void pn_disk_manage(int, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 int pn_disk_tail(void*);
 #endif

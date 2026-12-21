@@ -2,7 +2,7 @@
 
 phoeNirvana boots a guest system in RAM and keeps its documents on a separate virtual disk. The original system stays installed. The guest runs on the same CPU and uses a resident storage service.
 
-**Current test device** — TI-Nspire CM-C CAS, 32 MiB, original 3.1.0.392, guest CX II CAS 6.4.0.74. W23 offers 16, 32, 48 or 64 MiB virtual disks. This update has offline results only.
+**Current test device** — TI-Nspire CM-C CAS, 32 MiB, original 3.1.0.392, guest CX II CAS 6.4.0.74. W24 supports 16, 32, 48, 64 and 80 MiB disks with one launcher. Hold M while loading to manage the disk. This update has offline results only.
 
 ## Using an existing private package
 
@@ -12,6 +12,6 @@ This source repository contains no calculator firmware, keys, bootable image or 
 
 ## Development
 
-[Build and checks](docs/development/quality.md) · [W23 changes and limits](docs/development/W23.md) · [Historical results](docs/STATUS.md) · [Private dependencies](docs/PRIVATE-DEPENDENCIES.md)
+[Build and checks](docs/development/quality.md) · [W24 changes and limits](docs/development/W24.md) · [Historical results](docs/STATUS.md) · [Private dependencies](docs/PRIVATE-DEPENDENCIES.md)
 
 The public branch includes host tests, the ARM decoder, selected native adapters, the Lua state writer and a Firebird-based model. See [source provenance](UPSTREAM-BASELINE.md), [excluded inputs](docs/EXCLUSIONS.md) and [licenses](LICENSES.md).

@@ -16,7 +16,7 @@ The first command group matches CI. Lupa supplies Lua 5.1 for the state writer t
 | Command after python tools/project.py | Scope |
 | --- | --- |
 | lint-check | Ruff syntax and undefined names across first-party Python, then the stricter rules for the maintained file list |
-| format-check, type-check | Ruff format and strict mypy on the entry points, state writer packer, disk family packer and raster tools |
+| format-check, type-check | Ruff format and strict mypy on the entry points, state writer packer, disk family packer, offline disk growth and raster tools |
 | c-format-check, c-tidy | clang-format and clang-tidy on platform identity, its fixture, the portable decoder, CRC, memory, hash adapter and installer with synthetic declarations |
 | identity | Compile and execute the synthetic manufacturer and OS profile cases |
 | format | Rewrite formatting on the maintained list only |

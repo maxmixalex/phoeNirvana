@@ -18,17 +18,19 @@ class DiskFamily(unittest.TestCase):
             root = Path(name)
             docs = root / "documents"
             docs.mkdir()
-            disk = root / "phoe-os.pnsc"
+            disk = docs / "disk.pnsc.tns"
             header = root / "expected_image.h"
             header.write_text("static const unsigned char pn_expected_header[128]={0};\n")
             base = root / "base"
             base.write_bytes(bytes(512))
             specs = []
-            for i in range(1, 5):
+            for i in range(1, 6):
                 sectors = 8192 * i
                 path = root / f"disk-{i}"
                 with path.open("wb") as stream:
                     stream.write(bytes(20) + sectors.to_bytes(4, "little"))
+                    stream.seek(32)
+                    stream.write(bytes(15) + bytes([i * 16]))
                     stream.seek(2048)
                     stream.write(b"Q" * 2048 + b"\xff" * 4096 + b"Q" * 2048)
                     stream.truncate(22528 + sectors * 2048)
@@ -41,16 +43,16 @@ class DiskFamily(unittest.TestCase):
                         "binding": {"path": str(binding)},
                         "storage": {
                             "sectors": sectors,
-                            "uuid": f"{i:032x}",
+                            "uuid": f"{i * 16:032x}",
                             "initial_container_sha256": digest,
                         },
                     }
                 )
             family = root / "family.json"
-            family.write_text(json.dumps({"capacities": list(reversed(specs))}))
-            pack(family, base, root)
+            family.write_text(json.dumps({"capacities": list(reversed(specs[:4]))}))
+            pack(family, base, root, root / "disk-5")
             payload = root / "payload.pncz.tns"
-            self.assertEqual(payload.stat().st_size, 512 + 5 * 2048)
+            self.assertEqual(payload.stat().st_size, 512 + 6 * 2048)
             sdk = "legacy/CM24/source/boot/compressed/vendor/7zip"
             exe = root / "setup"
             subprocess.run(
@@ -68,6 +70,8 @@ class DiskFamily(unittest.TestCase):
                     f"-I{root}",
                     f"-I{sdk}",
                     "-Isrc/nest",
+                    "-Isrc/stock_container",
+                    "src/stock_container/pnsc_transaction.c",
                     "-Isrc/launcher_v2",
                     "tests/model/si34_disk_setup_shim.c",
                     "src/launcher_v2/disk_setup.c",
@@ -84,11 +88,11 @@ class DiskFamily(unittest.TestCase):
 
             self.assertEqual(play("3"), -1)
             self.assertEqual(play("13"), -1)
-            self.assertEqual(play("113"), -1)
-            self.assertEqual(play("1113"), -1)
-            self.assertEqual(play("122", "full"), -1)
+            self.assertEqual(play("23"), -1)
+            self.assertEqual(play("2113"), -1)
+            self.assertEqual(play("212", "full"), -1)
             self.assertFalse(disk.exists())
-            for i, buttons in enumerate(("112", "122", "212", "222")):
+            for i, buttons in enumerate(("12", "212", "2212", "22212", "222212")):
                 self.assertEqual(play(buttons), i)
                 with disk.open("rb") as stream:
                     self.assertEqual(
@@ -102,10 +106,15 @@ class DiskFamily(unittest.TestCase):
                 with disk.open("rb") as stream:
                     stream.seek(4096)
                     self.assertEqual(stream.read(4), b"edit")
+                legacy = root / "phoe-os.pnsc"
+                legacy.write_bytes(disk.read_bytes()[:24])
+                self.assertEqual(play(""), -1)
                 disk.unlink()
+                self.assertEqual(play(""), i)
+                legacy.unlink()
             with payload.open("r+b") as stream:
                 stream.seek(512)
                 stream.write(b"X")
-            self.assertEqual(play("112"), -1)
+            self.assertEqual(play("12"), -1)
             self.assertFalse(disk.exists())
             self.assertEqual(list(docs.iterdir()), [])

@@ -17,3 +17,5 @@ const struct pnr_config pnr_configuration
     {{PNR_STORAGE_UUID},1,PNR_STORAGE_SECTORS},
     0x1153b000u,0x11539000u
 };
+
+const char pnr_disk_path[128] __attribute__((aligned(4))) = "A:\\phoe-os.pnsc";
