@@ -12,12 +12,8 @@ SIZE = 256
 def build_mount_progress(source: Path, output: Path) -> bytes:
     obj = output / "cx_mount_progress.o"
     raw = obj.with_suffix(".bin")
-    subprocess.run(
-        ["arm-none-eabi-as", "-mcpu=arm926ej-s", "-o", obj, source], check=True
-    )
-    subprocess.run(
-        ["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", obj, raw], check=True
-    )
+    subprocess.run(["arm-none-eabi-as", "-mcpu=arm926ej-s", "-o", obj, source], check=True)
+    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", obj, raw], check=True)
     return raw.read_bytes()
 
 
@@ -28,8 +24,7 @@ def install_mount_progress(image: bytearray, code: bytes) -> None:
     if (
         len(code) != SIZE
         or len(image) < offset + SIZE
-        or struct.unpack_from("<3I", image, site - 4)
-        != (0x1AFFFFED, 0xE594001C, 0xEBFFF674)
+        or struct.unpack_from("<3I", image, site - 4) != (0x1AFFFFED, 0xE594001C, 0xEBFFF674)
         or any(image[offset : offset + SIZE])
     ):
         raise ValueError("CX native window or progress slot changed")

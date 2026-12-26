@@ -25,9 +25,7 @@ SITES = {
 
 def install(image: bytearray, out: Path) -> None:
     """The input is an assembled guest overlay, never a PNOS file."""
-    install_mount_progress(
-        image, build_mount_progress(SOURCE / "cx_mount_progress.S", out)
-    )
+    install_mount_progress(image, build_mount_progress(SOURCE / "cx_mount_progress.S", out))
     elf = out / "trace.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(
@@ -60,9 +58,9 @@ def install(image: bytearray, out: Path) -> None:
         raise ValueError("CX splash reservation changed")
     image[TRACE - BASE : TRACE - BASE + len(body)] = body
     for pc, (expected, name) in SITES.items():
-        if struct.unpack_from("<I", image, pc - BASE)[
-            0
-        ] != expected or not TRACE <= syms[name] < TRACE + len(body):
+        if struct.unpack_from("<I", image, pc - BASE)[0] != expected or not TRACE <= syms[
+            name
+        ] < TRACE + len(body):
             raise ValueError(f"unexpected CX startup site {name}")
         struct.pack_into("<I", image, pc - BASE, branch(pc, syms[name]))
     for at, value in (

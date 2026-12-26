@@ -77,16 +77,12 @@ def verify(image: bytes) -> None:
         cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
         cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
         cpu.reg_write(arm.UC_ARM_REG_R4, WINDOW)
-        old = [
-            cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)
-        ]
+        old = [cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)]
         cpu.emu_start(START if ttbr == NATIVE else MOUNT, STOP, count=500000)
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0xD3
-        assert old == [
-            cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)
-        ]
+        assert old == [cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)]
         assert word(WINDOW + 40) == 0
 
     put(WD, 390000000, 100000000, 3, 0, 0)
@@ -108,10 +104,7 @@ def verify(image: bytes) -> None:
         run()
     assert ticks.count(TICK) == 78 and ticks.count(POLL) == 4
     assert word(MOUNT + 248) == 623 and word(MOUNT + 252) == 4
-    assert (
-        writes
-        == [(WD + 0xC00, 4, 0x1ACCE551), (WD, 4, 390000000), (WD + 0xC00, 4, 0)] * 4
-    )
+    assert writes == [(WD + 0xC00, 4, 0x1ACCE551), (WD, 4, 390000000), (WD + 0xC00, 4, 0)] * 4
     assert word(WINDOW + 36) == 663
 
     # Exercise the real filesystem call site with nonzero arguments. A draw
@@ -161,9 +154,7 @@ def verify(image: bytes) -> None:
     put(0x116E8A80 + 20, 0xFFFFFFFF, 0xFFFFE889)
     execute(0x116E08A4, 0x116E08A8)
     assert read()[6:8] == (57, 0x5501) and read()[11:13] == (0xFFFFFFFF, 0xFFFFE889)
-    assert (
-        struct.unpack("<H", cpu.mem_read(0x12800000 + 2 * (240 * 79 + 120), 2))[0] != 0
-    )
+    assert struct.unpack("<H", cpu.mem_read(0x12800000 + 2 * (240 * 79 + 120), 2))[0] != 0
     execute(0x103A26E4, 0x103A26E8)
     assert read()[6:8] == (57, 0x5501)  # retain first fatal error
     sample(62)
@@ -202,6 +193,4 @@ if __name__ == "__main__":
         else:
             raise AssertionError("double installation")
     verify(bytes(target))
-    print(
-        "CX mount arguments, bounded watchdog, W-panel error and retained diagnostics passed"
-    )
+    print("CX mount arguments, bounded watchdog, W-panel error and retained diagnostics passed")
