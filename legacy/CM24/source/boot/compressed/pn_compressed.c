@@ -65,7 +65,7 @@ static void digest(const void* src, uint32_t bytes, unsigned char out[32]) {
 #endif
     Sha256_Final(&state, out);
 }
-static void erase(unsigned char* dst, uint32_t bytes) {
+static __attribute__((unused)) void erase(unsigned char* dst, uint32_t bytes) {
     volatile unsigned char* p = dst;
     while (bytes--)
         *p++ = 0;
@@ -162,6 +162,9 @@ static void arm_unfilter(unsigned char* dst, uint32_t bytes) {
     }
 }
 
+#ifdef PN_PACKAGE39
+#include "pn_layers.inc"
+#else
 int pncp_decode(const void* source, uint32_t source_bytes, void* destination, uint32_t capacity) {
     const unsigned char* src = (const unsigned char*)source;
     unsigned char* dst = (unsigned char*)destination;
@@ -302,3 +305,5 @@ int pncp_decode(const void* source, uint32_t source_bytes, void* destination, ui
     }
     return PNCP_OK;
 }
+
+#endif

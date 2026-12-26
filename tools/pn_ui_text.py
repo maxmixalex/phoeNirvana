@@ -186,11 +186,11 @@ def catalog(
                 check("6.4.0.74" in body, "version")
             if i == 3:
                 check(
-                    "ndless_resources.tns" in body and "pn-<name>/ndless" in body,
+                    "ndless_resources.tns" in body and "boot/<name>/ndless" in body,
                     "resource location",
                 )
             if i == 4:
-                check("pn-<name>/nest" in body and "phoeNirvana/nest" in body, "Nest location")
+                check("boot/<name>/nest" in body and "phoeNirvana/nest" in body, "Nest location")
             pages.append(
                 "{"
                 + ",".join(

@@ -2,9 +2,9 @@
 
 phoeNirvana boots a guest system in RAM and keeps its documents on a separate virtual disk. The original system stays installed. The guest runs on the same CPU and uses a resident storage service.
 
-**One package for two hosts.** W38 uses the same `launcher.tns` and `payload.pncz.tns` on CM-C CAS 3.1.0.392 and first-generation CX non-CAS 4.5.0.1180. Each loads the matching edition of 6.4.0.74. Hold [EE] at launch to create, select or expand a disk. Both systems support named 16, 32, 48, 64 and 80 MiB disks as free space permits. The [offline tool](tools/cx_gui/README.md) is optional.
+**W39 Boot Manager** runs the same `launcher.tns` on CM-C CAS 3.1.0.392 and first-generation CX non-CAS 4.5.0.1180. It discovers matching 6.4.0.74 packages under `os/`. Create a record, choose 16, 32, 48, 64 or 80 MiB and press [Enter] to start it. Each record has its own disk, Ndless resources and Nest queue. Press [Menu] for record operations or [Scratchpad] for settings.
 
-Earlier CM builds ran on hardware. On a Rev. AC CX, the [storage check](src/cx_check/README.md) passed, but W38 stopped at the launcher's 23 MiB allocation step on the handheld. The guest did not start.
+W38 failed on a Rev. AC CX at a 23 MiB allocation. W39 decodes directly into guest RAM after leaving the host OS. On CX the compressed input can be split into 256 KiB pieces. Both host configurations reached 6.4 in a model. Physical testing of W39 is pending.
 
 ## Using an existing private package
 
@@ -14,7 +14,7 @@ This source repository contains no calculator firmware, keys, bootable image or 
 
 ## Development
 
-[Boot Manager requirements and architecture (中文)](docs/development/boot-manager.zh-CN.md) describe the planned replacement for W38. The W38 package still uses the layout above.
+[Boot Manager requirements and architecture (中文)](docs/development/boot-manager.zh-CN.md) · [Implementation and limitations](docs/development/W39.md) · [Offline PNOS editor](tools/pnos/pnos.html)
 
 [Build and checks](docs/development/quality.md) · [W38 notes](docs/development/W38.md) · [W37 notes](docs/development/W37.md) · [W36 notes](docs/development/W36.md) · [W35 notes](docs/development/W35.md) · [W34 notes](docs/development/W34.md) · [W33 notes](docs/development/W33.md) · [W32 notes](docs/development/W32.md) · [W31 CX port](docs/development/W31.md) · [W30 engineering notes](docs/development/W30.md) · [W29 CM changes](docs/development/W29.md) · [Historical results](docs/STATUS.md) · [Private dependencies](docs/PRIVATE-DEPENDENCIES.md)
 

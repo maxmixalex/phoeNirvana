@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef PN_INSTANCE_H
 #define PN_INSTANCE_H
-/* Every disk uses <folder>\pn-<stem>\nest\. Its journal and recovery
- * files stay separate even for two clones of one factory volume. The name
- * travels in the existing checked Nest record. No extra SRAM. */
 static inline unsigned pn_ascii_fold(unsigned c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
@@ -20,42 +17,32 @@ static inline int pn_stem_ok(const char* s, unsigned n) {
 }
 static inline unsigned pn_disk_stem(const char* name) {
     unsigned n = 0;
-    while (n < 34 && name[n])
+    while (n <= 24 && name[n])
         n++;
-    if (n <= 9 || n == 34 || !pn_stem_ok(name, n - 9))
-        return 0;
-    for (unsigned i = 0; i < 9; i++)
-        if (pn_ascii_fold((unsigned char)name[n - 9 + i]) != (unsigned char)".pnsc.tns"[i])
-            return 0;
-    return n - 9;
+    return pn_stem_ok(name, n) ? n : 0;
 }
-/* queue is the normalized native root captured by the launcher. */
+/* Both SRAM and stock bindings derive the disk from the very same queue. */
 static inline int pn_instance_path(char out[128], const char* queue) {
     unsigned n = 0;
-    while (n < 256 && queue[n])
+    while (n < 128 && queue[n])
         n++;
-    if (n < 8 || n == 256 || queue[0] != 'A' || queue[1] != ':' || queue[2] != '\\')
+    if (n < 16 || n >= 128 || queue[0] != 'A' || queue[1] != ':' || queue[2] != '\\')
         return 0;
-    for (unsigned i = 0; i < 6; i++)
+    for (unsigned i = 0; i < 6; ++i)
         if (queue[n - 6 + i] != "\\nest\\"[i])
             return 0;
     unsigned end = n - 6, dir = end;
     while (dir && queue[dir - 1] != '\\')
         --dir;
-    if (dir < 3 || end - dir <= 3 || queue[dir] != 'p' || queue[dir + 1] != 'n' ||
-        queue[dir + 2] != '-')
+    if (dir < 8 || !pn_stem_ok(queue + dir, end - dir) || end + sizeof("\\disk.pnvd.tns") > 128)
         return 0;
-    /* pn_disk_stem already checked the name before native capture. */
-    const char* stem = queue + dir + 3;
-    unsigned len = end - dir - 3;
-    if (len > 24 || dir + len + sizeof(".pnsc.tns") > 128)
-        return 0;
-    for (unsigned i = 0; i < dir; i++)
+    for (unsigned i = 0; i < 6; ++i)
+        if (pn_ascii_fold((unsigned char)queue[dir - 6 + i]) != (unsigned)"\\boot\\"[i])
+            return 0;
+    for (unsigned i = 0; i < end; ++i)
         out[i] = queue[i];
-    for (unsigned i = 0; i < len; i++)
-        out[dir + i] = stem[i];
-    for (unsigned i = 0; i < sizeof(".pnsc.tns"); i++)
-        out[dir + len + i] = ".pnsc.tns"[i];
+    for (unsigned i = 0; i < sizeof("\\disk.pnvd.tns"); ++i)
+        out[end + i] = "\\disk.pnvd.tns"[i];
     return 1;
 }
 #endif

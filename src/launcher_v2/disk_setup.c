@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Original-OS file operations only. An existing disk is never a write target.
- * The setup dictionary is outside the PNCZ stream and never enters guest RAM.
+ * Boot records are directories. Enumeration is the only source of membership;
+ * the small preference file never authorizes a path or registers a disk.
  */
 #include "../boot_storage/pn_instance.h"
 #include "../nest/pn_nest_maintenance.h"
@@ -8,11 +8,9 @@
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
-#include "Sha256.h"
 #include "disk_setup.h"
-#if PN_BASE_BYTES
-#include "expected_image.h"
-#endif
+#include "boot_package.h"
+#include "pn_launcher_animation.h"
 #include "pn_nest.h"
 #include "pn_nest_setup_capacity31.h"
 #include <stddef.h>
@@ -30,13 +28,8 @@ extern void* pn_malloc(uint32_t);
 extern void pn_free(void*);
 extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 
-#define WORK "/documents/phoe-DiskSetup"
-#define PART WORK "/partial.tns"
 #define CHUNK 32768u
-
-/* Keep one menu, writer and copy-on-grow path. Only the immutable metadata
- * and the offset of the sector dictionary depend on the host. */
-#ifdef PN_CX_BYTES
+#ifdef PN_UNIFIED
 #define FAMILY(ui, name) ((ui)->cx ? pn_cx_##name : pn_##name)
 #else
 #define FAMILY(ui, name) pn_##name
@@ -64,47 +57,6 @@ static void digits(char* s, int slot) {
     s[0] = '0' + t;
     s[1] = '0' + v;
 }
-static int confirm(struct pn_disk_progress* ui, const char* title, const char* msg,
-                   const char* action) {
-    const char* items[2];
-    items[0] = "Cancel";
-    items[1] = action;
-    return ui->menu(ui, title, msg, items, 2);
-}
-static int choose_size(struct pn_disk_progress* ui, int current_slot, const char* detail) {
-    int first = current_slot + 1;
-    if (first >= (int)PN_DISK_COUNT)
-        return -1;
-    char sizes[PN_DISK_COUNT][8];
-    const char* items[PN_DISK_COUNT];
-    unsigned count = PN_DISK_COUNT - first;
-    for (unsigned i = 0; i < count; i++) {
-        memcpy(sizes[i], "00 MiB", 7);
-        digits(sizes[i], first + i);
-        items[i] = sizes[i];
-    }
-    int create = current_slot < 0;
-    for (;;) {
-        int n = ui->menu(ui, create ? "Create Disk" : "Expand Disk",
-                         create ? "Choose a size" : "Choose a larger size", items, count);
-        if (n < 0 || (unsigned)n > count)
-            return -2;
-        if (!n)
-            return -1;
-        int slot = first + n - 1;
-        char label[] = "Create 00 MiB disk";
-        char grow[] = "Grow to 00 MiB";
-        digits(label + 7, slot);
-        digits(grow + 8, slot);
-        int action = confirm(ui, create ? "Create Disk" : "Expand Disk",
-                             create ? detail : "Keep the old disk as backup.pnsc.tns?",
-                             create ? label : grow);
-        if (action < 0)
-            return -2;
-        if (action == 2)
-            return slot;
-    }
-}
 static int equal(const uint8_t* a, const uint8_t* b, unsigned n) {
     while (n--)
         if (*a++ != *b++)
@@ -122,104 +74,6 @@ static int exact_length(PN_FILE* f, unsigned bytes) {
     uint8_t last;
     return !pn_fseek(f, bytes - 1, 0) && read_all(f, &last, 1) && at_end(f);
 }
-#ifdef PN_CX_BYTES
-_Static_assert(PN_CM_BYTES + PN_CX_BYTES == PN_BASE_BYTES &&
-                   PN_BASE_BYTES + PN_CM_PAGES + PN_CX_PAGES == PN_SETUP_BYTES,
-               "payload layout");
-/* CM PNCZ, CX PNL4, optional CM pages then CX pages. Return the host's page
- * offset, or zero on failure. The CM boot path may skip both dictionaries,
- * but creation on either platform requires a complete payload. */
-static unsigned page_offset(PN_FILE* f, unsigned base, int cx, int allow_slim) {
-    uint8_t marker[8];
-    if (pn_fseek(f, base, 0) || !read_all(f, marker, sizeof(marker)))
-        return 0;
-    /* A legacy CM setup places its first PNSC header directly after PNCZ.
-     * Never mistake a PNL4 stream truncated to the old size for that file. */
-    if (!cx && equal(marker, (const uint8_t*)"PNSTX03", 8))
-        return exact_length(f, base + PN_CM_PAGES) ? base : 0;
-    const uint8_t pnl4[8] = {'P', 'N', 'L', '4', 0, 0, 0x70, 1};
-    if (base != PN_CM_BYTES || !equal(marker, pnl4, sizeof(marker)))
-        return 0;
-    if (allow_slim) {
-        uint8_t last;
-        if (pn_fseek(f, PN_BASE_BYTES - 1, 0) || !read_all(f, &last, 1))
-            return 0;
-        if (at_end(f))
-            return PN_BASE_BYTES;
-        if (pn_ferror(f))
-            return 0;
-    }
-    if (!exact_length(f, PN_SETUP_BYTES))
-        return 0;
-    return PN_BASE_BYTES + (cx ? PN_CM_PAGES : 0);
-}
-#endif
-int pn_disk_tail(PN_FILE* f, unsigned base) {
-#ifdef PN_CX_BYTES
-    if (base != PN_BASE_BYTES)
-        return page_offset(f, base, 0, 1) != 0;
-#endif
-    return exact_length(f, base + (PN_SETUP_BYTES - PN_BASE_BYTES));
-}
-static int expand(PN_FILE* input, PN_FILE* output, unsigned base, int slot, uint8_t* buf,
-                  struct pn_disk_progress* ui) {
-    /* Dictionary runs are often only one sector. Pack them into the existing
-     * buffer and reuse a full constant block until another run changes it. */
-    unsigned written = 0, used = 0, next = 0, solid = 2;
-    const uint16_t* first = FAMILY(ui, first);
-    for (unsigned run = first[slot]; run < first[slot + 1]; run++) {
-        unsigned index = FAMILY(ui, runs)[run].index, left = FAMILY(ui, runs)[run].count * 2048u;
-        if (index >= 2) {
-            if (next != index && pn_fseek(input, base + 2048u * (index - 2), 0))
-                return 0;
-            next = index + FAMILY(ui, runs)[run].count;
-        }
-        while (left) {
-            unsigned n = left > CHUNK - used ? CHUNK - used : left;
-            if (index >= 2) {
-                if (!read_all(input, buf + used, n))
-                    return 0;
-                solid = 2;
-            } else if (solid != index) {
-                memset(buf + used, index ? 255 : 0, n);
-                solid = n == CHUNK ? index : 2;
-            }
-            left -= n;
-            used += n;
-            if (used == CHUNK || (!left && run + 1 == first[slot + 1])) {
-                if (pn_fwrite(buf, 1, used, output) != used || pn_ferror(output))
-                    return 0;
-                written += used;
-                used = 0;
-                ui->draw(ui, 1, written);
-            }
-        }
-    }
-    return written == disk_bytes(slot);
-}
-/* One check of the closed, staged file on creation only. */
-static int ready(int slot, uint8_t* buf, uint32_t bytes, struct pn_disk_progress* ui) {
-    unsigned total = bytes;
-    PN_FILE* f = pn_fopen(PART, "rb");
-    if (!f)
-        return 0;
-    CSha256 state;
-    uint8_t hash[32];
-    Sha256_Init(&state);
-    while (bytes) {
-        unsigned n = bytes > CHUNK ? CHUNK : bytes;
-        if (!read_all(f, buf, n))
-            break;
-        Sha256_Update(&state, buf, n);
-        bytes -= n;
-        ui->draw(ui, 2, total - bytes);
-    }
-    int ok = !bytes && at_end(f);
-    if (pn_fclose(f) || !ok)
-        return 0;
-    Sha256_Final(&state, hash);
-    return equal(hash, FAMILY(ui, disk_hash)[slot], 32);
-}
 static PN_FILE* current(const char* path, int* missing) {
     volatile int* err = pn_errno_addr();
     *err = 0;
@@ -227,202 +81,12 @@ static PN_FILE* current(const char* path, int* missing) {
     *missing = !file && *err == 2;
     return file;
 }
-static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
-                  struct pn_disk_progress* ui) {
-    PN_FILE* input = pn_fopen(path, "rb");
-    /* A standalone page dictionary has no PNCZ prefix. Both forms use the
-     * same full-file length and closed-disk digest checks. */
-    int ok = input != 0;
-#ifdef PN_CX_BYTES
-    unsigned base = PN_CM_BYTES;
-#else
-    unsigned base = PN_BASE_BYTES;
-#endif
-#if PN_BASE_BYTES
-    ok = ok && read_all(input, buf, 128);
-    if (ok && !equal(buf, pn_expected_header, 128)) {
-#ifdef PN_OTHER_BASE
-        if (equal(buf, pn_other_header, 128))
-            base = PN_OTHER_BASE;
-        else
-#endif
-            ok = 0;
-    }
-#endif
-#ifdef PN_CX_BYTES
-    ok = ok && (base = page_offset(input, base, ui->cx, 0)) != 0;
-#else
-    ok = ok && pn_disk_tail(input, base);
-#endif
-    if (!ok) {
-        if (input)
-            pn_fclose(input);
-#if PN_BASE_BYTES
-        return stop(ui, "Choose a matching full payload first.");
-#else
-        return stop(ui, "Check the disk setup file.");
-#endif
-    }
-    /* mkdir is our ownership boundary. Never reuse a partial file after a reset.
-     */
-    if (pn_mkdir(WORK, 0700)) {
-        pn_fclose(input);
-        return stop(ui, "Check phoe-DiskSetup in Documents.");
-    }
-    ui->buffer = buf;
-    ui->growing = 0;
-    ui->size = CHUNK;
-    ui->mib = 16u * (slot + 1);
-    ui->draw(ui, 0, 0);
-    PN_FILE* out = pn_fopen(PART, "wb");
-    ok = out && expand(input, out, base, slot, buf, ui);
-    if (out && pn_fclose(out))
-        ok = 0;
-    if (pn_fclose(input))
-        ok = 0;
-    if (ok)
-        ok = ready(slot, buf, bytes, ui);
-    ui->draw(ui, 3, 0);
-    if (ok) {
-        int missing;
-        PN_FILE* existing = current(ui->live, &missing);
-        if (existing)
-            pn_fclose(existing);
-        /* Stock REL rename rejects an existing destination. */
-        if (missing && !pn_rename(PART, ui->live)) {
-            pn_rmdir(WORK);
-            return slot;
-        }
-    }
-    if (out)
-        pn_unlink(PART);
-    pn_rmdir(WORK);
-    return stop(ui, "Disk creation failed. Check storage and the payload.");
-}
 static int absent(const char* path) {
     int missing;
     PN_FILE* f = current(path, &missing);
     if (f)
         pn_fclose(f);
     return missing;
-}
-static int identify(const struct pn_disk_progress* ui, uint8_t* buf, int full) {
-    const uint8_t (*ids)[32] = FAMILY(ui, disk_id);
-    int missing;
-    PN_FILE* f = current(ui->live, &missing);
-    if (!f)
-        return missing ? -1 : -2;
-    int slot = -2;
-    /* The capacity is shared by different guest families. Match the UUID
-     * in the same read, before offering Start system or Grow disk. */
-    if (read_all(f, buf, full ? 2048 : 48)) {
-        for (int i = 0; i < (int)PN_DISK_COUNT; i++) {
-            if (!equal(buf + 20, ids[i] + 16, 4))
-                continue;
-            if (!equal(buf + 32, ids[i], 16)) {
-                slot = -3;
-                break;
-            }
-            if (full) {
-                struct pnst_identity id;
-                if (pnst_validate_header(buf, 2048, disk_bytes(i), ids[i], capacity(i) * 512,
-                                         &id) ||
-                    pn_fseek(f, disk_bytes(i) - 1, 0) || !read_all(f, buf, 1) || !at_end(f))
-                    break;
-            }
-            slot = i;
-            break;
-        }
-    }
-    return pn_fclose(f) ? -2 : slot;
-}
-struct transfer {
-    PN_FILE *in, *out;
-    unsigned bytes, crc, next_sector;
-    struct pn_disk_progress* ui;
-};
-static int read_at(void* owner, uint32_t at, uint32_t n, uint8_t* data) {
-    struct transfer* t = owner;
-    if (at != t->next_sector && pn_fseek(t->in, at * 2048u, 0))
-        return 0;
-    if (!read_all(t->in, data, n * 2048u))
-        return 0;
-    t->next_sector = at + n;
-    return 1;
-}
-static int append(void* owner, const uint8_t* data, uint32_t n) {
-    struct transfer* t = owner;
-    unsigned bytes = n * 2048u;
-    if (pn_fwrite(data, 1, bytes, t->out) != bytes || pn_ferror(t->out))
-        return 0;
-    t->crc = pncp_crc32_extend(t->crc, data, bytes);
-    t->bytes += bytes;
-    t->ui->draw(t->ui, 1, t->bytes);
-    return 1;
-}
-static int check_copy(struct transfer* t, uint8_t* buf) {
-    PN_FILE* f = pn_fopen(PART, "rb");
-    if (!f)
-        return 0;
-    unsigned crc = 0, done = 0;
-    while (done < t->bytes) {
-        unsigned n = t->bytes - done;
-        if (n > CHUNK)
-            n = CHUNK;
-        if (!read_all(f, buf, n))
-            break;
-        crc = pncp_crc32_extend(crc, buf, n);
-        done += n;
-        t->ui->draw(t->ui, 2, done);
-    }
-    int ok = done == t->bytes && crc == t->crc && at_end(f);
-    return !pn_fclose(f) && ok;
-}
-static int resize_disk(int src, int dst, const char* backup, const char* live,
-                       struct pn_disk_progress* ui) {
-    uint8_t* buf = pn_malloc(65536);
-    if (!buf)
-        return 0;
-    if (pn_mkdir(WORK, 0700)) {
-        pn_free(buf);
-        return 0;
-    }
-    ui->buffer = buf;
-    ui->size = 65536;
-    ui->growing = 1;
-    ui->mib = capacity(dst);
-    ui->draw(ui, 0, 0);
-    struct transfer t = {0};
-    t.ui = ui;
-    struct pn_copy_io io;
-    io.owner = &t;
-    io.read = read_at;
-    io.append = append;
-    t.in = pn_fopen(ui->live, "rb");
-    if (t.in)
-        t.out = pn_fopen(PART, "wb");
-    const uint8_t (*ids)[32] = FAMILY(ui, disk_id);
-    int ok = t.out && pn_grow(&io, buf, ids[src], ids[dst]) && t.bytes == disk_bytes(dst);
-    if (t.out && pn_fclose(t.out))
-        ok = 0;
-    if (t.in && pn_fclose(t.in))
-        ok = 0;
-    if (ok)
-        ok = check_copy(&t, buf);
-    ui->draw(ui, 3, 0);
-    pn_free(buf);
-    if (ok && absent(backup) && !pn_rename(ui->live, backup)) {
-        if (!pn_rename(PART, live)) {
-            pn_rmdir(WORK);
-            return 1;
-        }
-        if (pn_rename(backup, ui->live))
-            return -1;
-    }
-    if (t.out)
-        pn_unlink(PART);
-    pn_rmdir(WORK);
-    return 0;
 }
 #ifdef PN_UNIFIED
 #include "pn_unified.h"
@@ -452,38 +116,6 @@ static scan_fn scanner(const struct pn_disk_progress* ui) {
     (void)ui;
     return native_scan;
 }
-#define PREFS "boot.pnmi.tns"
-#define BACKUP "backup.pnsc.tns"
-#define HISTORY 8u
-#define PAGE 5u
-struct pairing {
-    char disk[PN_DISK_FILE], payload[PN_DISK_FILE];
-};
-/* Two alternating snapshots. Only change the default when the selected image
- * has passed the launcher's checks, never on Create, browsing or Exit. */
-struct note {
-    uint8_t magic[8];
-    uint32_t generation;
-    char last[PN_DISK_FILE];
-    struct pairing pairs[HISTORY];
-    uint32_t crc;
-};
-_Static_assert(sizeof(struct note) == 696, "PNMI0001 record size");
-struct listing {
-    unsigned skip, count;
-    int disk;
-    char files[PAGE][PN_DISK_FILE];
-    char labels[PAGE][PN_DISK_STEM + 1];
-};
-struct browser {
-    struct listing page;
-    struct note note;
-    struct pn_disk_progress* ui;
-    const struct pnnest_handoff* host;
-    const char* source;
-    uint8_t* scratch;
-    char directory[128], native[128], prefs[128];
-};
 static unsigned length(const char* p) {
     unsigned n = 0;
     while (p[n])
@@ -500,408 +132,728 @@ static int same(const char* a, const char* b) {
     }
     return !*a && !*b;
 }
-/* Never turn a transferred preferences file into an arbitrary host path. */
-static unsigned filename(const char* name, int disk) {
-    if (disk) {
-        unsigned stem = pn_disk_stem(name);
-        return stem && !same(name, BACKUP) ? stem : 0;
-    }
-    unsigned n = 0;
-    while (n < PN_DISK_FILE && name[n])
-        n++;
-    return n > 9 && pn_stem_ok(name, n - 9) && same(name + n - 9, ".pncz.tns") ? n - 9 : 0;
+struct pn_record {
+    uint32_t os_id, id, slot;
+};
+#include "boot_disk39.inc"
+
+/* A failed update can lose the new preference, never the list. */
+struct preference {
+    uint32_t tag, generation, last, delay, crc;
+};
+#define PNBR 0x52424e50u
+#define NOTE_STRIDE 2048
+static uint32_t checksum(const struct preference* p) {
+    return pncp_crc32_extend(0, p, offsetof(struct preference, crc));
 }
-static int beside(char out[128], const char* directory, const char* name) {
-    unsigned n = length(directory);
-    if (n + length(name) > 114)
-        return 0;
-    memcpy(out, directory, n);
-    put(out + n, name);
-    return 1;
-}
-/* REL takes an A:\ path. Stock stdio takes /documents. Capture both once from
- * the same native queue, retaining the slash only on the stdio directory. */
-static int directory(struct browser* b) {
-    const char* q = b->host->launcher_queue;
-    unsigned n = 0;
-    while (n < sizeof(b->native) && q[n])
-        n++;
-    if (n < 9 || n == sizeof(b->native) || q[n - 6] != '\\')
-        return 0;
-    memcpy(b->native, q, n - 6);
-    b->native[n - 6] = 0;
-    for (unsigned i = 2; i < n - 5; i++)
-        b->directory[i - 2] = q[i] == '\\' ? '/' : q[i];
-    b->directory[n - 7] = 0;
-    return beside(b->prefs, b->directory, PREFS);
-}
-static const char* mapped(const struct note* r, const char* disk) {
-    for (unsigned i = 0; i < HISTORY; i++)
-        if (same(r->pairs[i].disk, disk))
-            return r->pairs[i].payload;
-    return 0;
-}
-static uint32_t checksum(const struct note* r) {
-    return pncp_crc32_extend(0, r, offsetof(struct note, crc));
-}
-static int valid(const struct note* r) {
-    if (!equal(r->magic, (const uint8_t*)"PNMI0001", 8) || !r->generation || r->crc != checksum(r))
-        return 0;
-    for (unsigned i = 0; i < HISTORY; i++) {
-        const struct pairing* p = r->pairs + i;
-        if ((p->disk[0] || p->payload[0]) && (!filename(p->disk, 1) || !filename(p->payload, 0)))
-            return 0;
-    }
-    return !r->last[0] || (filename(r->last, 1) && mapped(r, r->last));
-}
-static int load(const char* path, struct note* r) {
-    memset(r, 0, sizeof(*r));
-    int missing;
+static int load_note(const char* path, struct preference* p) {
+    memset(p, 0, sizeof(*p));
+    p->delay = 5;
+    int missing = 0;
     PN_FILE* f = current(path, &missing);
     if (!f)
         return missing;
-    struct note next;
     for (unsigned i = 0; i < 2; i++) {
-        if (!read_all(f, &next, sizeof(next)))
+        struct preference q;
+        if (pn_fseek(f, i * NOTE_STRIDE, 0) || !read_all(f, &q, sizeof(q)))
             break;
-        if (valid(&next) && (!r->generation || (int32_t)(next.generation - r->generation) > 0))
-            memcpy(r, &next, sizeof(next));
+        if (q.tag == PNBR && q.generation && q.delay <= 60 && q.crc == checksum(&q) &&
+            (!p->generation || (int32_t)(q.generation - p->generation) > 0))
+            *p = q;
     }
-    int ok = r->generation && !pn_ferror(f);
+    int ok = !pn_ferror(f);
     return !pn_fclose(f) && ok;
 }
-/* Most recent association first. Preserve the current default even if many
- * disks have been removed and their previous associations outlive them. */
-static int save(const char* path, struct note* r, const struct pairing* p, int start) {
-    unsigned i = 0;
-    while (i < HISTORY - 1 && !same(r->pairs[i].disk, p->disk))
-        i++;
-    if (!start && i == HISTORY - 1 && same(r->last, r->pairs[i].disk) && !same(r->last, p->disk))
-        i--;
-    while (i) {
-        memcpy(r->pairs + i, r->pairs + i - 1, sizeof(*p));
-        i--;
-    }
-    memcpy(r->pairs, p, sizeof(*p));
-    if (start)
-        put(r->last, p->disk);
-    PN_FILE* f = pn_fopen(path, r->generation ? "r+b" : "wb");
+static int save_note(const char* path, struct preference* state) {
+    struct preference p = *state;
+    unsigned at = (p.generation & 1) * NOTE_STRIDE;
+    if (!++p.generation)
+        p.generation = 2;
+    p.tag = PNBR;
+    p.crc = checksum(&p);
+    PN_FILE* f = pn_fopen(path, p.generation == 1 ? "wb" : "r+b");
     if (!f)
         return 0;
-    unsigned off = (r->generation & 1u) * sizeof(*r);
-    memcpy(r->magic, "PNMI0001", 8);
-    if (!++r->generation)
-        r->generation = 2;
-    r->crc = checksum(r);
-    int ok = (!off || !pn_fseek(f, off, 0)) && pn_fwrite(r, 1, sizeof(*r), f) == sizeof(*r) &&
-             !pn_ferror(f);
-    return !pn_fclose(f) && ok;
+    int ok;
+    if (p.generation == 1) {
+        /* No sparse seek past EOF on stock stdio. Reserve both sectors once. */
+        uint8_t* slots = pn_malloc(NOTE_STRIDE * 2);
+        ok = slots != 0;
+        if (slots) {
+            memset(slots, 0, NOTE_STRIDE * 2);
+            memcpy(slots, &p, sizeof(p));
+            ok = pn_fwrite(slots, 1, NOTE_STRIDE * 2, f) == NOTE_STRIDE * 2;
+            pn_free(slots);
+        }
+    } else
+        ok = (!at || !pn_fseek(f, at, 0)) && pn_fwrite(&p, 1, sizeof(p), f) == sizeof(p);
+    ok = ok && !pn_ferror(f);
+    if (pn_fclose(f) || !ok)
+        return 0;
+    *state = p;
+    return 1;
 }
 int pn_disk_remember(struct pn_disk_progress* ui) {
     if (!ui->remember)
         return 1;
-    struct pairing p = {0};
-    unsigned n = length(ui->live) - length(ui->disk_name);
-    char path[128];
-    if (n + sizeof(PREFS) > sizeof(path) || n >= length(ui->payload))
+    struct preference p;
+    if (!ui->instance_id || !load_note(ui->prefs, &p))
         return 0;
-    memcpy(path, ui->live, n);
-    put(path + n, PREFS);
-    put(p.disk, ui->disk_name);
-    put(p.payload, ui->payload + n);
-    struct note* note = pn_malloc(sizeof(*note));
-    if (!note)
-        return 0;
-    int ok = load(path, note) && save(path, note, &p, 1);
-    pn_free(note);
-    if (!ok)
-        return 0;
+    if (p.last != ui->instance_id) {
+        p.last = ui->instance_id;
+        if (!save_note(ui->prefs, &p))
+            return 0;
+    }
     ui->remember = 0;
     return 1;
 }
-/* The native volume lock is held during callbacks. No nested file calls. */
-static int visit(void* owner, const char* name, uint32_t kind, uint32_t bytes) {
+
+/* Bound transient menu data. No directory contents survive the host handoff. */
+#define MAX_RECORDS 32u
+#define MAX_OS 16u
+#define NAME_LEN (PN_DISK_STEM + 1)
+#define DISK_FILE "disk.pnvd.tns"
+struct system_image {
+    struct pn_os_info info;
+    char file[128];
+};
+struct instance {
+    struct pn_record disk;
+    char name[NAME_LEN], label[60];
+    unsigned os;
+};
+struct browser {
+    struct pn_disk_progress* ui;
+    const struct pnnest_handoff* host;
+    struct preference note;
+    char boot[128], os[128];
+    struct system_image images[MAX_OS];
+    struct instance records[MAX_RECORDS];
+    unsigned count, systems;
+};
+static int join(char* out, unsigned limit, const char* dir, const char* child) {
+    unsigned n = length(dir);
+    if (!n || n + length(child) + 2 > limit)
+        return 0;
+    if (dir != out)
+        memcpy(out, dir, n);
+    out[n] = '/';
+    put(out + n + 1, child);
+    return 1;
+}
+static int roots(struct browser* b) {
+    const char* q = b->host->launcher_queue;
+    unsigned n = 0;
+    while (n < 256 && q[n])
+        ++n;
+    if (n < 10 || n > 130 || q[0] != 'A' || q[1] != ':' || q[2] != '\\' ||
+        !same(q + n - 6, "\\nest\\"))
+        return 0;
+    char base[128];
+    for (unsigned i = 2; i < n - 6; ++i)
+        base[i - 2] = q[i] == '\\' ? '/' : q[i];
+    base[n - 8] = 0;
+    return join(b->boot, 128, base, "boot") && join(b->os, 128, base, "os") &&
+           join(b->ui->prefs, 128, b->boot, "state.pnbr.tns");
+}
+static int scan(struct browser* b, const char* dir, pnnest_rel31_visit visitor, void* ctx) {
+    unsigned n = length(dir);
+    char path[256];
+    if (n > 251 || dir[0] != '/')
+        return 0;
+    path[0] = 'A';
+    path[1] = ':';
+    for (unsigned i = 0; i <= n; i++)
+        path[i + 2] = dir[i] == '/' ? '\\' : dir[i];
+    return scanner(b->ui)(path, visitor, ctx) == 0;
+}
+static int before(const char* a, const char* b) {
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return (unsigned char)*a < (unsigned char)*b;
+}
+static int safe_name(const char* s) {
+    if (!*s || s[length(s) - 1] == '.' || s[length(s) - 1] == ' ')
+        return 0;
+    for (; *s; s++)
+        if ((unsigned char)*s < 32 || *s == '/' || *s == '\\' || *s == ':' || *s == '*' ||
+            *s == '?')
+            return 0;
+    return 1;
+}
+/* No filesystem calls under the native REL enumeration lock. */
+struct listing {
+    char names[12][96];
+    unsigned seen, skip, count;
+    int disks;
+};
+static int collect(void* owner, const char* name, uint32_t kind, uint32_t bytes) {
     (void)bytes;
     struct listing* l = owner;
-    unsigned stem = kind == 1 ? filename(name, l->disk) : 0;
-    if (stem) {
-        unsigned n = l->count++;
-        if (n >= l->skip && n - l->skip < PAGE) {
-            unsigned i = n - l->skip;
-            put(l->files[i], name);
-            memcpy(l->labels[i], name, stem);
-            l->labels[i][stem] = 0;
-        }
-    }
+    unsigned n = length(name);
+    if (l->disks) {
+        if (kind != 2 || n > PN_DISK_STEM || !pn_stem_ok(name, n))
+            return 0;
+    } else if (kind != 1 || n <= 9 || n >= sizeof(l->names[0]) ||
+               !same(name + n - 9, ".pnos.tns") || !safe_name(name))
+        return 0;
+    if (l->seen++ >= l->skip && l->count < 12)
+        put(l->names[l->count++], name);
     return 0;
 }
-static int notice(struct pn_disk_progress* ui, const char* msg) {
-    const char* items[1];
-    items[0] = "Back";
-    return ui->menu(ui, "Disk Status", msg, items, 1) < 0 ? -1 : 0;
+static unsigned find_os(struct browser* b, uint32_t id) {
+    for (unsigned i = 0; i < b->systems; i++)
+        if (b->images[i].info.os_id == id)
+            return i;
+    return b->systems;
 }
-static int pick(struct browser* b, char* out, int disk) {
-    struct listing* page = &b->page;
-    page->disk = disk;
-    page->skip = 0;
-    struct pn_disk_progress* ui = b->ui;
-    for (;;) {
-        page->count = 0;
-        if (scanner(b->ui)(b->native, visit, page))
-            return notice(ui, "Could not list this folder.");
-        if (page->count <= page->skip)
-            return notice(ui,
-                          disk ? "No disks in this folder." : "Copy a .pncz.tns file here first.");
-        unsigned count = page->count - page->skip;
-        const char* items[PAGE + 1];
-        for (unsigned i = 0; i < count && i < PAGE; i++)
-            items[i] = page->labels[i];
-        items[PAGE] = "More...";
-        int k = ui->menu(ui, disk ? "Select Disk" : "Select Payload",
-                         disk ? "Virtual disks in this folder" : "System images in this folder",
-                         items, count > PAGE ? PAGE + 1 : count);
-        if (k < 0 || (!k && !page->skip))
-            return k;
-        if (!k)
-            page->skip -= PAGE;
-        else if (k == PAGE + 1)
-            page->skip += PAGE;
-        else {
-            put(out, page->files[k - 1]);
-            return 1;
+static int discover(struct browser* b, int disks) {
+    struct listing entries = {0};
+    entries.disks = disks;
+    do {
+        entries.seen = entries.count = 0;
+        if (!scan(b, disks ? b->boot : b->os, collect, &entries))
+            return 0;
+        for (unsigned i = 0; i < entries.count; i++) {
+            char path[128];
+            const char* name = entries.names[i];
+            if (!join(path, sizeof(path), disks ? b->boot : b->os, name))
+                continue;
+            if (disks) {
+                struct pn_record r;
+                if (!join(path, 123, path, DISK_FILE) || !pn_record_read(path, b->ui->cx, &r) ||
+                    !r.id || r.slot >= PN_DISK_COUNT)
+                    continue;
+                unsigned os = find_os(b, r.os_id);
+                if (os == b->systems)
+                    continue;
+                if (b->count >= MAX_RECORDS)
+                    return 0;
+                unsigned k = b->count++;
+                while (k && before(name, b->records[k - 1].name)) {
+                    b->records[k] = b->records[k - 1];
+                    k--;
+                }
+                struct instance* d = b->records + k;
+                d->disk = r;
+                d->os = os;
+                put(d->name, name);
+                put(d->label, name);
+                put(d->label + length(name), " [");
+                put(d->label + length(d->label), b->images[os].info.label);
+                put(d->label + length(d->label), "]");
+            } else {
+                struct pn_os_info info;
+                if (!pn_os_probe(path, b->ui->cx, &info) || !info.os_id || !info.label[0] ||
+                    info.label[sizeof(info.label) - 1])
+                    continue;
+                unsigned k = find_os(b, info.os_id);
+                if (k == MAX_OS)
+                    return 0;
+                struct system_image* s = b->images + k;
+                if (k == b->systems)
+                    b->systems++;
+                else {
+                    uint32_t old = s->info.resource_mask, now = info.resource_mask;
+                    if (old != now && (old | now) == old)
+                        continue;
+                    if (old == now || (old | now) != now) {
+                        if (info.resource_bytes < s->info.resource_bytes ||
+                            (info.resource_bytes == s->info.resource_bytes &&
+                             !before(path, s->file)))
+                            continue;
+                    }
+                }
+                s->info = info;
+                put(s->file, path);
+            }
         }
-    }
+        entries.skip += entries.count;
+    } while (entries.skip < entries.seen);
+    return 1;
 }
-static void describe(char* detail, const struct pairing* p, int slot) {
-    char* line = detail;
-    if (slot >= 0) {
-        put(line, "00 MiB  ");
-        digits(line, slot);
-        line += 8;
-    }
-    put(line, p->disk);
-    line += length(line) - 9;
-    *line++ = '\n';
-    put(line, "OS  ");
-    put(line + 4, p->payload);
-    line[4 + length(p->payload) - 9] = 0;
-}
-static int selected(struct browser* b, const struct pairing* p) {
+static int resolve(struct browser* b, const struct instance* d) {
     struct pn_disk_progress* ui = b->ui;
-    if (!beside(ui->live, b->directory, p->disk) || !beside(ui->payload, b->directory, p->payload))
-        return -2;
-    put(ui->disk_name, p->disk);
-    return identify(ui, b->scratch, 0);
+    if (!join(ui->live, sizeof(ui->live), b->boot, d->name) ||
+        !join(ui->live, 126, ui->live, DISK_FILE))
+        return 0;
+    put(ui->payload, b->images[d->os].file);
+    put(ui->disk_name, d->name);
+    ui->instance_id = d->disk.id;
+    return 1;
 }
-static int available(const char* path) {
-    PN_FILE* f = pn_fopen(path, "rb");
-    return f && !pn_fclose(f);
+static int alert(struct browser* b, const char* title, const char* desc) {
+    const char* items[1];
+    items[0] = "OK";
+    return b->ui->menu(b->ui, title, desc, items, 1) < 0 ? -1 : 0;
 }
-static int create_disk(struct browser* b, struct pairing* selected_pair, int* slot) {
+static int confirm(struct browser* b, const char* title, const char* body) {
     struct pn_disk_progress* ui = b->ui;
-    struct pairing p = {0};
-    char stem[PN_DISK_STEM + 1] = {0};
-    const char* prompt = "Use letters, numbers or a dash";
+    const char* items[2];
+    items[0] = "Yes";
+    items[1] = "No";
+    ui->mode = PN_MENU_CONFIRM;
+    int rc = ui->menu(ui, title, body, items, 2);
+    ui->mode = PN_MENU_LIST;
+    return rc < 0 ? -1 : rc == 1;
+}
+static int choose_size(struct browser* b, int slot) {
+    unsigned n = 0;
+    char sizes[PN_DISK_COUNT][8];
+    const char* items[PN_DISK_COUNT];
+    for (int k = slot + 1; k < (int)PN_DISK_COUNT; k++) {
+        put(sizes[n], "00 MiB");
+        digits(sizes[n], k);
+        items[n] = sizes[n];
+        n++;
+    }
+    if (!n)
+        return alert(b, "Resize", "Disk is already 80 MiB.");
+    int rc = b->ui->menu(b->ui, slot < 0 ? "Virtual Disk Size" : "Resize Virtual Disk",
+                         slot < 0 ? "Choose a size" : "Choose a larger size", items, n);
+    return rc > 0 ? slot + 1 + rc : rc;
+}
+static int choose_os(struct browser* b, const char* title, int except) {
+    unsigned n = 0, map[MAX_OS];
+    const char* items[MAX_OS];
+    for (unsigned i = 0; i < b->systems; i++)
+        if ((int)i != except) {
+            map[n] = i;
+            items[n++] = b->images[i].info.label;
+        }
+    if (!n)
+        return alert(b, title,
+                     except < 0 ? "Place a supported PNOS in os/."
+                                : "No other supported version in os/.");
+    int rc = b->ui->menu(b->ui, title, "Select a system", items, n);
+    return rc > 0 ? (int)map[rc - 1] + 1 : rc;
+}
+static int edit_name(struct browser* b, const char* title, char* stem, char dir[128]) {
+    struct pn_disk_progress* ui = b->ui;
+    const char* detail = "Letters, numbers and dashes";
     for (;;) {
         ui->edit_name = stem;
-        int action = ui->menu(ui, "Disk Name", prompt, 0, 0);
+        int rc = ui->menu(ui, title, detail, 0, 0);
         ui->edit_name = 0;
-        if (action <= 0)
-            return action;
-        put(p.disk, stem);
-        put(p.disk + length(stem), ".pnsc.tns");
-        if (!filename(p.disk, 1) || !beside(ui->live, b->directory, p.disk)) {
-            prompt = "Choose a different or shorter name";
-            continue;
-        }
-        if (!absent(ui->live)) {
-            prompt = "Name in use. Choose another.";
-            continue;
-        }
-        for (;;) {
-            action = pick(b, p.payload, 0);
-            if (action < 0)
-                return -1;
-            if (!action)
-                break;
-            if (!beside(ui->payload, b->directory, p.payload))
-                return notice(ui, "Move files to a shorter path.");
-            char detail[80];
-            describe(detail, &p, -1);
-            int dst = choose_size(ui, -1, detail);
-            if (dst == -2)
-                return -1;
-            if (dst < 0)
-                continue;
-            if (disk_space(b->ui, b->host, disk_bytes(dst)))
-                return notice(ui, "Check free space or choose a smaller disk.");
-            uint8_t* buf = pn_malloc(CHUNK);
-            if (!buf)
-                return notice(ui, "Close documents and retry.");
-            /* A standalone page dictionary is a build/test input. On a
-             * paired launcher the selected PNCZ carries its own dictionary. */
-            int result =
-                create(PN_BASE_BYTES ? ui->payload : b->source, dst, disk_bytes(dst), buf, ui);
-            pn_free(buf);
-            if (result < 0)
-                return -1;
-            *slot = dst;
-            memcpy(selected_pair, &p, sizeof(p));
-            if (!save(b->prefs, &b->note, &p, 0)) {
-                load(b->prefs, &b->note);
-                return notice(ui, "Disk created. Could not save its pairing.");
-            }
-            return 1;
-        }
+        if (rc <= 0)
+            return rc;
+        if (pn_stem_ok(stem, length(stem)) && join(dir, 123 - sizeof(DISK_FILE), b->boot, stem)) {
+            int conflict = 0;
+            for (unsigned i = 0; i < b->count; i++)
+                if (same(b->records[i].name, stem))
+                    conflict = 1;
+            if (!conflict)
+                return 1;
+            detail = "Name already in use.";
+        } else
+            detail = "Choose a shorter record name.";
     }
 }
-static int grow_disk(struct browser* b, int slot) {
+
+struct child {
+    unsigned skip, kind, bytes;
+    char name[256];
+};
+static int child_visit(void* owner, const char* name, uint32_t kind, uint32_t bytes) {
+    struct child* c = owner;
+    if (same(name, ".") || same(name, "..") || c->kind)
+        return 0;
+    if (c->skip) {
+        --c->skip;
+        return 0;
+    }
+    if ((kind != 1 && kind != 2) || !safe_name(name) || length(name) >= sizeof(c->name))
+        return -1;
+    put(c->name, name);
+    c->kind = kind;
+    c->bytes = bytes;
+    return 0;
+}
+static int copy_file(const char* from, const char* to, uint32_t bytes, uint8_t* buffer) {
+    PN_FILE* in = pn_fopen(from, "rb");
+    PN_FILE* out = in && absent(to) ? pn_fopen(to, "wb") : 0;
+    int ok = out != 0;
+    while (ok && bytes) {
+        uint32_t n = bytes > CHUNK ? CHUNK : bytes;
+        ok = read_all(in, buffer, n) && pn_fwrite(buffer, 1, n, out) == n && !pn_ferror(out);
+        bytes -= n;
+    }
+    if (ok && !at_end(in))
+        ok = 0;
+    if (in && pn_fclose(in))
+        ok = 0;
+    if (out && pn_fclose(out))
+        ok = 0;
+    return ok;
+}
+/* Walk independently of native file handles. Source and destination paths
+ * are reused through recursion. Delete always visits the first remaining item. */
+enum tree_op { MEASURE, COPY, ERASE };
+struct tree {
+    char src[256], dst[256];
+    struct child child;
+    unsigned bytes;
+    enum tree_op op;
+    uint8_t* buffer;
+};
+static int visit_tree(struct browser* b, struct tree* t) {
+    unsigned a = length(t->src), d = length(t->dst), n = 0;
+    for (;;) {
+        struct child* c = &t->child;
+        c->kind = 0;
+        c->skip = n;
+        if (!scan(b, t->src, child_visit, c))
+            return 0;
+        if (!c->kind)
+            return t->op != ERASE || !pn_rmdir(t->src);
+        if (!join(t->src, 252, t->src, c->name) ||
+            (t->op != ERASE && !join(t->dst, 252, t->dst, c->name)))
+            return 0;
+        if (t->op == MEASURE) {
+            if (c->bytes > 128u * 1024u * 1024u || t->bytes > 128u * 1024u * 1024u)
+                return 0;
+            t->bytes += 2048 + ((c->bytes + 2047) & ~2047u);
+        }
+        if (c->kind == 2) {
+            if (t->op == COPY && pn_mkdir(t->dst, 0700))
+                return 0;
+            if (!visit_tree(b, t))
+                return 0;
+        } else if (t->op == COPY) {
+            if (!copy_file(t->src, t->dst, c->bytes, t->buffer))
+                return 0;
+        } else if (t->op == ERASE && pn_unlink(t->src))
+            return 0;
+        t->src[a] = 0;
+        t->dst[d] = 0;
+        if (t->op != ERASE)
+            ++n;
+    }
+}
+static int erase_tree(struct browser* b, const char* dir) {
+    struct tree t = {0};
+    t.op = ERASE;
+    put(t.src, dir);
+    return visit_tree(b, &t);
+}
+static uint32_t fresh_id(struct browser* b, const char* name) {
+    uint32_t now = b->ui->ops ? b->ui->ops->ticks(b->ui->owner) : 0;
+    uint32_t id = pncp_crc32_extend(now ^ b->note.generation, name, length(name));
+    for (;; id++) {
+        if (!id || id == b->note.last)
+            continue;
+        unsigned i = 0;
+        while (i < b->count && b->records[i].disk.id != id)
+            i++;
+        if (i == b->count)
+            return id;
+    }
+}
+static int new_record(struct browser* b, const struct instance* source, uint32_t* selected) {
     struct pn_disk_progress* ui = b->ui;
-    int dst = choose_size(ui, slot, 0);
-    if (dst < 0)
-        return dst == -2 ? -1 : 0;
-    char backup[128];
-    if (!beside(backup, b->directory, BACKUP) || !absent(backup))
-        return notice(ui, "Move backup.pnsc.tns aside first.");
-    if (identify(ui, b->scratch, 1) != slot)
-        return notice(ui, "Check disk file.");
-    if (disk_space(b->ui, b->host, disk_bytes(dst)))
-        return notice(ui, "Both disks will not fit. Use the PC tool.");
+    char stem[NAME_LEN] = {0}, dir[128], dest[128], nest[128];
+    int os = 0, slot = 0;
+    for (;;) {
+        int rc = edit_name(b, source ? "Clone Boot Record" : "New Boot Record", stem, dir);
+        if (rc <= 0)
+            return rc;
+        if (source) {
+            os = source->os;
+            slot = source->disk.slot;
+            break;
+        }
+        for (;;) {
+            rc = choose_os(b, "Operating System", -1);
+            if (rc < 0)
+                return -1;
+            if (!rc)
+                break;
+            os = rc - 1;
+            rc = choose_size(b, -1);
+            if (rc < 0)
+                return -1;
+            if (rc) {
+                slot = rc - 1;
+                break;
+            }
+        }
+        if (rc)
+            break;
+    }
+    struct tree files = {0};
+    if (!join(dest, sizeof(dest), dir, DISK_FILE) || !join(nest, sizeof(nest), dir, "nest") ||
+        !join(files.dst, sizeof(files.dst), dir, "ndless"))
+        return alert(b, "Boot Manager", "Path too long.");
+    if (source) {
+        if (!join(files.src, sizeof(files.src), b->boot, source->name) ||
+            !join(files.src, sizeof(files.src), files.src, "ndless") || !visit_tree(b, &files))
+            return alert(b, "Clone", "Cannot read the Ndless folder.");
+    }
+    if (disk_space(ui, b->host, disk_bytes(slot) + files.bytes + 8192u))
+        return alert(b, "Storage", "Not enough free space.");
+    if (pn_mkdir(dir, 0700))
+        return alert(b, "Boot Manager", "Cannot create folder. Check name.");
+    int ok = !pn_mkdir(nest, 0700) && !pn_mkdir(files.dst, 0700);
+    if (ok && source) {
+        files.op = COPY;
+        files.buffer = pn_malloc(CHUNK);
+        ok = files.buffer && visit_tree(b, &files);
+        if (files.buffer)
+            pn_free(files.buffer);
+    }
+    if (ok) {
+        put(ui->payload, b->images[os].file);
+        ui->instance_id = fresh_id(b, stem);
+        ok = source ? pn_clone(dest, ui) : pn_create(dest, slot, ui);
+    }
+    if (!ok) {
+        /* Only this newly acquired directory is owned by this operation. */
+        if (absent(dest))
+            erase_tree(b, dir);
+        return alert(b, "Boot Manager", "Could not finish creating the disk.");
+    }
+    *selected = ui->instance_id;
+    return 1;
+}
+static int global_settings(struct browser* b) {
+    const char* options[3];
+    options[0] = "Auto Boot Delay...";
+    options[1] = "Operating Systems...";
+    options[2] = "About phoeNirvana";
+    struct pn_disk_progress* ui = b->ui;
+    for (;;) {
+        char detail[] = "Auto boot in 00 seconds";
+        detail[13] = '0' + b->note.delay / 10;
+        detail[14] = '0' + b->note.delay % 10;
+        int rc = ui->menu(ui, "Settings", b->note.delay ? detail : "Auto boot is off", options, 3);
+        if (rc <= 0)
+            return rc;
+        if (rc == 1) {
+            const char* labels[6];
+            labels[0] = "Off";
+            labels[1] = "3 seconds";
+            labels[2] = "5 seconds";
+            labels[3] = "10 seconds";
+            labels[4] = "15 seconds";
+            labels[5] = "30 seconds";
+            static const uint8_t times[] = {0, 3, 5, 10, 15, 30};
+            rc = ui->menu(ui, "Auto Boot Delay", "Any key stops the countdown", labels, 6);
+            if (rc < 0)
+                return -1;
+            if (rc) {
+                struct preference p = b->note;
+                p.delay = times[rc - 1];
+                if (save_note(ui->prefs, &p))
+                    b->note = p;
+                else if (alert(b, "Settings", "Cannot save the boot delay.") < 0)
+                    return -1;
+            }
+        } else if (rc == 2) {
+            int i = choose_os(b, "Operating Systems", -1);
+            if (i < 0)
+                return -1;
+            if (i) {
+                const char* file = b->images[i - 1].file + length(b->os) + 1;
+                if (alert(b, b->images[i - 1].info.label, file) < 0)
+                    return -1;
+            }
+        } else if (alert(b, "phoeNirvana", "Boot Manager\ngithub.com/zyf722/phoeNirvana") < 0)
+            return -1;
+    }
+}
+static int pending(struct browser* b, const struct instance* d) {
     struct pnnm_work* w = pn_malloc(sizeof(*w));
     if (!w)
-        return notice(ui, "Close documents and retry.");
-    int rc = pnnm_check(w, FAMILY(ui, disk_id)[slot], scanner(ui));
+        return 1;
+    int rc = pnnm_check(w, FAMILY(b->ui, disk_id)[d->disk.slot], scanner(b->ui));
     pn_free(w);
-    if (rc)
-        return notice(ui, "Check pending Nest transfers before continuing.");
-    int result = resize_disk(slot, dst, backup, ui->live, ui);
-    if (result == 1)
-        return stop(ui, "Disk expanded. Original saved as backup.pnsc.tns.");
-    if (result < 0)
-        return stop(ui, "Restore the original name of backup.pnsc.tns.");
-    return stop(ui, "Could not expand. Original unchanged.");
+    return rc != 0;
 }
-static int change_disk(struct browser* b, struct pairing* p, int* slot) {
-    struct pairing other = {0};
+static int remove_record(struct browser* b, const struct instance* d, const char* dir) {
+    char line[96];
+    put(line, "Delete boot record\n\"");
+    put(line + length(line), d->name);
+    put(line + length(line), "\"?");
+    int rc = confirm(b, "Delete Boot Record", line);
+    if (rc <= 0)
+        return rc;
+    put(line, "Permanently delete boot/");
+    put(line + length(line), d->name);
+    put(line + length(line), "/?\nDisk, documents, Ndless and Nest.");
+    rc = confirm(b, "Delete All Files", line);
+    if (rc <= 0)
+        return rc;
+    if (!erase_tree(b, dir))
+        return alert(b, "Delete", "Some files could not be removed.");
+    return 1;
+}
+static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
+    struct pn_disk_progress* ui = b->ui;
+    const struct instance* d = b->records + k;
+    const char* items[8];
+    items[0] = "Boot";
+    items[1] = "Rename...";
+    items[2] = "Clone...";
+    items[3] = "Resize Virtual Disk...";
+    items[4] = "Upgrade Operating System...";
+    items[5] = "Reinstall Operating System...";
+    items[6] = "Properties";
+    items[7] = "Delete...";
+    int action = ui->menu(ui, "Boot Options", d->name, items, 8);
+    if (action <= 0)
+        return action;
+    if (action == 1)
+        return 2;
+    if (action == 3)
+        return new_record(b, d, selected);
+    if (action == 7) {
+        char line[70];
+        put(line, "00 MiB\n");
+        digits(line, d->disk.slot);
+        put(line + 7, b->images[d->os].info.label);
+        return alert(b, d->name, line);
+    }
+    char dir[128];
+    if (!join(dir, sizeof(dir), b->boot, d->name))
+        return 0;
+    if (action == 2) {
+        char stem[NAME_LEN], dest[128];
+        put(stem, d->name);
+        int rc = edit_name(b, "Rename Boot Record", stem, dest);
+        if (rc <= 0)
+            return rc;
+        if (pending(b, d))
+            return alert(b, "Nest", "Complete pending transfers first.");
+        if (pn_rename(dir, dest))
+            return alert(b, "Rename", "Cannot rename this folder.");
+        return 1;
+    }
+    if (action == 8)
+        return remove_record(b, d, dir);
+    int slot = d->disk.slot;
+    unsigned os = d->os;
+    if (action == 4) {
+        int rc = choose_size(b, slot);
+        if (rc <= 0)
+            return rc;
+        slot = rc - 1;
+    } else if (action == 5) {
+        int rc = choose_os(b, "Upgrade Operating System", d->os);
+        if (rc <= 0)
+            return rc;
+        os = rc - 1;
+    }
+    if (disk_space(ui, b->host, disk_bytes(slot)))
+        return alert(b, "Storage", "Not enough space for a staged disk.");
+    if (pending(b, d))
+        return alert(b, "Nest", "Complete pending transfers first.");
+    if (action == 4) {
+        char msg[] = "Expand to 00 MiB?";
+        digits(msg + 10, slot);
+        int rc = confirm(b, "Resize Virtual Disk", msg);
+        if (rc <= 0)
+            return rc;
+        if (!pn_resize(slot, ui))
+            return alert(b, "Resize", "Expansion failed. Check disk state.");
+    } else {
+        char msg[112];
+        put(msg, b->images[d->os].info.label);
+        put(msg + length(msg), " to ");
+        put(msg + length(msg), b->images[os].info.label);
+        if (os != d->os)
+            put(msg + length(msg), "\nOlder OS may not open newer files.");
+        int rc = confirm(b, action == 5 ? "Upgrade Operating System" : "Reinstall Operating System",
+                         msg);
+        if (rc <= 0)
+            return rc;
+        put(ui->payload, b->images[os].file);
+        if (!pn_upgrade(ui))
+            return alert(b, "Operating System", "Could not update system resources.");
+    }
+    return 1;
+}
+static int manager(struct browser* b) {
+    struct pn_disk_progress* ui = b->ui;
+    if (!roots(b))
+        return stop(ui, "Move the launcher to a shorter path.");
+    ui->can_back = 1;
+    ui->remember = 0;
+    ui->mode = PN_MENU_LIST;
+    ui->edit_name = 0;
+    if (!discover(b, 0))
+        b->systems = 0;
+    (void)pn_mkdir(b->boot, 0700);
+    (void)load_note(ui->prefs, &b->note);
+    uint32_t selected = b->note.last;
+    int first = !ui->force_menu;
     for (;;) {
-        int action = pick(b, other.disk, 1);
-        if (action <= 0)
-            return action;
-        const char* payload = mapped(&b->note, other.disk);
-        if (payload)
-            put(other.payload, payload);
-        int detected = selected(b, &other);
-        if (detected < 0) {
-            if (notice(b->ui, detected == -3 ? "Disk belongs to a different system."
-                                             : "Cannot read this disk.") < 0)
+        b->count = 0;
+        if (!discover(b, 1))
+            return stop(ui, "Cannot read the boot folder.");
+        const char* items[MAX_RECORDS + 1];
+        ui->cursor = 0;
+        ui->countdown = 0;
+        for (unsigned i = 0; i < b->count; i++) {
+            items[i] = b->records[i].label;
+            if (b->records[i].disk.id == selected) {
+                ui->cursor = i;
+                if (first)
+                    ui->countdown = b->note.delay;
+            }
+        }
+        items[b->count] = "Create New Boot Record...";
+        first = 0;
+        ui->mode = PN_MENU_BOOT;
+        int rc = ui->menu(ui, "Boot Manager", "", items, b->count + 1);
+        ui->mode = PN_MENU_LIST;
+        ui->countdown = 0;
+        unsigned k = ui->cursor;
+        ui->cursor = 0;
+        if (rc == PN_MENU_GLOBAL) {
+            if (k < b->count)
+                selected = b->records[k].disk.id;
+            if (global_settings(b) < 0)
                 return -1;
             continue;
         }
-        if (!payload || !available(b->ui->payload)) {
-            action = pick(b, other.payload, 0);
-            if (action < 0)
+        if (rc != PN_MENU_OPTIONS) {
+            if (rc <= 0)
                 return -1;
-            if (!action)
+            k = rc - 1;
+        }
+        if (k == b->count) {
+            if (rc != PN_MENU_OPTIONS && new_record(b, 0, &selected) < 0)
+                return -1;
+            continue;
+        }
+        if (k > b->count || !resolve(b, b->records + k))
+            return -1;
+        selected = ui->instance_id;
+        if (rc == PN_MENU_OPTIONS) {
+            rc = record_menu(b, k, &selected);
+            if (rc < 0)
+                return -1;
+            if (rc != 2)
                 continue;
         }
-        *slot = detected;
-        memcpy(p, &other, sizeof(*p));
-        return 1;
+        ui->remember = selected != b->note.last;
+        ui->force_menu = 1;
+        return b->records[k].disk.slot;
     }
 }
 int pn_disk_select(const char* source, uint8_t* scratch, const struct pnnest_handoff* host,
                    struct pn_disk_progress* ui) {
-    /* The launcher lends 8192 bytes until payload input. Leave the first
-     * sector for identify() and keep the directory state off the OS stack. */
-    _Static_assert(sizeof(struct browser) <= 8192 - 2048, "launcher scratch budget");
-    struct browser* b = (struct browser*)(scratch + 2048);
+    (void)source;
+    (void)scratch;
+    struct browser* b = pn_malloc(sizeof(*b));
+    if (!b)
+        return stop(ui, "Close documents and retry.");
     memset(b, 0, sizeof(*b));
     b->ui = ui;
     b->host = host;
-    b->source = source;
-    b->scratch = scratch;
-    ui->remember = 0;
-    if (!directory(b))
-        return stop(ui, "Move the launcher to a shorter path.");
-    struct pairing p = {0};
-    int slot = -1;
-    int prefs_ok = load(b->prefs, &b->note);
-    if (!prefs_ok) {
-        ui->can_back = 1;
-        if (notice(ui, "Check boot.pnmi.tns. Choices will not be saved.") < 0)
-            return -1;
-    } else if (b->note.last[0]) {
-        /* Only a saved start supplies a default. A pair of sibling filenames
-         * says nothing about which system the user chose for that disk. */
-        put(p.disk, b->note.last);
-        put(p.payload, mapped(&b->note, p.disk));
-        slot = selected(b, &p);
-        if (slot >= 0 && available(ui->payload)) {
-            if (!ui->force_menu)
-                return slot;
-        } else if (slot >= 0) {
-            ui->can_back = 1;
-            if (notice(ui, "Payload missing. Select another payload.") < 0)
-                return -1;
-        }
-    }
-    ui->force_menu = 1;
-    for (;;) {
-        const char* items[6];
-        unsigned n = 0;
-        char detail[80];
-        if (slot >= 0) {
-            describe(detail, &p, slot);
-            items[n++] = "Start system";
-        } else
-            put(detail, "Choose or create a virtual disk");
-        unsigned choose = n;
-        items[n++] = "Select disk";
-        unsigned create_index = n;
-        items[n++] = "Create disk";
-        unsigned payload_index = n;
-        if (slot >= 0)
-            items[n++] = "Select payload";
-        unsigned grow_index = n;
-        if (slot >= 0 && slot + 1 < (int)PN_DISK_COUNT)
-            items[n++] = "Grow disk";
-        items[n++] = "Exit";
-        ui->can_back = 0;
-        int action = ui->menu(ui, "Boot Menu", detail, items, n);
-        if (action < 0 || action == (int)n)
-            return -1;
-        if (!action)
-            continue;
-        ui->can_back = 1;
-        unsigned index = action - 1;
-        if (index == choose) {
-            if (change_disk(b, &p, &slot) < 0)
-                return -1;
-        } else if (index == create_index) {
-            if (!prefs_ok) {
-                if (notice(ui, "Move boot.pnmi.tns aside and reopen.") < 0)
-                    return -1;
-            } else if (create_disk(b, &p, &slot) < 0)
-                return -1;
-        } else if (index == payload_index) {
-            if (pick(b, p.payload, 0) < 0)
-                return -1;
-        } else {
-            if (selected(b, &p) != slot) {
-                slot = -1;
-                if (notice(ui, "Check the selected disk.") < 0)
-                    return -1;
-                continue;
-            }
-            if (index == grow_index) {
-                if (grow_disk(b, slot) < 0)
-                    return -1;
-                continue;
-            }
-            const char* saved = mapped(&b->note, p.disk);
-            ui->remember =
-                prefs_ok && (!saved || !same(saved, p.payload) || !same(b->note.last, p.disk));
-            return slot;
-        }
-    }
+    int rc = manager(b);
+    pn_free(b);
+    return rc;
 }

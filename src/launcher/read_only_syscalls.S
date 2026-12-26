@@ -28,6 +28,7 @@ syscall pn_rmdir,16
 syscall pn_unlink,19
 syscall pn_rename,20
 syscall pn_errno_addr,61
+syscall pn_touchpad_read,75
 /* Three-button dialogs have six stacked arguments. Preserve their
  * positions at SP while Ndless owns r4 and lr. */
 .global pn_choice3

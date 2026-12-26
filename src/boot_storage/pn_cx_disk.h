@@ -9,7 +9,7 @@ struct pn_cx_binding {
     uint8_t initial[24];
 };
 
-/* Resolve the sibling disk and, when requested, its pn-<stem>\nest\ queue.
+/* Resolve the instance disk and its optional boot/<record>/nest/ queue.
  * Both buffers are 128 bytes. Returns 1 on success. */
 int pn_cx_disk_paths(char disk[128], char* queue, const char* launcher, const char* name);
 

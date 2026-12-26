@@ -1,29 +1,24 @@
 /* SPDX-License-Identifier: MIT
- * First-generation CX backend for the common launcher. Only the selected
- * image is expanded, directly into the aligned transition buffer.
+ * Only compressed bytes and a small handoff travel across the transition.
  */
+#include "boot39_pin.h"
+#include "boot_package.h"
 #include "cx_capture_power.h"
-#include "disk_family.h"
-#include "pn_block.h"
-#include "pn_cx_nest.h"
-#include "pn_unified.h"
-#include <string.h>
-extern void* open_file(const char*, const char*);
-extern unsigned read_file(void*, unsigned, unsigned, void*);
-extern int seek_file(void*, long, int), close_file(void*);
-extern long tell_file(void*);
 #include "cx_disk_link.h"
 #include "cx_guest_adc.h"
 #include "cx_stage.h"
+#include "disk_family.h"
 #include "pn_compressed.h"
 #include "pn_cx_flat.h"
+#include "pn_cx_nest.h"
 #include "pn_cx_record.h"
 #include "pn_cx_storage.h"
+#include "pn_legacy_lcd_context.h"
+#include "pn_unified.h"
 #include "transfer.h"
 #include <stdint.h>
+#include <string.h>
 
-extern void* stage_alloc(unsigned);
-extern void stage_free(void*);
 extern unsigned hwtype(void), subtype(void), available(unsigned), interrupts(unsigned);
 extern void dialog(unsigned, const void*, const void*, const char**);
 extern const uint8_t _start[] __attribute__((visibility("hidden")));
@@ -77,50 +72,94 @@ static int in_stock_ram(const void* start, unsigned n) {
     return !(a & 3) && a >= CX_RAM && n && n <= IDENTITY_END - CX_RAM && a <= IDENTITY_END - n;
 }
 
-static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, uint32_t* nand_id,
-                   struct pn_disk_progress* ui, struct pnnest_handoff* roots) {
+/* Keep the normal contiguous fast path. With a fragmented stock heap the
+ * same reader fills page-aligned pieces directly, including split streams. */
+static int reserve(struct cx_transfer* t, unsigned bytes) {
+    int rc = cx_stage_reserve(&t->part[0], bytes);
+    if (!rc) {
+        t->count = 1;
+        return 0;
+    }
+    if (rc != CX_STAGE_ALLOC && rc != CX_STAGE_MAPPING)
+        return rc;
+    while (bytes) {
+        unsigned n = bytes > CX_BLOCK ? CX_BLOCK : bytes;
+        rc = cx_stage_reserve(&t->part[t->count], n);
+        if (rc)
+            return rc;
+        t->count++;
+        bytes -= n;
+    }
+    return 0;
+}
+
+static uint8_t* segment(void* owner, unsigned offset, unsigned* length) {
+    struct cx_transfer* t = owner;
+    unsigned i = t->count == 1 ? 0 : offset / CX_BLOCK;
+    offset -= i * CX_BLOCK;
+    if (i >= t->count || offset >= t->part[i].size)
+        return 0;
+    unsigned room = t->part[i].size - offset;
+    if (*length > room)
+        *length = room;
+    return t->part[i].data + offset;
+}
+
+static int active_frame(const struct cx_transfer* t, uint32_t fb) {
+    if (fb < CX_RAM || fb > CX_TOP - CX_PIXELS ||
+        cx_intersects(fb, CX_PIXELS, (uintptr_t)t, sizeof(*t)))
+        return 0;
+    for (unsigned i = 0; i < t->count; ++i)
+        if (cx_intersects(fb, CX_PIXELS, (uintptr_t)t->part[i].data, t->part[i].size))
+            return 0;
+    return 1;
+}
+
+static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const char* launcher,
+                   uint32_t* nand_id, struct pn_disk_progress* ui, struct pnnest_handoff* roots) {
     struct pnl_live_context live;
-    uint8_t* base = image->data;
     struct pn_compressed_handoff h = {
-        (uint32_t)base, image->size, (uint32_t)pn_sram_blob,
-        SRAM_BYTES,     1,           (uint32_t)work + PN_TRANSITION_STACK_BYTES};
-    if (!cx_input(h.source, h.source_bytes) || !in_stock_ram(work, SCRATCH) ||
-        !in_stock_ram(_start, (uint32_t)(__image_end - _start)) ||
+        (uint32_t)t, bytes, (uint32_t)pn_sram_blob,
+        SRAM_BYTES,  1,     (uint32_t)work + PN_TRANSITION_STACK_BYTES};
+    if (!in_stock_ram(work, SCRATCH) || !in_stock_ram(_start, (uint32_t)(__image_end - _start)) ||
         !in_stock_ram(pn_sram_blob, SRAM_BYTES) || pn_cx_layout.bytes > 0x16c0000u - CX_RESIDENT)
         return -50;
 
-    uint32_t* disk = (uint32_t*)(base + DISK_COUNT_AT);
-    uint32_t* gate = (uint32_t*)(base + GATE_COUNT_AT);
-    if (*disk != GATE_SECTORS || *gate != GATE_SECTORS)
-        return -53;
-    (void)cx_capture_power((void*)(base + CX_POWER_ID_OFFSET), work);
-    if (pnnest_cx_queues(roots, ui->disk_name) || pnnest_cx_capture(base, roots))
+    struct cx_bindings* b = &t->bindings;
+    (void)cx_capture_power(&b->platform, work);
+    if (pnnest_cx_queues(roots, ui->disk_name) || pnnest_cx_capture(&b->nest, b->authority, roots))
         return -59;
     (void)pn_disk_remember(ui);
-    if (pn_cx_record((uint8_t*)h.boot_context, base))
+    if (pn_cx_record_slots((uint8_t*)h.boot_context, b->records))
         return -52;
-    uint32_t sectors = 0;
-    int rc = pnl_cx_detach(&live, base + CX_RESIDENT, pn_cx_layout.bytes, &pn_cx_layout, launcher,
-                           ui->disk_name, work, &sectors);
+    /* Reuse the disk binder against a 152-byte projection of the two
+     * resident slots. The SRAM side checks the real template after decode. */
+    struct pn_cx_binding compact = pn_cx_layout;
+    compact.bytes = sizeof(b->identity) + sizeof(b->path);
+    compact.identity = 0;
+    compact.path = sizeof(b->identity);
+    memcpy(b->identity, compact.initial, sizeof(b->identity));
+    int rc = pnl_cx_detach(&live, (void*)b, compact.bytes, &compact, launcher, ui->disk_name, work,
+                           &b->sectors);
     if (rc)
         return rc;
     /* Interrupts are masked. Snapshot calibration and brightness on this unit
      * only, immediately before the peripheral owner changes. */
     uint32_t fb = *(volatile const uint32_t*)0xc0000010u;
     struct cx_power power;
-    /* The selected PNST header has been validated and bound into the
-     * resident by pnl_cx_detach. Update both inactive guest views. */
-    *disk = sectors;
-    *gate = sectors;
-    if (fb < 0x11801000u || fb > CX_TOP - 320u * 240u * 2u ||
-        (fb < h.source + h.source_bytes && fb + 320u * 240u * 2u > h.source))
+    struct pn_legacy_lcd_boot* lcd = (void*)(h.boot_context + PN_LCD_BOOT_OFFSET);
+    for (unsigned i = 0; i < 4; ++i)
+        lcd->timing[i] = ((volatile uint32_t*)0xc0000000u)[i];
+    lcd->control = *(volatile uint32_t*)0xc0000018u;
+    lcd->valid = PN_LCD_BOOT_VALID_CLCD;
+    if (!active_frame(t, fb))
         rc = -54;
     else if (!(cx_read_stock(PNL_STOCK_SELECTION, &power, 0) & CX_STOCK_POWER) ||
-             cx_capture_adc((struct cx_adc_input*)(base + CX_ADC)))
+             cx_capture_adc(&b->adc))
         rc = -55;
     else if (power.battery.low_flag)
         rc = -56;
-    else if (cx_capture_backlight((struct cx_panel*)(base + CX_PANEL)))
+    else if (cx_capture_backlight(&b->panel))
         rc = -57;
     else {
         struct pn_quiesce_diagnostic* diagnostic = (void*)work;
@@ -138,14 +177,13 @@ static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, 
 static const char* failure(int rc) {
     switch (rc) {
     case CX_STAGE_OPEN:
-        return "Put payload.pncz.tns next to launcher.tns.";
+        return "Cannot open the selected OS or Runtime.";
     case CX_STAGE_ALLOC:
-        return "No free 23 MiB block. Save, restart and try again.";
+        return "Not enough free memory for compressed input.";
     case CX_STAGE_LENGTH:
     case CX_STAGE_READ:
     case -51:
-        return "Replace payload.pncz.tns with the copy supplied with this "
-               "launcher.";
+        return "Check the selected OS and Runtime files.";
     case CX_STAGE_MAPPING:
     case -50:
         return "Cannot reserve launch memory. Save and restart.";
@@ -162,7 +200,7 @@ static const char* failure(int rc) {
     case -100 - PN_QREASON_LCD_PREFLIGHT:
         return "Cannot keep the stock display active. Report this code.";
     case PNL_CX_DISK:
-        return "Check the selected disk next to launcher.tns.";
+        return "Cannot read the selected virtual disk.";
     case -59:
         return "Cannot open Nest for this disk. Check its folder and free space.";
     case PNL_LIVE_HANDLES:
@@ -210,50 +248,33 @@ int pn_cx_roots(const char* argv0, char path[128], struct pnnest_handoff* roots)
         return -42;
     return pnnest_cx_setup(roots, path, "A:\\documents");
 }
-enum { BLOCK = 65536, LIMIT = BLOCK + BLOCK / 255 + 16 };
-static int expand(struct cx_stage* image, struct pn_disk_progress* ui, void* file, uint8_t* buf) {
-    if (seek_file(file, 0, 2))
-        return CX_STAGE_LENGTH;
-    long bytes = tell_file(file);
-    if ((bytes != PN_SETUP_BYTES && bytes != PN_BASE_BYTES) || seek_file(file, PN_CM_BYTES, 0))
-        return CX_STAGE_LENGTH;
-    uint32_t header[2];
-    if (read_file(header, 1, 8, file) != 8 || header[0] != 0x344c4e50 || header[1] != CX_LENGTH)
-        return CX_STAGE_LENGTH;
-    int rc = cx_stage_reserve(image, CX_LENGTH);
-    if (rc)
-        return rc;
-    pn_image_begin(ui, image->data, image->size);
-    uint32_t remain = PN_CX_BYTES - 8, crc = 0;
-    for (unsigned done = 0; done < CX_LENGTH; done += BLOCK) {
-        if (!ui->force_menu && (*(volatile uint16_t*)0x900e0014u & 256))
-            return PN_BACK_TO_MENU;
-        uint32_t n;
-        if (remain < 4 || read_file(&n, 1, 4, file) != 4 || !n || n > LIMIT || n > remain - 4 ||
-            read_file(buf, 1, n, file) != n || !pn_block_decode(image->data + done, BLOCK, buf, n))
-            return CX_STAGE_READ;
-        crc = pncp_crc32_extend(crc, image->data + done, BLOCK);
-        remain -= 4 + n;
-        pn_image_progress(ui, done + BLOCK, CX_LENGTH);
-    }
-    return !remain && crc == PAYLOAD_CRC ? 0 : -51;
-}
 int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
                  struct pnnest_handoff* roots, uint32_t* nand_id) {
-    struct cx_stage image = {0};
+    struct cx_stage descriptor = {0};
     uint32_t mask = pnl_live_interrupts(0);
-    void* file = open_file(ui->payload, "rb");
-    int rc = CX_STAGE_OPEN;
-    if (file) {
-        uint8_t* block = stage_alloc(LIMIT);
-        rc = block ? expand(&image, ui, file, block) : CX_STAGE_ALLOC;
-        if (block)
-            stage_free(block);
-        if (close_file(file) && rc >= 0)
-            rc = CX_STAGE_CLOSE;
-        if (!rc)
-            rc = handoff(&image, work, path, nand_id, ui, roots);
-        cx_stage_release(&image);
+    unsigned bytes = pn_boot_length(ui);
+    int rc = CX_STAGE_LENGTH;
+    if (cx_input(bytes))
+        rc = cx_stage_reserve(&descriptor, sizeof(struct cx_transfer));
+    if (!rc) {
+        struct cx_transfer* t = (void*)descriptor.data;
+        memset(t, 0, sizeof(*t));
+        rc = reserve(t, bytes);
+        if (!rc) {
+            pn_image_begin(ui, t->part[0].data, t->part[0].size);
+            rc = pn_read_boot_scatter(ui, t, segment, bytes);
+            if (!rc)
+                for (unsigned i = 0; i < PNCP_HEADER_BYTES; ++i)
+                    if (t->part[0].data[i] != pn_cx_header[i]) {
+                        rc = -51;
+                        break;
+                    }
+            if (!rc)
+                rc = handoff(t, bytes, work, path, nand_id, ui, roots);
+        }
+        while (t->count)
+            cx_stage_release(&t->part[--t->count]);
+        cx_stage_release(&descriptor);
     }
     pnl_live_interrupts(mask);
     return rc;

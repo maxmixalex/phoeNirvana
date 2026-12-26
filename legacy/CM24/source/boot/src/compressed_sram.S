@@ -173,7 +173,7 @@ pn_compressed_final_end:
 .size pn_compressed_final_begin, .-pn_compressed_final_begin
 .section .note.GNU-stack,"",%progbits
 
-#if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+#if defined(PN_CACHED_DECODE) || (defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION))
 /* DDI0198D sections 3.6 and 4. All VAs retain their original PA.
  * IRQ/FIQ excluded by the SRAM entry. No DACR domain manager access.
  * The first four argument registers pass directly to the decoder.

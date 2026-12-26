@@ -18,7 +18,7 @@ def _bounds(raw_bytes: int, entry_offset: int) -> None:
     if not 0 <= entry_offset < raw_bytes or entry_offset % 4:
         raise ValueError('entry offset must be aligned and inside output')
 
-def inspect_payload(blob: bytes) -> dict:
+def inspect_payload(blob: bytes) -> dict[str, object]:
     if not HEADER.size + 18 <= len(blob) < INPUT_END - INPUT_BASE:
         raise ValueError('invalid container length')
     magic, version, header_bytes, flags, packed_bytes, raw_bytes, load, entry, dictionary, raw_crc, packed_crc, raw_sha, packed_sha, header_crc, model, stack, entry_address, minimum_ram, reserved = HEADER.unpack_from(blob)
@@ -38,6 +38,8 @@ def inspect_payload(blob: bytes) -> dict:
 
 def unpack_payload(blob: bytes) -> bytes:
     info = inspect_payload(blob)
+    if not isinstance(info["raw_bytes"], int) or not isinstance(info["algorithm"], str):
+        raise ValueError("invalid payload metadata")
     decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE, memlimit=32 << 20)
     try:
         raw = decoder.decompress(blob[HEADER.size:], max_length=info['raw_bytes'] + 1)

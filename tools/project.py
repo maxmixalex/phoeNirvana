@@ -9,6 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOT = "legacy/CM24/source/boot"
 CODEC = f"{BOOT}/compressed"
 PYTHON = (
+    "tools/boot_disk39.py",
+    "tools/boot_layers.py",
+    "tools/boot_package.py",
+    "tests/test_boot_package.py",
+    "tests/test_boot_disk39.py",
     "tools/cx_guest/blocks.py",
     "tools/cx_guest/model_api.py",
     "tools/cx_guest/product_ui.py",
@@ -95,6 +100,7 @@ PYTHON = (
     "tests/test_instances.py",
     "tools/cx_gui/build.py",
     "tests/model/disk_pages.py",
+    "tests/test_disk_family.py",
     "tools/nand/page/nfc_binding.py",
     "tools/nand/web/build_receiver.py",
 )
@@ -192,6 +198,8 @@ FORMAT_ONLY = (
     "src/launcher_v2/disk_ui.h",
     "src/launcher_v2/disk_ui.c",
     "src/launcher_v2/disk_setup.h",
+    "src/launcher_v2/boot_package.h",
+    "src/launcher_v2/boot_disk39.inc",
     "src/launcher_v2/disk_grow.h",
     "src/launcher_v2/disk_setup.c",
     "tests/model/si34_disk_setup_shim.c",
@@ -250,9 +258,6 @@ def check(task: str) -> None:
         with TemporaryDirectory() as folder:
             # Shape-only declarations for analysis without any private inputs.
             root = Path(folder)
-            (root / "expected_image.h").write_text(
-                "extern const unsigned char pn_expected_header[128];\n"
-            )
             (root / "disk_font.private.h").write_text(
                 "#include <stdint.h>\n"
                 "struct pn_boot_glyph {uint8_t advance,width;int8_t bearing;uint8_t rows[13];};\n"
@@ -260,18 +265,18 @@ def check(task: str) -> None:
                 "extern const struct pn_boot_glyph pn_boot_font_glyphs[];\n"
             )
             (root / "disk_family.h").write_text(
-                "#include <stdint.h>\n#define PN_BASE_BYTES 512u\n#define PN_SETUP_BYTES 10752u\n"
-                "#define PN_DISK_COUNT 5u\nextern const uint8_t pn_disk_id[5][32],pn_disk_hash[5][32];\n"
-                "extern const uint16_t pn_first[6];\n"
-                "extern const struct {uint16_t index,count;} pn_runs[];\n"
+                "#include <stdint.h>\n#define PN_DISK_COUNT 5u\n"
+                "extern const uint8_t pn_disk_id[5][32],pn_cx_disk_id[5][32];\n"
             )
             run(
                 "clang-tidy",
                 "--quiet",
+                "src/launcher_v2/boot_package.c",
                 "src/launcher_v2/disk_setup.c",
                 "src/launcher_v2/disk_ui.c",
                 "--",
                 *FLAGS,
+                "-DPN_UNIFIED",
                 "-Isrc/boot_display",
                 "-Isrc/nest",
                 "-Isrc/stock_container",

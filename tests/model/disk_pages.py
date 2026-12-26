@@ -1,104 +1,82 @@
-"""Run with PYTHONPATH=tools python tests/model/disk_pages.py <pages directory>."""
+"""Boot Manager installation tests with synthetic OS resources and no TI inputs."""
 
-import argparse
-import hashlib
-import json
-import shutil
+import struct
 import subprocess
+import zlib
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from grow_disk import CX_PREFIX, PREFIX, SIZES, B, check, grow
+from grow_disk import CX_PREFIX, PREFIX, SIZES
 
 ROOT = Path(__file__).resolve().parents[2]
 CODEC = "legacy/CM24/source/boot/compressed"
 
 
-def exercise(folder: Path, work: Path) -> None:
-    rows = json.loads((folder / "family.json").read_text())["capacities"]
-    volumes = {r["storage"]["sectors"] // 512: r["storage"] for r in rows}
-    assert sorted(volumes) == list(SIZES)
-    shutil.copyfile(folder / "disk.pages", work / "disk.pages")
+def compile_manager(work: Path, *, real: bool = False) -> Path:
+    def table(prefix: bytes) -> str:
+        rows = []
+        for mib in SIZES:
+            sectors = mib * 512
+            row = prefix + bytes([mib]) + struct.pack("<4I", sectors, (sectors + 11) * 2048, 1, 0)
+            rows.append("{" + ",".join(map(str, row)) + "}")
+        return "{" + ",".join(rows) + "}"
+
+    (work / "disk_family.h").write_text(
+        "#include <stdint.h>\n#define PN_DISK_COUNT 5u\n"
+        f"static const uint8_t pn_disk_id[5][32]={table(PREFIX)};\n"
+        f"static const uint8_t pn_cx_disk_id[5][32]={table(CX_PREFIX)};\n"
+    )
     exe = work / "setup"
     subprocess.run(
         [
             "cc",
-            "-O2",
             "-std=c11",
-            "-D_DEFAULT_SOURCE",
-            "-DZ7_SFX",
             "-Wall",
             "-Werror",
+            "-O2",
+            "-D_DEFAULT_SOURCE",
+            "-DPN_UNIFIED",
             "-ffunction-sections",
             "-fdata-sections",
             "-Wl,--gc-sections",
-            f"-I{folder}",
-            f"-I{CODEC}/vendor/7zip",
+            f"-I{work}",
+            "-Isrc/boot_display",
             "-Isrc/nest",
             "-Isrc/stock_container",
             "-Isrc/launcher_v2",
+            *(
+                ["-DPN_REAL_PACKAGE", f"-I{CODEC}", "src/launcher_v2/boot_package.c"]
+                if real
+                else []
+            ),
             "src/stock_container/pnsc_transaction.c",
             "src/launcher_v2/disk_setup.c",
             "src/launcher_v2/disk_grow.c",
             "src/nest/pn_nest_maintenance.c",
             "tests/model/si34_disk_setup_shim.c",
             f"{CODEC}/crc32.c",
-            f"{CODEC}/vendor/7zip/Sha256.c",
             "-o",
             exe,
         ],
         cwd=ROOT,
         check=True,
     )
-
-    def play(keys: str) -> int:
-        return int(subprocess.check_output([exe, work, "ok", keys]))
-
-    docs = work / "documents"
-    docs.mkdir()
-    # The standalone dictionary model uses a separate chosen system image.
-    (docs / "payload.pncz.tns").touch()
-    disk = docs / "disk.pnsc.tns"
-    backup = docs / "backup.pnsc.tns"
-    for slot, mib in enumerate(SIZES):
-        uid = CX_PREFIX + bytes([mib])
-        assert volumes[mib]["uuid"] == uid.hex()
-        # Explicit Exit or Start after creation, then normal selection.
-        assert play(f"2disk;1{slot + 1}21") == slot
-        assert play("") == slot
-        image = bytearray(disk.read_bytes())
-        assert hashlib.sha256(image).hexdigest() == volumes[mib]["initial_container_sha256"]
-        for page, at in ((0, 32), (1, 48), (6, 48)):
-            assert image[page * B + at : page * B + at + 16] == uid
-        if not slot:
-            # Same length and valid container and journal CRCs, but the CAS UUID.
-            foreign = image.copy()
-            for page, at in ((0, 32), (1, 48), (6, 48)):
-                block = foreign[page * B : (page + 1) * B]
-                block[at : at + 15] = PREFIX
-                check(block, 52 if not page else 64)
-                foreign[page * B : (page + 1) * B] = block
-            disk.write_bytes(foreign)
-            assert play("") == -1 and disk.read_bytes() == foreign
-            disk.write_bytes(image)
-        if slot + 1 < len(SIZES):
-            # Grow via the actual boot menu, retain backup, compare the entire
-            # relocated disk and replay records against the independent PC tool.
-            target = SIZES[slot + 1]
-            assert play("512") == -1
-            assert backup.read_bytes() == image
-            assert play("") == slot + 1
-            assert disk.read_bytes() == grow(image, target)
-            backup.unlink()
-        disk.unlink()
-        (docs / "boot.pnmi.tns").unlink()
-        assert sorted(p.name for p in docs.iterdir()) == ["payload.pncz.tns"]
-        print(f"{mib} MiB OK", flush=True)
+    return exe
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
-    args = parser.parse_args()
-    with TemporaryDirectory() as name:
-        exercise(args.folder.resolve(), Path(name))
+def package(dest: Path, cx: bool = False, version: int = 74, mask: int = 3) -> None:
+    # Same structure and extents as the resource manifest, arbitrary content.
+    body = bytes([version, mask]) * 550000
+    specs = b""
+    for i, name in enumerate((b"phoe-os.tco2", b"phoe-embed.zip", b"phoe-log.bin")):
+        specs += struct.pack("<4I2H16s", i + 1, len(body), 0, zlib.crc32(body), i + 1, 0, name)
+    files = struct.pack("<8sII", b"PNFILES1", 3, zlib.crc32(specs)) + specs + body
+    dest.write_bytes(struct.pack("<5I", int(cx), version, mask, len(body), len(files)) + files)
+
+
+def identity(disk: Path) -> tuple[int, int]:
+    with disk.open("rb") as stream:
+        stream.seek(11 * 2048 + 128)
+        marker, version, instance = struct.unpack("<8sII", stream.read(16))
+    if marker != b"PNVD0001":
+        raise ValueError("Missing volume identity")
+    return int(version), int(instance)

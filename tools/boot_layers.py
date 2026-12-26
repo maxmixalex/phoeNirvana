@@ -1,0 +1,147 @@
+"""Lossless OS storage and the two input streams consumed by the SRAM loader."""
+
+import hashlib
+import json
+import lzma
+import struct
+import zlib
+from pathlib import Path
+
+from host_runtime_payload import FILTER, HEADER
+
+CM, CX = 0x1E064074, 0x1D064074
+BASE = 0x10000000
+FILTERS = [{"id": lzma.FILTER_ARM}, FILTER]
+BLOCK = struct.Struct("<III")
+
+
+def compress(data: bytes) -> bytes:
+    return lzma.compress(data, format=lzma.FORMAT_RAW, filters=FILTERS)
+
+
+def digest(data: bytes) -> bytes:
+    return hashlib.sha256(data).digest()
+
+
+def record(off: int, body: bytes) -> bytes:
+    return struct.pack("<II", off, len(body)) + body
+
+
+def apply(image: bytearray, records: bytes) -> None:
+    pos = 0
+    while pos < len(records):
+        off, length = struct.unpack_from("<II", records, pos)
+        pos += 8
+        if not 0 < length <= len(records) - pos or off + length > len(image):
+            raise ValueError("invalid literal extent")
+        image[off : off + length] = records[pos : pos + length]
+        pos += length
+
+
+def stream(raw: bytes, records: bytes) -> bytes:
+    packed = compress(raw)
+    return BLOCK.pack(len(raw), len(packed), len(records)) + packed + records
+
+
+def expand(data: bytes, result: bytearray) -> int:
+    raw, packed, direct = BLOCK.unpack_from(data)
+    end = BLOCK.size + packed
+    part = lzma.decompress(data[BLOCK.size : end], format=lzma.FORMAT_RAW, filters=FILTERS)
+    if len(part) != raw or end + direct > len(data):
+        raise ValueError("invalid segment")
+    result.extend(part)
+    apply(result, data[end : end + direct])
+    return int(end + direct)
+
+
+def encode_os(path: Path, cx: bool) -> tuple[bytes, bytes, bytes]:
+    """Store the lossless inverse of the CM glyph layout out of the boot path."""
+    original = (path / ("cx.bin" if cx else "cas.bin")).read_bytes()
+    raw = bytearray(original)
+    direct = bytearray()
+    restore = bytearray()
+    if not cx:
+        glyphs = (path / "fonts.bin").read_bytes()
+        for off, length, start in json.loads((path / "fonts.json").read_bytes()):
+            restore.extend(record(off, original[off : off + length]))
+            raw[off : off + length] = bytes(length)
+            if start >= 0:
+                direct.extend(record(off, glyphs[start : start + length]))
+    body = stream(bytes(raw), bytes(direct))
+    inverse = compress(bytes(restore)) if restore else b""
+    if recover(body, inverse) != original:
+        raise ValueError("lossy OS representation")
+    return body, inverse, digest(original)
+
+
+def recover(body: bytes, inverse: bytes) -> bytes:
+    clean = bytearray()
+    if expand(body, clean) != len(body):
+        raise ValueError("unexpected OS trailer")
+    if inverse:
+        apply(clean, lzma.decompress(inverse, format=lzma.FORMAT_RAW, filters=FILTERS))
+    return bytes(clean)
+
+
+def edits(source: bytes, target: bytes) -> bytes:
+    """Coalesce nearby changes without storing whole pages of guest code."""
+    records = bytearray()
+    start = end = 0
+    for i, (old, new) in enumerate(zip(source, target, strict=True)):
+        if old == new:
+            continue
+        if i - end > 8 and start != end:
+            records.extend(record(start, target[start:end]))
+            start = end
+        if start == end:
+            start = i
+        end = i + 1
+    if start != end:
+        records.extend(record(start, target[start:end]))
+    return bytes(records)
+
+
+def runtime(body: bytes, image: bytes, cx: bool) -> tuple[bytes, bytes]:
+    result = bytearray()
+    expand(body, result)
+    changes = edits(bytes(result), image[: len(result)])
+    # The resident is a distinct stream. Decode directly into its final
+    # range between the guest extension and the remaining guest services.
+    lo, hi = (0x1540000, 0x1540000 + 1537024) if cx else (0x1543000, 0x16C2000)
+    prefix = stream(image[len(result) : lo], b"")
+    host = stream(image[lo:hi], b"")
+    suffix = stream(image[hi:], changes)
+    tail = prefix + host + suffix
+    for section in (prefix, host, suffix):
+        if expand(section, result) != len(section):
+            raise ValueError("unexpected overlay trailer")
+    if result != image:
+        raise ValueError("runtime output mismatch")
+    ram = (64 if cx else 32) << 20
+    payload = body + tail
+    fields = (
+        b"PNCZ",
+        1,
+        128,
+        4,
+        len(payload),
+        len(image),
+        BASE,
+        0,
+        8 << 20,
+        zlib.crc32(image),
+        zlib.crc32(payload),
+        digest(image),
+        digest(payload),
+        0,
+        1 if cx else 2,
+        BASE + ram,
+        BASE,
+        ram,
+        0,
+    )
+    header = bytearray(HEADER.pack(*fields))
+    struct.pack_into("<I", header, 104, zlib.crc32(header))
+    if not cx and len(payload) + 128 >= 7 << 20:
+        raise ValueError(f"CM staging overflow ({len(payload) + 128} B, overlay {len(changes)} B)")
+    return bytes(header), tail

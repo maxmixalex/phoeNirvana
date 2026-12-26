@@ -1,6 +1,7 @@
 """Exercise the private launcher body on a prepared stock GUI snapshot.
 
-See tools/test_cx_stage.py --output to prepare the model's volume and selection record.
+Use tools/test_cx_stage.py --files ... --output ... without a disk for --create.
+For an existing record, include --disk in the snapshot preparation instead.
 Only the model's public Ndless API adapter differs from the linked Zehn image.
 """
 
@@ -27,7 +28,13 @@ def check(
     instance: tuple[str, str],
     missing: bool,
     mib: int | None,
+    fragmented: bool = False,
+    create: bool = False,
 ) -> None:
+    if create:
+        if missing or mib not in (None, 16):
+            raise ValueError("--create exercises the 16 MiB first-boot path")
+        mib = 16
     out.mkdir(mode=0o700)
     path = instance[0].removeprefix("A:").replace("\\", "/")
     if missing:
@@ -44,7 +51,7 @@ def check(
         snapshot,
         "--load",
         hex(APP),
-        build / "desktop.bin",
+        build / ("desktop-fragmented.bin" if fragmented else "desktop.bin"),
         "--load",
         hex(ARGV),
         out / "args",
@@ -60,7 +67,7 @@ def check(
         "14",
         hex(RETURN),
         "--max-instructions",
-        "6000000000",
+        "7400000000",
         "--max-guest-us",
         "50000000",
         "--stop-pc",
@@ -71,6 +78,21 @@ def check(
         "--stop-on-fault",
         "--no-instruction-tail",
     ]
+    if missing:
+        cmd.extend(["--key-at-us", "580000", "6", "7", "1", "--key-at-us", "660000", "6", "7", "0"])
+    if create:
+        # Select Create, enter "test", confirm name/OS/size. The manager
+        # returns to the list without auto-booting after disk creation.
+        enter = (0, 1)
+        keys = [enter, (1, 5), (4, 1), (1, 6), (1, 5), enter, enter, enter, enter]
+        times = [520, 830, 1100, 1350, 1600, 1900, 2200, 2500, 14250]
+        cmd.extend(["--key-at-us", "1000", "6", "9", "0"])
+        for t, (row, col) in zip(times, keys, strict=True):
+            for when, down in ((t, 1), (t + 85, 0)):
+                cmd.extend(["--key-at-us", str(when * 1000), str(row), str(col), str(down)])
+        cmd.extend(["--frame-dir", out])
+        for ms in [470, 760, 1800, 2140, 2440, 3000, 6000, 8000, 10000, 12000, 15000, 18000, 21000]:
+            cmd.extend(["--frame-at-us", str(ms * 1000)])
     if not missing:
         cmd.extend(
             [
@@ -109,8 +131,8 @@ def check(
     ):
         raise RuntimeError("unexpected desktop transition")
     if missing:
-        if result["registers"][0] != 0xFFFFFFFE:
-            raise RuntimeError("expected missing sibling to return CX_STAGE_OPEN")
+        if result["registers"][0] != 0:
+            raise RuntimeError("missing launcher folder must return to the stock GUI")
     elif result["registers"][13] != 0x14000000 or not all(
         any((out / x).read_bytes()) for x in ("adc", "panel")
     ):
@@ -130,7 +152,9 @@ if __name__ == "__main__":
     for arg in ("harness", "snapshot", "build", "out"):
         cli.add_argument(arg, type=lambda x: Path(x).resolve())
     instance_option(cli)
-    cli.add_argument("--missing", action="store_true", help="exercise recoverable missing sibling")
+    cli.add_argument("--create", action="store_true", help="create a new 16 MiB disk in the UI")
+    cli.add_argument("--fragmented", action="store_true", help="simulate a fragmented heap")
+    cli.add_argument("--missing", action="store_true", help="exercise recoverable missing folder")
     cli.add_argument(
         "--mib", type=int, choices=range(16, 81, 16), help="expected model disk capacity"
     )

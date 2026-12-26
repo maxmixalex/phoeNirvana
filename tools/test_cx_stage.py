@@ -1,9 +1,8 @@
-"""Exercise CX stock malloc and sibling reads from the stock Choose Language snapshot.
+"""Exercise CX stock malloc or seed a disposable model copy using stock stdio.
 
-Use a 4.5.0.1180 snapshot with a 16 MiB disk in the selected instance.
-The default test reads a virtual disk using native stock services. Supply
---disk, --payload and --output together to prepare a private Firebird
-copy with an existing disk, a unified payload and the last-selection record.
+Pass --files (a release tree), --output and --instance FOLDER/NAME to seed
+a private model snapshot for check_launcher. Add --disk to include a PNVD.
+Without these options, run the independent historical allocator experiment.
 """
 
 import argparse
@@ -39,7 +38,7 @@ def compile_case(work: Path, selected: tuple[str, str], *, writing: bool = False
     services = dict(SERVICES)
     inputs = [ROOT / "src/launcher_v2/cx_stage.c", MODEL / "cx_stage.c"]
     if writing:
-        services.update(write_file=0x10439C8C, flush_file=0x10438FB4)
+        services.update(write_file=0x10439C8C, flush_file=0x10438FB4, stock_mkdir=0x1043FD84)
         inputs = [MODEL / "cx_stage_put.c"]
     binary = work / "stage.bin"
     elf = binary.with_suffix(".elf")
@@ -183,7 +182,7 @@ def import_file(
     append_at: int = 0,
 ) -> None:
     launcher, name = selected
-    destination = str(Path(launcher.removeprefix("A:").replace(chr(92), "/")).with_name(name))
+    destination = str(Path(launcher.removeprefix("A:").replace(chr(92), "/")).parent / name)
     length = source.stat().st_size
     (work / "writeselect.h").write_text(
         f"#define SELECTED_NAME {json.dumps(destination)}\n#define FILE_BYTES {length}u\n#define APPEND_AT {append_at}u\n",
@@ -231,51 +230,55 @@ def import_file(
     print(f"{destination} imported through stock file I/O, {length:,} bytes", flush=True)
 
 
-def seed_pair(
+def seed_record(
     harness: Path,
     snapshot: Path,
     selected: tuple[str, str],
     work: Path,
-    disk: Path,
-    payload: Path,
+    disk: Path | None,
+    files: Path,
     output: Path,
+    *,
+    prepared: bool,
 ) -> None:
-    """Write only inside the model. Firebird captures modified blocks in the new snapshot."""
+    """Use the same filesystem package layout as a manually prepared calculator."""
     if output.exists():
         raise FileExistsError(output)
-    if disk.stat().st_size != 0x1005800:
-        raise ValueError("expected a 16 MiB disk fixture")
-    with payload.open("rb") as stream:
-        if stream.read(4) != b"PNCZ" or not 0 < payload.stat().st_size <= 32 << 20:
-            raise ValueError("expected a unified payload")
-        task = prepare(harness, snapshot, work, writing=True)
-        # The debugger may stop at GUI_PC between the scheduled Tab down/up.
-        # Release it at first import so no simulated modifier survives startup.
-        for offset in range(0, payload.stat().st_size, 16 << 20):
-            part = work / "chunk"
-            part.write_bytes(stream.read(16 << 20))
-            next_task = work / f"chunk-{offset}.snp"
-            import_file(
-                harness,
-                work,
-                task,
-                part,
-                (selected[0], "payload.pncz.tns"),
-                next_task,
-                append_at=offset,
-            )
-            task = next_task
-    blank = work / "blank.snp"
-    pair = work / "pair.snp"
-    import_file(harness, work, task, disk, selected, blank)
-    name = selected[1].encode("ascii")
-    record = struct.pack("<8sI40s40s40s", b"PNMI0001", 1, name, name, b"payload.pncz.tns").ljust(
-        692, b"\0"
-    )
-    pref = work / "boot.pnmi.tns"
-    pref.write_bytes(record + struct.pack("<I", zlib.crc32(record)))
-    import_file(harness, work, blank, pref, (selected[0], pref.name), pair)
-    with output.open("xb") as dst, pair.open("rb") as src:
+    launcher, name = selected
+    os_files = sorted((files / "os").glob("*.pnos.tns"))
+    if not os_files:
+        raise ValueError("no operating systems found in the release tree")
+    paths = [*os_files, *sorted((files / "runtime").glob("*.pnrt.tns"))]
+    imports = [(f.relative_to(files).as_posix(), f) for f in paths]
+    if disk is not None:
+        record = name.removesuffix(".pnsc.tns")
+        with disk.open("rb") as stream:
+            stream.seek(11 * 2048 + 128)
+            tag, _, identity, _ = struct.unpack("<8sIII", stream.read(20))
+        if tag != b"PNVD0001" or not identity:
+            raise ValueError("expected a PNVD fixture with a boot record ID")
+        note = struct.pack("<4sIII", b"PNBR", 1, identity, 1)
+        preference = work / "state.pnbr.tns"
+        preference.write_bytes((note + struct.pack("<I", zlib.crc32(note))).ljust(4096, b"\0"))
+        imports.extend(
+            [(f"boot/{record}/disk.pnvd.tns", disk), ("boot/state.pnbr.tns", preference)]
+        )
+    task = snapshot if prepared else prepare(harness, snapshot, work, writing=True)
+    part = work / "chunk"
+    index = 0
+    for relative, source in imports:
+        with source.open("rb") as stream:
+            for offset in range(0, source.stat().st_size, 16 << 20):
+                part.write_bytes(stream.read(16 << 20))
+                index += 1
+                next_task = work / f"import-{index}.snp"
+                import_file(
+                    harness, work, task, part, (launcher, relative), next_task, append_at=offset
+                )
+                if task != snapshot:
+                    task.unlink()
+                task = next_task
+    with output.open("xb") as dst, task.open("rb") as src:
         output.chmod(0o600)
         shutil.copyfileobj(src, dst)
 
@@ -285,22 +288,24 @@ def main() -> None:
     cli.add_argument("harness", type=Path)
     cli.add_argument("snapshot", type=Path)
     cli.add_argument("--disk", type=Path, help="factory disk to import into a model copy")
-    cli.add_argument("--payload", type=Path, help="unified payload.pncz.tns")
-    cli.add_argument("--output", type=Path, help="new GUI snapshot with the selected pair")
+    cli.add_argument("--files", type=Path, help="release tree with os/ and runtime/")
+    cli.add_argument("--prepared", action="store_true", help="snapshot already stopped in the GUI")
+    cli.add_argument("--output", type=Path, help="new GUI snapshot with the selected record")
     instance_option(cli)
     args = cli.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        if args.disk or args.payload or args.output:
-            if not all((args.disk, args.payload, args.output)):
-                cli.error("model import needs --disk, --payload and --output together")
-            seed_pair(
+        if args.disk or args.files or args.output:
+            if not all((args.files, args.output)):
+                cli.error("model import needs --files and --output together")
+            seed_record(
                 args.harness,
                 args.snapshot,
                 args.instance,
                 Path(tmp),
                 args.disk,
-                args.payload,
+                args.files,
                 args.output,
+                prepared=args.prepared,
             )
         else:
             exercise(args.harness, args.snapshot, args.instance, Path(tmp))

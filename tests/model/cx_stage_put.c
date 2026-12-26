@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * Disposable Firebird test snapshot only. Use a stock file handle to import
  * from the test harness. No flash controller commands or guest execution. */
-#include <stdint.h>
 #include "writeselect.h"
+#include <stdint.h>
 
 #ifndef APPEND_AT
 #define APPEND_AT 0u
@@ -18,6 +18,19 @@ extern int close_file(void*);
 extern int flush_file(void*);
 extern long tell_file(void*);
 extern int seek_file(void*, long, int);
+extern int stock_mkdir(const char*, unsigned);
+static void ensure_parent(void) {
+    char path[sizeof(SELECTED_NAME)];
+    for (unsigned k = 0; k < sizeof(path); ++k)
+        path[k] = SELECTED_NAME[k];
+    for (unsigned i = sizeof("/documents/") - 1; i < sizeof(path); i++) {
+        if (path[i] != '/')
+            continue;
+        path[i] = 0;
+        (void)stock_mkdir(path, 0700);
+        path[i] = '/';
+    }
+}
 __attribute__((section(".entry"))) void run(void) {
     void* buffer = stock_alloc(APP_BYTES);
     const uintptr_t base = (uintptr_t)buffer;
@@ -27,6 +40,7 @@ __attribute__((section(".entry"))) void run(void) {
     if (base > SRC || base + APP_BYTES < SRC + FILE_BYTES)
         goto release;
     REPORT[1] = 1;
+    ensure_parent();
     void* out = open_file(SELECTED_NAME, APPEND_AT ? "r+b" : "wb");
     if (!out)
         goto release;

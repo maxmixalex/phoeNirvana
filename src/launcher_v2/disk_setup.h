@@ -6,6 +6,8 @@
 #define PN_DISK_FILE 40u
 struct pnnest_handoff;
 struct pnla_ops;
+enum pn_menu_mode { PN_MENU_LIST, PN_MENU_BOOT, PN_MENU_CONFIRM };
+enum pn_menu_action { PN_MENU_OPTIONS = -2, PN_MENU_GLOBAL = -3 };
 struct pn_disk_progress {
     void (*draw)(struct pn_disk_progress*, unsigned phase, unsigned bytes);
     /* Return 1..count for a choice, 0 for Back, -1 for On or display failure.
@@ -20,15 +22,15 @@ struct pn_disk_progress {
     char* edit_name;
     int growing, can_back, force_menu;
     int remember;
+    uint32_t instance_id;
+    char prefs[128];
+    unsigned mode, cursor, countdown;
     /* Set by the launcher from the host hardware before entering the menu.
      * Never inferred from a filename, volume, preferences or payload. */
     int cx;
 };
-/* Returns the selected capacity slot and the exact sibling paths, or -1 on Exit. */
+/* Returns the selected capacity slot and the resolved instance and PNOS paths, or -1 on Exit. */
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 /* Call only after validating the selected payload, before the boot handoff. */
 int pn_disk_remember(struct pn_disk_progress*);
-/* At the end of the CM stream accept the paired full/slim lengths or the
- * original CM dictionary. After the CX stream only a full trailer is valid. */
-int pn_disk_tail(void*, unsigned base);
 #endif

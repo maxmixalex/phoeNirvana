@@ -146,14 +146,14 @@ int pnnest_instance31(struct pnnest_handoff *r,const char *name) {
     if(!stem||!pnnest_handoff_valid(r,PNNEST_BOOT_CONTEXT_BYTES,PNNEST_STOCK_SIGNATURE)||r->reserved!=1)
         return -6101;
     unsigned base=length(r->launcher_queue)-5;
-    if(base+stem+sizeof(".pnsc.tns")>128)return -6101;
+    if(base+5+stem+sizeof("\\disk.pnvd.tns")>128)return -6101;
     struct namespace_identity mount;
     if(identity(r,&mount))return -6102;
     char path[160];
     for(unsigned i=0;i<base;i++)path[i]=r->launcher_queue[i];
-    path[base]='p';path[base+1]='n';path[base+2]='-';
-    for(unsigned i=0;i<stem;i++)path[base+3+i]=name[i];
-    unsigned n=base+3+stem;
+    for(unsigned i=0;i<5;i++)path[base+i]="boot\\"[i];
+    for(unsigned i=0;i<stem;i++)path[base+5+i]=name[i];
+    unsigned n=base+5+stem;
     path[n]=0;
     uint8_t attr=0;
     int rc=FN(int32_t (*)(uint8_t *,const char *),PNNS_REL_ATTRIBUTES)(&attr,path);
@@ -181,8 +181,8 @@ int pnnest_instance31(struct pnnest_handoff *r,const char *name) {
     if(rc||!same(r,&mount))return -6102;
     char checked[128];
     if(!pn_instance_path(checked,r->launcher_queue))return -6101;
-    for(unsigned i=0;i<stem+sizeof(".pnsc.tns");i++)
-        if(pn_ascii_fold((uint8_t)checked[base+i])!=pn_ascii_fold((uint8_t)name[i]))return -6101;
+    for(unsigned i=0;i<stem;i++)
+        if(pn_ascii_fold((uint8_t)checked[base+5+i])!=pn_ascii_fold((uint8_t)name[i]))return -6101;
     return 0;
 }
 #endif

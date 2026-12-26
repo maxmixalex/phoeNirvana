@@ -6,25 +6,20 @@ import os
 import struct
 import subprocess
 import sys
-import zlib
 from pathlib import Path
 
 from build_cx_close import symbols
 from build_cx_gate import SHARED
 from cx_live_bindings import headers
-from si34_launcher_handoff.disk_family import pack_unified
 from test_cx_stock import ROOT
-
-from cx_guest.blocks import pack
 
 PROJECT = Path(__file__).resolve().parents[2]
 CM = ROOT / "legacy/CM24/source/boot"
 SRC = ROOT / "src"
 APP = PROJECT / "src/launcher_v2"
-LENGTH = 23 << 20
 
 
-def capacity_offsets(gate: Path, image: bytes, sectors: int) -> tuple[int, int]:
+def capacity_offsets(gate: Path, prefix: bytes, sectors: int) -> tuple[int, int]:
     """Only inactive data slots in the shared gate page are mutable here."""
     layout = symbols(gate / "disk.elf")
     offsets = []
@@ -37,8 +32,9 @@ def capacity_offsets(gate: Path, image: bytes, sectors: int) -> tuple[int, int]:
         ):
             raise ValueError(f"unexpected shared symbol: {key}")
         offset = address + delta - 0x10000000
-        if struct.unpack_from("<I", image, offset)[0] != sectors:
-            raise ValueError(f"stale payload capacity: {key}")
+        at = offset - (0x1540000 - len(prefix))
+        if at < 0 or at + 4 > len(prefix) or struct.unpack_from("<I", prefix, at)[0] != sectors:
+            raise ValueError(f"stale guest gate capacity: {key}")
         offsets.append(offset)
     if offsets[0] == offsets[1]:
         raise ValueError("capacity fields overlap")
@@ -51,12 +47,9 @@ def build(
     guest: Path,
     out: Path,
     cm: Path,
-    pages: Path,
     *,
     model: bool = False,
 ) -> None:
-    if guest.stat().st_size != LENGTH:
-        raise ValueError("expected a 23 MiB staged guest")
     out.mkdir(mode=0o700)
     cap = gate / "cap"
     # A private relink kit keeps just the two generated bindings, so a
@@ -108,32 +101,58 @@ def build(
         subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
         return binary.read_bytes()
 
+    disk, gate_count = capacity_offsets(gate, guest.read_bytes(), sectors)
+    offsets = (
+        f"#define GATE_SECTORS {sectors}u\n"
+        f"#define DISK_COUNT_AT {disk:#x}u\n#define GATE_COUNT_AT {gate_count:#x}u\n"
+    )
+    (out / "transfer.h").write_text(offsets)
+    (out / "decoder_layout.h").write_text(
+        '#ifndef __ASSEMBLER__\n#include "pn_cx64_decode.h"\n#endif\n'
+    )
     size = len(
         link(
             "sram",
             APP / "pn_cx_flat.ld",
+            "-DPN_PACKAGE39",
+            "-DPN_CACHED_DECODE",
+            "-DPN_DECODE_ANIMATION",
+            "-DPN_COMPRESSED_FAST_CRC",
+            "-DZ7_SFX",
+            '-DPN_BOOT_FONT_HEADER="pn_boot_font.private.h"',
+            f"-I{cap}",
+            f"-I{cm}",
+            f"-I{CM}/compressed/vendor/7zip",
+            f"-I{SRC}/boot_storage",
+            f"-I{SRC}/cx_power",
+            f"-I{SRC}/launcher",
+            f"-I{SRC}/nest",
+            f"-I{SRC}/stock_container",
             CM / "src/compressed_sram.S",
             APP / "pn_cx_flat.c",
             APP / "pn_cx_notes.S",
+            SRC / "cx64_boot/decoder.c",
+            SRC / "boot_display/pn_boot_animation.c",
+            # Use the CX memory limits in the shared frame mover too.
+            "-include",
+            out / "decoder_layout.h",
+            SRC / "boot_display/pn_decoder_animation.c",
             CM / "compressed/memory.c",
+            CM / "compressed/crc32.c",
+            CM / "compressed/vendor/7zip/LzmaDec.c",
+            CM / "compressed/vendor/7zip/Sha256.c",
+            "-lgcc",
         )
     )
     if not 0 < size <= 0xD000 or size % 4:
         raise ValueError("invalid SRAM stage size")
-    image = guest.read_bytes()
-    disk, gate_count = capacity_offsets(gate, image, sectors)
-    crc = zlib.crc32(image)
-    (out / "transfer.h").write_text(
-        f"#define SRAM_BYTES {size}u\n#define GATE_SECTORS {sectors}u\n"
-        f"#define DISK_COUNT_AT {disk:#x}u\n#define GATE_COUNT_AT {gate_count:#x}u\n"
-        f"#define PAYLOAD_CRC {crc:#x}u\n"
-    )
+    (out / "transfer.h").write_text(offsets + f"#define SRAM_BYTES {size}u\n")
     (out / "blob.S").write_text(
         '.section .rodata.pn_sram_blob,"a",%progbits\n.balign 8\n.global pn_sram_blob\n'
         '.hidden pn_sram_blob\npn_sram_blob:\n.incbin "sram.bin"\n.section .note.GNU-stack,"",%progbits\n'
     )
-    pack(guest, out / "cx.blocks")
-    pack_unified(cm / "payload.pncz.tns", out / "cx.blocks", pages, out)
+    (out / "disk_family.h").write_bytes((cm / "disk_family.h").read_bytes())
+    (out / "boot39_pin.h").write_bytes((cm / "boot39_pin.h").read_bytes())
     compiler = [
         *flags,
         "-fpie",
@@ -280,7 +299,7 @@ def build(
             APP / "disk_setup.c",
             APP / "disk_grow.c",
             APP / "disk_ui.c",
-            APP / "pn_block.c",
+            APP / "boot_package.c",
             SRC / "nest/pn_nest_maintenance.c",
         ]
     ]
@@ -332,7 +351,7 @@ def build(
 def main() -> None:
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
-    for arg in ("gate", "live", "guest", "out", "cm", "pages"):
+    for arg in ("gate", "live", "guest", "out", "cm"):
         cli.add_argument(arg, type=lambda x: Path(x).resolve())
     cli.add_argument("--model", action="store_true")
     build(**vars(cli.parse_args()))

@@ -99,6 +99,12 @@ static uint32_t panel_stride(const struct pn_legacy_lcd_boot *p) {
     return stride;
 }
 static int profile(const struct pn_legacy_lcd_boot *p) {
+#if defined(PN_CX64_LCD) && defined(PN_CACHED_DECODE)
+    /* This panel stays powered throughout takeover. The live CLCD timing
+     * contract below is sufficient. Never issue CM SPI commands on a CX. */
+    return p->valid==PN_LCD_BOOT_VALID_CLCD && panel_stride(p) &&
+           (p->control&0xebfu)==0x82du;
+#else
     if(p->magic!=PN_LCD_BOOT_MAGIC || p->version!=PN_LCD_BOOT_VERSION ||
        p->bytes!=PN_LCD_BOOT_BYTES || p->valid!=PN_LCD_BOOT_VALID_ALL ||
        pncp_crc32(p,124u)!=p->crc32 || p->width!=320u || p->height!=240u ||
@@ -109,6 +115,7 @@ static int profile(const struct pn_legacy_lcd_boot *p) {
     uint32_t lo=p->brightness_min,hi=p->brightness_max;
     if(lo>hi){uint32_t t=lo;lo=hi;hi=t;}
     return p->brightness_default>=lo && p->brightness_default<=hi;
+#endif
 }
 #if defined(PN_CX64_LCD) || (defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE))
 #include <string.h>
@@ -157,7 +164,7 @@ void pnda_move_input(uint32_t source,uint32_t bytes) {
     (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CLOSE_ORIGINAL,0,0);
     live_base(frame,control);
     /* Preserve memmove direction across chunk boundaries. */
-    for(uint32_t done=0;done<bytes;) {
+    for(uint32_t done=0;source!=PNCP_INPUT_BASE && done<bytes;) {
         uint32_t count=bytes-done;
         if(count>131072u)count=131072u;
         uint32_t off=source<PNCP_INPUT_BASE?bytes-done-count:done;

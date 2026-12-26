@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Run the production installer against host regular files using the same
- * public SDK boundary as the older ordinary-file promotion tests. */
+ * Production Boot Manager with ordinary file I/O and scripted user choices. */
 #define main legacy_main
 #include "si34_promote_file_shim.c"
 #undef main
@@ -8,29 +7,40 @@
 #include "pn_nest_handoff.h"
 #include "disk_family.h"
 #include "pn_nest_rel31_scan.h"
+#include "disk_setup.h"
+#include "boot_package.h"
 #include <dirent.h>
-/* Use actual sibling names. Do not enumerate the entire work tree. */
+#include <fcntl.h>
 int pnnest_rel31_scan(const char* directory, pnnest_rel31_visit visit, void* owner) {
     if (!strcmp(directory, "A:\\"))
         return visit(owner, "documents", 2, 0);
-    if (strcmp(directory, "A:\\documents"))
+    if (strncmp(directory, "A:\\documents", 12) || strstr(directory, ".."))
         abort();
-    if (!strcmp(fault, "no-scan"))
+    char local[256], folder[4096];
+    size_t n = strlen(directory + 2);
+    if (n >= sizeof(local))
         abort();
-    char folder[4096];
-    path(folder, "/documents");
+    for (size_t i = 0; i <= n; i++)
+        local[i] = directory[2 + i] == '\\' ? '/' : directory[2 + i];
+    path(folder, local);
     DIR* d = opendir(folder);
     if (!d)
         return -1;
     struct dirent* e;
     int rc = 0;
     while (!rc && (e = readdir(d))) {
-        if (e->d_type == DT_REG)
-            rc = visit(owner, e->d_name, 1, 0);
+        struct stat st;
+        if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW))
+            rc = -1;
+        else
+            rc = visit(owner, e->d_name,
+                       S_ISDIR(st.st_mode)   ? 2
+                       : S_ISREG(st.st_mode) ? 1
+                                             : 3,
+                       (uint32_t)st.st_size);
     }
     return closedir(d) ? -1 : rc;
 }
-static const char* buttons;
 int pn_fseek(FILE* f, long at, int origin) {
     return fseek(f, at, origin);
 }
@@ -44,18 +54,60 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
         abort();
     return !strcmp(fault, "full") ? PNNEST_NO_SPACE : 0;
 }
-#include "disk_setup.h"
+int cx_pnnest_rel31_scan(const char* p, pnnest_rel31_visit v, void* u) {
+    return pnnest_rel31_scan(p, v, u);
+}
+int cx_pnnest_disk_space31(const struct pnnest_handoff* h, uint32_t b) {
+    return pnnest_disk_space31(h, b);
+}
+#ifdef PN_REAL_PACKAGE
+void pn_image_progress(struct pn_disk_progress* ui, unsigned loaded, unsigned total) {
+    if (!ui || loaded > total)
+        abort();
+}
+#else
+/* Test OS metadata precedes the same PNFILES1 section used on device. */
+int pn_os_probe(const char* p, int cx, struct pn_os_info* info) {
+    FILE* f = pn_fopen(p, "rb");
+    if (!f)
+        return 0;
+    uint32_t h[5];
+    int ok = fread(h, 1, sizeof(h), f) == sizeof(h);
+    if (fclose(f) || !ok || h[0] != (uint32_t)cx)
+        return 0;
+    memset(info, 0, sizeof(*info));
+    info->os_id = h[1];
+    info->resource_mask = h[2];
+    info->resource_bytes = h[3];
+    info->disk_offset = sizeof(h);
+    info->disk_bytes = h[4];
+    snprintf(info->label, sizeof(info->label), "6.4.0.%u %s", h[1], cx ? "Non-CAS" : "CAS");
+    return 1;
+}
+#endif
+static const char* buttons;
 static int menu(struct pn_disk_progress* ui, const char* title, const char* detail,
                 const char* const* items, unsigned count) {
-    if (!ui || !title || !detail || count > 6 || irq_mask != 7)
+    if (!ui || !title || !detail || count > 33 || irq_mask != 7)
         abort();
+    if (getenv("PN_TRACE"))
+        fprintf(stderr, "%s | %s | %s | %u | %u\n", title, detail, buttons, ui->cursor,
+                ui->countdown);
+    if (!*buttons)
+        return -1;
+    if (*buttons == 'x') {
+        buttons++;
+        return -1;
+    }
     if (!count) {
-        if (!ui->edit_name || !*buttons)
+        if (!ui->edit_name)
             abort();
         const char* end = strchr(buttons, ';');
         if (!end) {
-            if (*buttons == '0' || *buttons == '9')
-                return *buttons++ == '0' ? 0 : -1;
+            if (*buttons == '0') {
+                buttons++;
+                return 0;
+            }
             abort();
         }
         if (end - buttons > PN_DISK_STEM)
@@ -65,31 +117,42 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
         buttons = end + 1;
         return 1;
     }
-    if (!items)
-        abort();
     for (unsigned i = 0; i < count; i++)
-        if (!items[i] || !items[i][0])
+        if (!items || !items[i] || !*items[i])
             abort();
-    if (!strcmp(title, "Disk Status"))
-        return 1;
-    if (!*buttons)
-        return -1;
+    if (ui->mode == PN_MENU_BOOT) {
+        if (strcmp(items[count - 1], "Create New Boot Record...") || ui->cursor >= count)
+            abort();
+        if (*buttons == '!') {
+            buttons++;
+            return ui->countdown ? (int)ui->cursor + 1 : -1;
+        }
+        if (*buttons == 'm') {
+            buttons++;
+            return PN_MENU_OPTIONS;
+        }
+        if (*buttons == 'g') {
+            buttons++;
+            return PN_MENU_GLOBAL;
+        }
+    }
     if (*buttons == '[') {
         const char* end = strchr(++buttons, ']');
         if (!end)
             abort();
-        for (unsigned i = 0; i < count; i++) {
-            if (strlen(items[i]) == (size_t)(end - buttons) &&
-                !memcmp(items[i], buttons, end - buttons)) {
+        for (unsigned i = 0; i < count; i++)
+            if (!strncmp(items[i], buttons, end - buttons)) {
                 buttons = end + 1;
+                if (*buttons == 'm' && ui->mode == PN_MENU_BOOT) {
+                    ui->cursor = i;
+                    buttons++;
+                    return PN_MENU_OPTIONS;
+                }
                 return i + 1;
             }
-        }
         abort();
     }
     unsigned choice = *buttons++ - '0';
-    if (choice == 9)
-        return -1;
     if (choice > count)
         abort();
     return choice;
@@ -104,30 +167,25 @@ int main(int argc, char** argv) {
     root = argv[1];
     fault = argv[2];
     buttons = argv[3];
-#ifdef PN_CX_BYTES
-    if (!strcmp(fault, "tail")) {
-        FILE* file = pn_fopen("/documents/payload.pncz.tns", "rb");
-        if (!file)
-            abort();
-        unsigned base = !strcmp(buttons, "cm") ? PN_CM_BYTES : PN_BASE_BYTES;
-        printf("%d\n", pn_disk_tail(file, base));
-        return pn_fclose(file);
-    }
-#endif
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     ui.cx = !strcmp(fault, "cx");
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
-    const char* source = PN_BASE_BYTES ? NULL : "/disk.pages";
-    ui.force_menu = *buttons != 0;
-    int slot = pn_disk_select(source, buf, &host, &ui);
+    int slot = pn_disk_select(NULL, buf, &host, &ui);
     if (slot >= 0) {
-        if (!strstr(ui.live, ui.disk_name) || !strncmp(ui.payload, ui.live, sizeof(ui.live)))
+#ifdef PN_REAL_PACKAGE
+        unsigned bytes = pn_boot_length(&ui);
+        uint8_t* image = malloc(bytes);
+        if (!image || pn_read_boot(&ui, image, bytes) || memcmp(image, "PNCZ", 4))
+            abort();
+        free(image);
+#endif
+        if (!strstr(ui.live, ui.disk_name) || !strstr(ui.live, "/disk.pnvd.tns") || !ui.instance_id)
             abort();
         if (strcmp(fault, "rejected") && !pn_disk_remember(&ui))
             abort();
-        if (!strcmp(fault, "show"))
-            fprintf(stderr, "%s %s\n", ui.live, ui.payload);
+        if (getenv("PN_TRACE"))
+            fprintf(stderr, "%s %s %u\n", ui.live, ui.payload, ui.instance_id);
     }
     if (irq_mask != 7 || *buttons)
         abort();

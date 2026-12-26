@@ -24,27 +24,24 @@ int pn_cx_disk_paths(char out[128], char* queue, const char* launcher, const cha
     unsigned stem = name ? pn_disk_stem(name) : 0;
     if (!stem)
         return 0;
-    unsigned size = stem + sizeof(".pnsc.tns");
-    if (i == 256 || dot(launcher + dir, i - dir) || dir + size > 128)
+    if (i == 256 || dot(launcher + dir, i - dir) ||
+        dir + 5 + stem + sizeof("\\disk.pnvd.tns") > 128)
         return 0;
-    for (i = 0; i < dir; i++)
-        out[i] = launcher[i];
-    for (i = 0; i < size; i++)
-        out[dir + i] = name[i];
-    for (i = dir + size; i < 128; i++)
+    char local[128];
+    if (!queue)
+        queue = local;
+    for (i = 0; i < dir; ++i)
+        queue[i] = launcher[i];
+    for (i = 0; i < 5; ++i)
+        queue[dir + i] = "boot\\"[i];
+    for (i = 0; i < stem; ++i)
+        queue[dir + 5 + i] = name[i];
+    for (i = 0; i < sizeof("\\nest\\"); ++i)
+        queue[dir + 5 + stem + i] = "\\nest\\"[i];
+    for (i = 0; i < 128; ++i)
         out[i] = 0;
-    if (queue) {
-        /* The queue and disk suffixes have equal length, including NUL. */
-        _Static_assert(3 + sizeof("\\nest\\") == sizeof(".pnsc.tns"), "instance path size");
-        for (i = 0; i < dir; ++i)
-            queue[i] = launcher[i];
-        for (i = 0; i < 3; ++i)
-            queue[dir + i] = "pn-"[i];
-        for (i = 0; i < stem; ++i)
-            queue[dir + 3 + i] = name[i];
-        for (i = 0; i < sizeof("\\nest\\"); ++i)
-            queue[dir + 3 + stem + i] = "\\nest\\"[i];
-    }
+    if (!pn_instance_path(out, queue))
+        return 0;
     return 1;
 }
 

@@ -38,6 +38,7 @@ static const struct pn_boot_glyph* glyph(unsigned ch) {
 /* Original 5 by 9 terminal capitals, with two extra rows for descenders.
  * Bit 4 is the left edge. The native proportional face remains on the splash. */
 static const uint8_t terminal[95][11] = {
+    ['"' - 32] = {10, 10, 10},
     ['!' - 32] = {4, 4, 4, 4, 4, 4, 0, 4, 4},
     ['(' - 32] = {2, 4, 8, 8, 8, 8, 8, 4, 2},
     [')' - 32] = {8, 4, 2, 2, 2, 2, 2, 4, 8},
@@ -260,24 +261,6 @@ static void legend(Screen* s, unsigned x, const char* key, const char* action) {
     unsigned end = text(s, key, x, 216, GOLD, CELL);
     text(s, action, end + 2, 216, WHITE, CELL);
 }
-static void draw(Screen* s, const char* const* items, unsigned count, unsigned selected) {
-    unsigned longest = 0;
-    for (unsigned i = 0; i < count; i++) {
-        unsigned w = extent(items[i], CELL);
-        if (w > longest)
-            longest = w;
-    }
-    unsigned x = longest < 164 ? 144 - longest / 2 : 58;
-    unsigned step = count == 6 ? 14 : 16;
-    for (unsigned i = 0; i < count; ++i) {
-        unsigned y = 105 + (84 - count * step) / 2 + step * i;
-        char num[4] = {'[', '1' + i, ']', 0};
-        int active = i == selected;
-        rect(s, 46, y, 228, step, active ? BLUE : PAPER);
-        text(s, num, x, y + 2, active ? GOLD : BLUE, CELL);
-        text(s, items[i], x + 32, y + 2, active ? WHITE : INK, CELL);
-    }
-}
 static void decimal(char* str, unsigned n) {
     unsigned t = 0;
     while (n >= 10) {
@@ -314,7 +297,12 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     uint32_t mask = ops->lock(a->owner);
     ops->prepare(a->owner);
     if (old != phase) {
-        panel(s, growing ? "Expanding Disk" : "Creating Disk",
+        rect(s, 0, 52, 320, 188, BLUE);
+        panel(s,
+              growing == 3   ? "Installing OS"
+              : growing == 2 ? "Cloning Disk"
+              : growing      ? "Expanding Disk"
+                             : "Creating Disk",
               phase == 1 ? "Writing the new disk" : "Checking the new disk");
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
         frame(s, 58, 116, 204, 18);
@@ -384,9 +372,10 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
         unsigned mask = ops->lock(a->owner);
         ops->prepare(a->owner);
         if (first) {
+            rect(s, 0, 52, 320, 188, BLUE);
             panel(s, title, detail);
             frame(s, 55, 111, 210, 27);
-            center(s, ".pnsc.tns is added automatically", 153, INK, CELL);
+            center(s, "Up to 24 characters", 153, INK, CELL);
             legend(s, 7, "[Del]", "Erase");
             legend(s, 86, "[Enter]", "Next");
             legend(s, 176, "[Esc]", "Back");
@@ -421,63 +410,294 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
         }
     }
 }
+
+/* The outer frame and wordmark stay in place while changing focus. */
+static void list_box(Screen* s, const char* title, const char* detail, const char* const* items,
+                     unsigned count, unsigned focus, int boot, unsigned delay) {
+    if (s->stage != 0x4d454e55u) {
+        rect(s, 0, 0, 320, 240, BLUE);
+        logo(s);
+    }
+    s->stage = 0x4d454e55u;
+    rect(s, 0, 52, 320, 188, BLUE);
+    rect(s, 14, 65, 302, 132, SHADOW);
+    rect(s, 9, 60, 302, 132, PAPER);
+    frame(s, 14, 66, 292, 120);
+    frame(s, 16, 68, 288, 116);
+    unsigned span = extent(title, BOLD) + 18u;
+    if (span <= 280)
+        rect(s, (320 - span) / 2, 61, span, 14, PAPER);
+    center(s, title, 62, INK, BOLD);
+    unsigned top = 76, rows = 7;
+    if (!boot && count <= 6) {
+        center(s, detail, 78, INK, CELL);
+        rows = 6;
+        top = 94;
+    }
+    if (count > rows && count <= 8 && boot == 0)
+        rows = 8;
+    unsigned line = rows == 8 ? 13 : 15;
+    unsigned start = focus < rows ? 0 : focus + 1 - rows;
+    unsigned shown = count - start < rows ? count - start : rows;
+    if (!boot && shown < rows)
+        top += (rows - shown) * line / 2;
+    if (boot && shown < rows) {
+        top += 4;
+        line = 17;
+    }
+    for (unsigned i = 0; i < shown; i++) {
+        unsigned k = start + i, y = top + i * line;
+        int highlight = k == focus;
+        if (highlight)
+            rect(s, 20, y, 280, line, BLUE);
+        unsigned x = 24;
+        if (!boot && k < 9) {
+            char n[] = "[1]";
+            n[1] += k;
+            text(s, n, x, y + 2, highlight ? GOLD : BLUE, CELL);
+            x += 28;
+        }
+        const char* item = items[k];
+        char short_name[40];
+        if (boot && extent(item, CELL) > 39 * 7) {
+            unsigned n = 0, at = 0;
+            while (item[n]) {
+                if (item[n] == '[')
+                    at = n;
+                n++;
+            }
+            if (at && n - at < 34) {
+                unsigned len = 35 - (n - at);
+                for (unsigned j = 0; j < len; ++j)
+                    short_name[j] = item[j];
+                for (unsigned j = 0; j < 4; ++j)
+                    short_name[len + j] = "... "[j];
+                for (unsigned j = at; j <= n; ++j)
+                    short_name[len + 4 + j - at] = item[j];
+                item = short_name;
+            }
+        }
+        text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
+    }
+    if (boot) {
+        if (delay) {
+            char line1[] = "Booting in 00s - Any key to stop";
+            decimal(line1 + 11, delay);
+            center(s, line1, 201, GOLD, CELL);
+        } else
+            center(s, "[Tab] Next   [Shift]+[Tab] Previous", 201, WHITE, CELL);
+        legend(s, 6, "[Enter]", "Boot");
+        legend(s, 94, "[Menu]", "Options");
+        legend(s, 194, "[Scratchpad]", "Setup");
+    } else {
+        center(s, count > 6 ? detail : "[Tab] Next   [Shift]+[Tab] Previous", 200, WHITE, CELL);
+        legend(s, 28, "[Enter]", "Select");
+        legend(s, 142, "[Esc]", "Back");
+        legend(s, 233, "[On]", "Exit");
+    }
+}
+static void modal(Screen* s, const char* title, const char* detail, int yes) {
+    rect(s, 0, 52, 320, 188, BLUE);
+    rect(s, 16, 69, 296, 114, SHADOW);
+    rect(s, 12, 65, 296, 114, PAPER);
+    frame(s, 16, 69, 288, 106);
+    center(s, title, 79, INK, BOLD);
+    unsigned row = 0;
+    while (*detail && row < 3) {
+        char line[40];
+        unsigned n = 0, last = 0;
+        while (detail[n] && detail[n] != '\n' && n < 39) {
+            if (detail[n] == ' ')
+                last = n;
+            n++;
+        }
+        if (n == 39 && detail[n] && detail[n] != '\n' && last)
+            n = last;
+        for (unsigned i = 0; i < n; i++)
+            line[i] = detail[i];
+        line[n] = 0;
+        center(s, line, 100 + 14 * row, INK, CELL);
+        detail += n;
+        while (*detail == ' ' || *detail == '\n')
+            detail++;
+        row++;
+    }
+    rect(s, yes ? 88 : 180, 148, 54, 17, BLUE);
+    text(s, "[Yes]", 97, 151, yes ? WHITE : INK, CELL);
+    text(s, "[No]", 193, 151, yes ? INK : WHITE, CELL);
+    center(s, "[Y] Yes    [N] No    [Esc] Cancel", 207, GOLD, CELL);
+}
+/* Named events are above all numeric hotkeys. Only the touchpad needs a
+ * syscall on Touchpad-model machines; the other keys are matrix inputs. */
+enum event { ACCEPT = 20, BACK, EXIT, NEXT, PREV, CONTEXT, SETTINGS, YES, NO, LEFT, RIGHT, OTHER };
+static unsigned event_key(const volatile uint16_t* matrix) {
+    /* A press can begin between the named-key test and the fallback
+     * "any key" test. Sample each row once so it cannot become OTHER
+     * and get discarded by the release wait. */
+    uint16_t keys[8];
+    for (unsigned row = 0; row < 8; ++row)
+        keys[row] = matrix[row];
+    unsigned c = key(keys);
+    if (c == 10)
+        return EXIT;
+    if (c == 8)
+        return BACK;
+    if (c == 7)
+        return ACCEPT;
+    if (c == 6)
+        return NEXT;
+    if (c == 9)
+        return PREV;
+    if (c == 11)
+        return 6;
+    if (c)
+        return c;
+    if (keys[6] & 32)
+        return CONTEXT;
+    if (keys[5] & 1024)
+        return SETTINGS;
+    if (keys[0] & 64)
+        return YES;
+    if (keys[2] & 32)
+        return NO;
+    if (keys[7] & 64)
+        return LEFT;
+    if (keys[7] & 4)
+        return RIGHT;
+    if (keys[7] & 1)
+        return PREV;
+    if (keys[7] & 16)
+        return NEXT;
+    if (keys[3] & 128)
+        return 7;
+    if (keys[6] & 64)
+        return 8;
+    if (keys[3] & 8)
+        return 9;
+    for (unsigned i = 0; i < 8; i++)
+        if (keys[i] & (i == 7 ? 0x4ffu : 0x7ffu))
+            return OTHER;
+    return 0;
+}
+extern int pn_touchpad_read(unsigned, unsigned, void*);
+static unsigned arrow(void) {
+    uint8_t report[12] = {0};
+    if (!pn_touchpad_read(0, 10, report) || !report[10])
+        return 0;
+    unsigned x = report[2] * 256u + report[3];
+    /* Extremes of the 2328-unit touchpad. A centre click never confirms. */
+    return x < 776u ? LEFT : x > 1552u ? RIGHT : 0;
+}
+static int ask(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
+               const char* detail) {
+    const struct pnla_ops* ops = a->ops;
+    unsigned yes = 0;
+    int held = 1;
+    unsigned down = 0;
+    for (;;) {
+        uint32_t lock = ops->lock(a->owner);
+        ops->prepare(a->owner);
+        modal(&a->render, title, detail, yes);
+        ops->publish(a->owner, a->render.pixels, a->render.stride, 0, 240);
+        ops->unlock(a->owner, lock);
+        unsigned tick = ops->ticks(a->owner);
+        for (;;) {
+            unsigned c = event_key(keys);
+            unsigned now = ops->ticks(a->owner);
+            if (!c && ((tick - now) & 65535u) >= 512) {
+                down = arrow();
+                tick = now;
+            }
+            if (!c)
+                c = down;
+            if (!c) {
+                held = 0;
+                continue;
+            }
+            if (held)
+                continue;
+            held = 1;
+            if (c == EXIT)
+                return -1;
+            if (c == BACK || c == NO)
+                return 0;
+            if (c == YES)
+                return 1;
+            if (c == ACCEPT)
+                return yes ? 1 : 2;
+            if (c == LEFT || c == RIGHT || c == NEXT || c == PREV) {
+                yes ^= 1;
+                break;
+            }
+        }
+    }
+}
 int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
-                 const char* detail, const char* const* items, unsigned count, int can_back,
-                 char* edit_name) {
-    if (!a || !a->render.active || !keys || count > 6)
+                 const char* detail, const char* const* items, unsigned count,
+                 struct pn_disk_progress* ui) {
+    if (!a || !a->render.active || !keys || !ui || count > 33)
         return -1;
     if (!count)
-        return edit_name ? edit(a, keys, title, detail, edit_name) : -1;
+        return ui->edit_name ? edit(a, keys, title, detail, ui->edit_name) : -1;
+    if (ui->mode == PN_MENU_CONFIRM)
+        return ask(a, keys, title, detail);
+    int boot = ui->mode == PN_MENU_BOOT;
+    int simple = !boot && count == 1;
     const struct pnla_ops* ops = a->ops;
-    unsigned cursor = 0;
-    int first = 1;
+    unsigned cursor = boot && ui->cursor < count ? ui->cursor : 0;
+    while (event_key(keys)) {
+    }
+    unsigned seconds = boot && cursor + 1 < count ? ui->countdown : 0;
+    uint32_t elapsed = 0;
     for (;;) {
-        unsigned mask = ops->lock(a->owner);
+        uint32_t mask = ops->lock(a->owner);
         ops->prepare(a->owner);
         Screen* s = &a->render;
-        if (first) {
+        if (simple) {
+            rect(s, 0, 52, 320, 188, BLUE);
             panel(s, title, detail);
-            if (!can_back && count > 1) {
-                legend(s, 33, "[Tab]", "Next");
-                legend(s, 128, "[Enter]", "Select");
-                legend(s, 233, "[On]", "Exit");
-            } else if (count > 1) {
-                legend(s, 8, "[Tab]", "Next");
-                legend(s, 81, "[Enter]", "Select");
-                legend(s, 182, "[Esc]", "Back");
-                legend(s, 251, "[On]", "Exit");
-            } else if (can_back) {
-                legend(s, 28, "[Enter]", "Select");
-                legend(s, 142, "[Esc]", "Back");
-                legend(s, 233, "[On]", "Exit");
-            } else
-                legend(s, 125, "[Enter]", "OK");
-        }
-        draw(s, items, count, cursor);
-        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 105, first ? 240 : 84);
-        first = 0;
+            rect(s, 44, 134, 232, 19, BLUE);
+            center(s, items[0], 138, WHITE, CELL);
+            center(s, "[Enter] Select    [Esc] Back", 216, GOLD, CELL);
+        } else
+            list_box(s, title, detail, items, count, cursor, boot, seconds);
+        ops->publish(a->owner, s->pixels, s->stride, 0, 240);
         ops->unlock(a->owner, mask);
-        while (key(keys)) {
+        uint32_t prev = ops->ticks(a->owner);
+        unsigned c;
+        while (!(c = event_key(keys))) {
+            if (!seconds)
+                continue;
+            unsigned now = ops->ticks(a->owner);
+            elapsed += (prev - now) & 65535u;
+            prev = now;
+            if (elapsed >= 32768u) {
+                elapsed -= 32768u;
+                if (!--seconds)
+                    return cursor + 1;
+                break;
+            }
         }
-        unsigned k;
-        do {
-            k = key(keys);
-        } while (!k);
-        while (key(keys)) {
+        if (!c)
+            continue;
+        seconds = 0;
+        while (event_key(keys)) {
         }
-        if (k == 10)
+        if (c == EXIT)
             return -1;
-        if (k == 8)
+        if (c == BACK)
             return 0;
-        if (k == 7)
+        if (c == ACCEPT)
             return cursor + 1;
-        if (k == 6)
-            cursor = cursor + 1 < count ? cursor + 1 : 0;
-        else if (k == 9)
+        if (boot && (c == CONTEXT || c == SETTINGS)) {
+            ui->cursor = cursor;
+            return c == CONTEXT ? PN_MENU_OPTIONS : PN_MENU_GLOBAL;
+        }
+        if (c == PREV || c == LEFT)
             cursor = cursor ? cursor - 1 : count - 1;
-        else if (k == 11 && count == 6)
-            cursor = 5;
-        else if (k <= count)
-            cursor = k - 1;
+        else if (c == NEXT || c == RIGHT)
+            cursor = cursor + 1 < count ? cursor + 1 : 0;
+        else if (c <= count && c <= 9)
+            cursor = c - 1;
     }
 }

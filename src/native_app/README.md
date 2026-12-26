@@ -20,9 +20,9 @@ use MPL 1.1, with the individual file notices controlling SDK and other files.
 
 ## Resource selection and disabling
 
-For `main.pnsc.tns`, place the resource beside the launcher at
-`pn-main/ndless/ndless_resources.tns`. The version-2 read capability uses
-the selected disk folder. Operation 9 accepts only reads
+For the boot record `main`, copy `optional/ndless/ndless_resources.tns` from
+the private package to `boot/main/ndless/` under the launcher directory.
+The version-2 read capability uses the selected record folder. Operation 9 accepts only reads
 of that basename and exact size; it accepts no caller-supplied path, listing,
 source mutation, or additional file. Older authority records do not grant it.
 
@@ -35,7 +35,7 @@ original system. A directory conflict, absent or different resource, or failed
 admission leaves the extension disabled; an old guest copy does not activate it.
 
 To enter the guest without Ndless or its startup programs, move or rename the
-original-system `pn-main/ndless/ndless_resources.tns` before launching. This
+original-system `boot/main/ndless/ndless_resources.tns` before launching. This
 also disables the old lazy application entry. Guest configuration and startup
 programs remain in place. A partial unowned staging file is retained rather than
 silently adopted; it may require inspection before another resource copy.

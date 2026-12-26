@@ -7,7 +7,7 @@
 #include "pn_sram_layout.h"
 
 #define WORD(a) (*(const volatile uint32_t*)(uintptr_t)(a))
-#define OFFSET 0x016c0000u
+#define OFFSET CX_RECORD_OFFSET
 #define SLOT 0x110u
 #define LENGTH 270u
 
@@ -22,7 +22,7 @@ static uint32_t value(uint32_t entry) {
     return WORD(entry + 8);
 }
 
-int pn_cx_record(uint8_t* context, uint8_t* payload) {
+int pn_cx_record_slots(uint8_t* context, uint8_t* payload) {
     if (!context || !payload || ((uintptr_t)context & 3u))
         return -1;
     const struct profile* p = 0;
@@ -38,7 +38,7 @@ int pn_cx_record(uint8_t* context, uint8_t* payload) {
         uint32_t offset = OFFSET + index * SLOT;
         uint32_t* reference = (uint32_t*)(void*)(context + (index ? 0x54u : 8u));
         for (unsigned i = 0; i < SLOT; ++i)
-            payload[offset + i] = 0;
+            payload[offset - OFFSET + i] = 0;
         if (!*reference)
             continue;
         uint32_t saved = value(p->getter[index]);
@@ -46,8 +46,12 @@ int pn_cx_record(uint8_t* context, uint8_t* payload) {
             return -1;
         const volatile uint8_t* data = (const volatile uint8_t*)(uintptr_t)saved;
         for (unsigned i = 0; i < LENGTH; ++i)
-            payload[offset + i] = data[i];
+            payload[offset - OFFSET + i] = data[i];
         *reference = 0x10000000u + offset;
     }
     return 0;
+}
+
+int pn_cx_record(uint8_t* context, uint8_t* payload) {
+    return payload ? pn_cx_record_slots(context, payload + CX_RECORD_OFFSET) : -1;
 }

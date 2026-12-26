@@ -40,7 +40,7 @@ int pnnest_handoff_capture_native(struct pnnest_handoff *,uint32_t,const char *,
  * span maps to the matched capsule's private authority symbol. Requires a
  * zero528-byte target, non-overlap and native-root capture; does not execute
  * native OS APIs. Version2 additionally authorizes only the fixed read-only
- * launcher-parent/pn-<stem>/ndless/ndless_resources.tns resource, never its directory
+ * launcher-parent/boot/<record>/ndless/ndless_resources.tns resource, never its directory
  * or an arbitrary sibling. This is never a gateway root-setting operation. */
 int pnnest_handoff_install_authority(const struct pnnest_handoff *,uint32_t,
     uint32_t,void *,uint32_t,uint32_t);

@@ -525,7 +525,7 @@ static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *
             return -1;
         }
     }
-    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui->can_back,ui->edit_name);
+    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui);
 }
 /* Touchpad matrix row 2, column 8 (EE). Poll only while the host owns input. */
 static int boot_key(const volatile uint16_t *row){
@@ -578,15 +578,14 @@ static void start_image(struct pnla_host *a,const struct pnla_ops *ops,uint8_t *
 }
 #ifdef PN_UNIFIED
 #include "pn_unified.h"
+#include "boot_package.h"
 void pn_image_begin(struct pn_disk_progress *ui,uint8_t *payload,uint32_t bytes){
     struct pnla_host *a=ui->owner;
     start_image(a,ui->ops,payload,bytes);
-    if(!ui->force_menu)pn_boot_hint(&a->state,1);
 }
 void pn_image_progress(struct pn_disk_progress *ui,unsigned done,unsigned total){
     struct pnla_host *a=ui->owner;
     pnla_progress(&a->state,PNLA_PAYLOAD_READ,done,total);
-    if(done==total&&!ui->force_menu)pn_boot_hint(&a->state,0);
 }
 #endif
 #endif
@@ -657,7 +656,7 @@ int pn_main(int argc, char **argv) {
 #ifdef PN_UNIFIED
     ui.cx=cx;
 #endif
-    ui.force_menu=boot_key(keys);
+    ui.force_menu=0;
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);
 select_instance:;
     int slot=pn_disk_select(0,scratch,roots,&ui);
@@ -705,6 +704,23 @@ select_instance:;
     }
     journal_started = 1; journal_error = 1;
     pn_stage_note(PN_STAGE_FILE_HEADER, 0, 0);
+#ifdef PN_UNIFIED
+    const uint8_t *stage=pn_sram_blob;
+    uint32_t stage_bytes=(uint32_t)(pn_sram_blob_end-pn_sram_blob);
+    uint32_t bytes=pn_boot_length(&ui);
+    if(bytes<146 || bytes>=0x700000u) {error="Missing or incompatible OS or runtime.";goto out;}
+    payload=pn_malloc(bytes);
+    if(!payload || !pn_range((uint32_t)payload,bytes,PN_RAM_BASE,ram)){
+        error="Not enough memory for the compressed OS.";goto out;
+    }
+    pn_stage_note(PN_STAGE_FILE_INPUT,bytes,0);
+    pn_image_begin(&ui,payload,bytes);
+    if(pn_read_boot(&ui,payload,bytes) || !same(payload,pn_expected_header,128)){
+        error="Cannot load this OS and runtime together.";goto out;
+    }
+    ANIMATION(PNLA_PAYLOAD_HASH,bytes-128,bytes-128);
+    (void)keys;(void)boot_key;(void)header;
+#else
 #ifdef PN_DISK_FAMILY
     f = pn_fopen(ui.payload, "rb");
     if (!f) {error="Cannot open selected payload. Hold [EE] to select another.";goto out;}
@@ -804,6 +820,7 @@ select_instance:;
 #endif
         error = "Compressed image integrity check failed."; goto out;
     }
+#endif
     journal_error = 4;
     pn_stage_note(PN_STAGE_RESOURCE, volume_bytes, 0);
     ANIMATION(PNLA_CONTAINER,0,volume_bytes);
