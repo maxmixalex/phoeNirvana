@@ -138,10 +138,11 @@ static int task(struct pnl_live_context *c) {
     if(c->task&&c->task!=t)return fail(c,PNL_LIVE_TASK,t);
     lo=word(c,t+0x24);hi=word(c,t+0x28);
 #ifdef PNL_CX_EXACT_ABI
-    /* Ndless expand_stack() maps 128 KiB below the GUI stack. It records
-     * the heap allocation's physical start in the TCB but preserves the
-     * virtual end and original byte count. Compare SP only with VAs and
-     * require every extension page to match that allocation. */
+    /* Ndless can leave a physical heap pointer in stack_start while
+     * stack_end and the native size still describe the GUI task's VA.
+     * Reconstruct that original interval first. Some releases filled
+     * the extension table at 4 KiB strides with 64 KiB descriptors.
+     * Never depend on that alias when the native stack suffices. */
     const uint32_t extra=128u*1024u;
     uint32_t physical=0;
     if(lo<hi&&hi-lo>extra) {
@@ -149,9 +150,16 @@ static int task(struct pnl_live_context *c) {
         if(c->error||bytes<8192u||bytes>extra||hi>UINT32_MAX-8u||
            hi+8u<bytes+extra||(lo&4095u)||!span(lo,extra,RAM_BASE,IDENTITY_END))
             return fail(c,PNL_LIVE_STACK,now.sp);
-        physical=lo;
-        lo=hi+8u-bytes-extra;
-        if(lo&4095u)return fail(c,PNL_LIVE_STACK,lo);
+        uint32_t native=hi+8u-bytes;
+        if(native&4095u)return fail(c,PNL_LIVE_STACK,native);
+        if(now.sp>=native && now.sp-native>=8192u) {
+            lo=native;
+        } else {
+            /* The live stack or its required headroom touches the
+             * extension. Validate the entire allocation page by page. */
+            physical=lo;
+            lo=native-extra;
+        }
     }
     if(lo>=hi||hi-lo<8192u||(now.sp&3u)||
 #else

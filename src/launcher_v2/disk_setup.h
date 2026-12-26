@@ -6,11 +6,12 @@
 #define PN_DISK_FILE 40u
 struct pnnest_handoff;
 struct pnla_ops;
-enum pn_menu_mode { PN_MENU_LIST, PN_MENU_BOOT, PN_MENU_CONFIRM };
+enum pn_menu_mode { PN_MENU_LIST, PN_MENU_BOOT, PN_MENU_CONFIRM, PN_MENU_INFO };
 enum pn_menu_action { PN_MENU_OPTIONS = -2, PN_MENU_GLOBAL = -3 };
 struct pn_disk_progress {
     void (*draw)(struct pn_disk_progress*, unsigned phase, unsigned bytes);
-    /* Return 1..count for a choice, 0 for Back, -1 for On or display failure.
+    /* In PN_MENU_INFO items are alternating labels and values.
+     * Return 1..count for a choice, 0 for Back, -1 for On or display failure.
      * For count == 0 edit the stem in edit_name, returning 1 to accept. */
     int (*menu)(struct pn_disk_progress*, const char* title, const char* detail,
                 const char* const* items, unsigned count);
@@ -28,8 +29,11 @@ struct pn_disk_progress {
     /* Set by the launcher from the host hardware before entering the menu.
      * Never inferred from a filename, volume, preferences or payload. */
     int cx;
+    const char *model, *stock_version;
+    unsigned ram_mib;
 };
-/* Returns the selected capacity slot and the resolved instance and PNOS paths, or -1 on Exit. */
+/* Returns the selected capacity slot and the resolved instance and PNOS paths,
+ * or -1 on Exit. */
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 /* Call only after validating the selected payload, before the boot handoff. */
 int pn_disk_remember(struct pn_disk_progress*);

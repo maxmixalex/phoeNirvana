@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CODEC = "legacy/CM24/source/boot/compressed"
 
 
-def compile_manager(work: Path, *, real: bool = False) -> Path:
+def compile_manager(work: Path, *, real: bool = False, debug_allow_cas: bool = False) -> Path:
     def table(prefix: bytes) -> str:
         rows = []
         for mib in SIZES:
@@ -35,6 +35,7 @@ def compile_manager(work: Path, *, real: bool = False) -> Path:
             "-O2",
             "-D_DEFAULT_SOURCE",
             "-DPN_UNIFIED",
+            *(["-DPN_DEBUG_ALLOW_CAS=1"] if debug_allow_cas else []),
             "-ffunction-sections",
             "-fdata-sections",
             "-Wl,--gc-sections",

@@ -508,6 +508,9 @@ static void setup_animation(struct pnla_host *animation,struct pnla_ops *ops,uin
 }
 #ifdef PN_DISK_FAMILY
 #include "disk_ui.h"
+#ifdef PN_UNIFIED
+#include "boot_identity.h"
+#endif
 static void setup_close(struct pnla_host *a){
     pnla_restore(&a->state);
     if(a->backup)pn_free(a->backup);
@@ -655,6 +658,8 @@ int pn_main(int argc, char **argv) {
         (const volatile uint16_t *)0x900e0014u:0;
 #ifdef PN_UNIFIED
     ui.cx=cx;
+    ui.ram_mib=ram>>20;
+    pn_describe_host(&ui,signature);
 #endif
     ui.force_menu=0;
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);

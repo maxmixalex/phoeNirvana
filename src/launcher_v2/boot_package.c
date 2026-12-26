@@ -47,6 +47,18 @@ static int part(const char* path,const char* tag,uint32_t id,struct part* found)
     }
     return 0;
 }
+/* Product class is the high byte of a PNOS ID. A debug build may
+ * select a CAS guest on a CX only with the matching CX host bindings.
+ * Neither mode permits loading a CM resident on CX or vice versa. */
+static int compatible(int cx,uint32_t family,uint32_t id) {
+    if(family!=(cx?1u:2u))return 0;
+    const unsigned product=id>>24;
+    if(!cx)return product==0x1eu;
+#if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
+    if(product==0x1eu)return 1;
+#endif
+    return product==0x1du;
+}
 static unsigned plan(const char* path,int cx,struct plan* p){
     unsigned n=0;
     for(unsigned i=0;path[i];i++)if(path[i]=='/')n=i;
@@ -63,7 +75,7 @@ static unsigned plan(const char* path,int cx,struct plan* p){
        !part(p->host,"PNHOST01",o->id,&p->h)||!part(p->guest,"PNGUES01",o->id,&p->g)||
        p->g.n<128||p->g.prefix>=p->g.n-128||p->g.off<64+sizeof(p->profile)||
        !read_at(p->guest,p->g.off-sizeof(p->profile),&p->profile,sizeof(p->profile))||
-       p->profile.family!=(cx?1u:2u)||!p->profile.label[0]||p->profile.label[27])return 0;
+       !compatible(cx,p->profile.family,o->id)||!p->profile.label[0]||p->profile.label[27])return 0;
     for(unsigned i=0;i<32;++i)if(p->profile.identity[i]!=o->identity[i])return 0;
     return p->g.n+o->body+p->h.n;
 }

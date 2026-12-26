@@ -14,6 +14,7 @@
     "test_disk_family",
     "test_boot_disk39",
     "test_boot_package",
+    "test_boot_arrows",
     "test_disk_growth",
     "test_si34_state_writer",
     "test_checkpoint",

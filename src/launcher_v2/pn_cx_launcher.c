@@ -116,7 +116,7 @@ static int active_frame(const struct cx_transfer* t, uint32_t fb) {
 }
 
 static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const char* launcher,
-                   uint32_t* nand_id, struct pn_disk_progress* ui, struct pnnest_handoff* roots) {
+                   uint32_t* detail, struct pn_disk_progress* ui, struct pnnest_handoff* roots) {
     struct pnl_live_context live;
     struct pn_compressed_handoff h = {
         (uint32_t)t, bytes, (uint32_t)pn_sram_blob,
@@ -141,6 +141,8 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
     memcpy(b->identity, compact.initial, sizeof(b->identity));
     int rc = pnl_cx_detach(&live, (void*)b, compact.bytes, &compact, launcher, ui->disk_name, work,
                            &b->sectors);
+    if (rc == PNL_LIVE_STACK)
+        *detail = live.detail;
     if (rc)
         return rc;
     /* Interrupts are masked. Snapshot calibration and brightness on this unit
@@ -166,7 +168,7 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
         int reason = pn_compressed_enter(&h, diagnostic);
         rc = reason ? -100 - (int)diagnostic->reason : -58;
         if (diagnostic->reason == PN_QREASON_NAND_ID && (diagnostic->valid_mask & PN_QDIAG_NAND_ID))
-            *nand_id = diagnostic->nand_id;
+            *detail = diagnostic->nand_id;
     }
     /* Only reversible failures return from pn_compressed_enter. No SWI
      * (including free or a dialog) until the stock owner is restored. */
@@ -212,15 +214,22 @@ static const char* failure(int rc) {
     }
 }
 
-/* Report the four READID bytes only after remount and release. This is
- * the flash part ID, not a unit serial or an additional NAND transaction. */
-int pn_cx_status(int rc, uint32_t nand_id) {
+static int report_detail(int rc, char* hex, char* message, uint32_t detail) {
+    for (unsigned i = 0; i < 8; i++)
+        hex[i] = "0123456789ABCDEF"[(detail >> (28 - 4 * i)) & 15u];
+    return report(rc, message);
+}
+
+int pn_cx_status(int rc, uint32_t detail) {
+    if (rc == PNL_LIVE_STACK) {
+        char message[] = "Cannot use the current task stack at 00000000. Report this code.";
+        return report_detail(rc, message + sizeof("Cannot use the current task stack at ") - 1,
+                             message, detail);
+    }
     if (rc == -100 - PN_QREASON_NAND_ID) {
+        /* Reuse the captured flash part ID after remount and release. */
         char message[] = "Unsupported NAND ID 00000000. Report this code.";
-        unsigned start = sizeof("Unsupported NAND ID ") - 1;
-        for (unsigned i = 0; i < 8; i++)
-            message[start + i] = "0123456789ABCDEF"[(nand_id >> (28 - 4 * i)) & 15u];
-        return report(rc, message);
+        return report_detail(rc, message + sizeof("Unsupported NAND ID ") - 1, message, detail);
     }
     return report(rc, failure(rc));
 }
@@ -249,7 +258,7 @@ int pn_cx_roots(const char* argv0, char path[128], struct pnnest_handoff* roots)
     return pnnest_cx_setup(roots, path, "A:\\documents");
 }
 int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
-                 struct pnnest_handoff* roots, uint32_t* nand_id) {
+                 struct pnnest_handoff* roots, uint32_t* detail) {
     struct cx_stage descriptor = {0};
     uint32_t mask = pnl_live_interrupts(0);
     unsigned bytes = pn_boot_length(ui);
@@ -270,7 +279,7 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
                         break;
                     }
             if (!rc)
-                rc = handoff(t, bytes, work, path, nand_id, ui, roots);
+                rc = handoff(t, bytes, work, path, detail, ui, roots);
         }
         while (t->count)
             cx_stage_release(&t->part[--t->count]);

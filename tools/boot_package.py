@@ -144,7 +144,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
     (files / "runtime/guest.pnrt.tns").write_bytes(bundle(b"PNGUES01", guests, profiles))
 
 
-def link(inputs: Path, out: Path) -> None:
+def link(inputs: Path, out: Path, *, debug_allow_cas: bool = False) -> None:
     from cx_guest.launcher import build
 
     cm_sram(out / "cm")
@@ -155,6 +155,7 @@ def link(inputs: Path, out: Path) -> None:
         out / "launcher",
         out / "cm",
         model=True,
+        debug_allow_cas=debug_allow_cas,
     )
     shutil.copyfile(out / "launcher/launcher.tns", out / "files/launcher.tns")
 
@@ -164,6 +165,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("inputs", type=Path)
     cli.add_argument("output", type=Path)
+    cli.add_argument("--debug-allow-cas", action="store_true")
     args = cli.parse_args()
     prepare(args.inputs.resolve(), args.output.resolve())
-    link(args.inputs.resolve(), args.output.resolve())
+    link(args.inputs.resolve(), args.output.resolve(), debug_allow_cas=args.debug_allow_cas)

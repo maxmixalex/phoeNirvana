@@ -42,6 +42,10 @@ class DiskFamily(unittest.TestCase):
             self.assertEqual(play("!", "cx"), -1)
             self.assertEqual(play("1"), 0)
             self.assertEqual(play("!"), 0)
+            # [Scratchpad] → About and [Menu] → Properties are read-only.
+            before = state.read_bytes()
+            self.assertEqual(play("g210m71x"), -1)
+            self.assertEqual(state.read_bytes(), before)
             initial = identity(disk)
             self.assertEqual(initial[0], 74)
             with disk.open("rb") as src:

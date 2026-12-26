@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 from build_cx_close import symbols
 from build_cx_gate import SHARED
 from cx_live_bindings import headers
+from phoeplatform.board import identify_word
 from test_cx_stock import ROOT
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -41,6 +43,38 @@ def capacity_offsets(gate: Path, prefix: bytes, sectors: int) -> tuple[int, int]
     return offsets[0], offsets[1]
 
 
+def host_labels() -> str:
+    """Resolve the validated OS word with the same catalog as the model."""
+    profiles = (CM / "include/pn_platform_identity.h").read_text()
+    cases = []
+    for word in re.findall(r"X\((0x[0-9a-fA-F]+), PN_BOARD_", profiles):
+        entry = identify_word(int(word, 16))
+        device = {"cm-cas": "CM-C CAS", "cm": "CM-C", "cx": "CX", "cx-cas": "CX CAS"}[entry.model]
+        cases.append(
+            f'if(sig=={word}u){{ui->model="TI-Nspire {device}";ui->stock_version="{entry.version}";return;}}'
+        )
+    if not cases:
+        raise ValueError("No stock profiles found")
+    return (
+        '#include "disk_setup.h"\n'
+        "static void pn_describe_host(struct pn_disk_progress *ui,uint32_t sig){\n"
+        + "\n".join(cases)
+        + "\n}\n"
+    )
+
+
+def build_revision() -> str:
+    """Use the source revision from the package checkout, including local builds."""
+    revision = os.environ.get("PN_BUILD_REVISION")
+    if revision is None:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=PROJECT, text=True
+        ).strip()
+    if not re.fullmatch(r"[0-9a-f]{10,40}", revision):
+        raise ValueError("expected a Git revision in PN_BUILD_REVISION")
+    return revision[:12]
+
+
 def build(
     gate: Path,
     live: Path,
@@ -49,6 +83,7 @@ def build(
     cm: Path,
     *,
     model: bool = False,
+    debug_allow_cas: bool = False,
 ) -> None:
     out.mkdir(mode=0o700)
     cap = gate / "cap"
@@ -181,7 +216,10 @@ def build(
     common_flags = [arg for arg in compiler if arg not in ("-DPN_CX64_LCD", f"-I{out}")]
     # Headers for the two native ABIs intentionally share filenames. The
     # expected CM OS words and stage IDs must come from its own input.
+    if debug_allow_cas:
+        common_flags.append("-DPN_DEBUG_ALLOW_CAS=1")
     common_flags += [
+        f'-DPN_BUILD_SHA="{build_revision()}"',
         f"-I{cm}",
         f"-I{out}",
         "-DZ7_SFX",
@@ -204,6 +242,7 @@ def build(
     # disk_family.h is common, and is needed before the historical CM one.
     config = out / "config"
     config.mkdir()
+    (config / "boot_identity.h").write_text(host_labels())
     (config / "disk_family.h").write_bytes((out / "disk_family.h").read_bytes())
     common_flags.insert(1, f"-I{config}")
 
@@ -354,6 +393,7 @@ def main() -> None:
     for arg in ("gate", "live", "guest", "out", "cm"):
         cli.add_argument(arg, type=lambda x: Path(x).resolve())
     cli.add_argument("--model", action="store_true")
+    cli.add_argument("--debug-allow-cas", action="store_true")
     build(**vars(cli.parse_args()))
 
 

@@ -1,6 +1,7 @@
 """The public PC package builder and the actual handheld reader, with synthetic bytes."""
 
 import io
+import os as system
 import struct
 import subprocess
 import tempfile
@@ -60,3 +61,28 @@ class Package(unittest.TestCase):
             self.assertEqual(int(subprocess.check_output([run, root, "cx", "!"])), -1)
             src.write_bytes(pnos(CM, body, b"", digest(b"other"), manifest, 0))
             self.assertEqual(int(subprocess.check_output([run, root, "ok", "!"])), -1)
+
+            debug_root = root / "debug"
+            debug_root.mkdir()
+            debug = compile_manager(debug_root, real=True, debug_allow_cas=True)
+            src.write_bytes(pnos(CM, body, b"", digest(body), manifest, 0))
+
+            def offered(executable: Path) -> bool:
+                result = subprocess.run(
+                    [executable, root, "cx", "1probe;1"],
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                    env={**system.environ, "PN_TRACE": "1"},
+                )
+                return "Place a supported PNOS" not in result.stderr
+
+            # A CM guest runtime is incompatible even in a debug build.
+            self.assertFalse(offered(debug))
+            # Synthetic CX binding for the same product. Only debug opts in.
+            profiles[CM] = PROFILE.pack(1, digest(body), b"6.4.0.74 CAS")
+            (rt / "guest.pnrt.tns").write_bytes(
+                bundle(b"PNGUES01", [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
+            )
+            self.assertFalse(offered(run))
+            self.assertTrue(offered(debug))

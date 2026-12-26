@@ -1,6 +1,8 @@
 # phoeNirvana on CM and CX
 
-W39 is a test candidate. Both configurations use the same package and require working Ndless on the original OS. This release has not yet been verified on hardware.
+**From W39, replace only `phoe/launcher.tns`** in Documents on the original OS. Keep `boot/`, `os/` and `runtime/`. If you saw `14BA`, retry the same record. If the error persists, photograph the full message and keep the disk.
+
+W40 has been tested in Firebird. Confirmation on hardware is pending. Both handhelds use the same package and require working Ndless on the original OS.
 
 | Handheld and original OS | Available guest |
 | --- | --- |
@@ -14,7 +16,9 @@ W39 is a test candidate. Both configurations use the same package and require wo
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Confirming the size starts disk creation.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the 6.4 Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
 
-Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
+Press the upper or lower edge of the touchpad to move. Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
+
+[Scratchpad] → **About phoeNirvana** shows the model, original OS, RAM and build SHA. The system summary above the settings is read-only. Select a record and press [Menu] → **Properties** for the disk, folder and Ndless file status. Last boot identifies the most recent attempt, including one that failed.
 
 ## Files and optional guest Ndless
 

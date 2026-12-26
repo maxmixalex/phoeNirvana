@@ -1,15 +1,17 @@
 # Boot Manager 产品需求与架构决策
 
-2026-12-26 · 开发目标。当前实现和差异见 [W39](W39.md)，现有包的操作见[使用说明](../USER-GUIDE.zh-CN.md)。本文不规定二进制字段、偏移或接口版本。
+2026-12-26 · 开发目标。当前实现和差异见 [W40](W40.md) 和 [W39](W39.md)，现有包的操作见[使用说明](../USER-GUIDE.zh-CN.md)。本文不规定二进制字段、偏移或接口版本。
 
 ## 一个目录，一个实例
 
-所有路径相对于 `launcher.tns`。下图以单文件 Runtime 为例，实际分包取决于构建结果。
+所有路径相对于 `launcher.tns`。下图使用当前安装包的双文件 Runtime。
 
 ```text
 phoeNirvana/
 ├── launcher.tns
-├── runtime.tns
+├── runtime/
+│   ├── host.pnrt.tns
+│   └── guest.pnrt.tns
 ├── os/
 │   ├── 6.4.0.74-cas.pnos.tns
 │   └── 6.4.0.74.pnos.tns

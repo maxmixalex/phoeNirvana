@@ -3,10 +3,10 @@
  * Menu layout is independent of the later guest boot animation.
  */
 #include "disk_ui.h"
-#include "disk_setup.h"
-#include "pn_launcher_animation.h"
-#include "pn_boot_logo.h"
 #include "disk_font.private.h"
+#include "disk_setup.h"
+#include "pn_boot_logo.h"
+#include "pn_launcher_animation.h"
 
 enum {
     WHITE = 0xffff,
@@ -36,8 +36,11 @@ static const struct pn_boot_glyph* glyph(unsigned ch) {
     return &pn_boot_font_glyphs[pn_boot_font_map[ch - 32]];
 }
 /* Original 5 by 9 terminal capitals, with two extra rows for descenders.
- * Bit 4 is the left edge. The native proportional face remains on the splash. */
+ * Bit 4 is the left edge. The native proportional face remains on the splash.
+ */
 static const uint8_t terminal[95][11] = {
+    ['<' - 32] = {0, 1, 2, 4, 8, 4, 2, 1},
+    ['>' - 32] = {0, 16, 8, 4, 2, 4, 8, 16},
     ['"' - 32] = {10, 10, 10},
     ['!' - 32] = {4, 4, 4, 4, 4, 4, 0, 4, 4},
     ['(' - 32] = {2, 4, 8, 8, 8, 8, 8, 4, 2},
@@ -360,6 +363,91 @@ static unsigned name_key(const volatile uint16_t* keys) {
     }
     return 0;
 }
+/* A screen transition is composed before touching the LCD. The temporary
+ * canvas exists only during the transition, never during input or boot.
+ * On a tight heap the same painter uses the live display directly. */
+extern void* pn_malloc(uint32_t);
+extern void pn_free(void*);
+struct surface {
+    Screen screen;
+    uint16_t* canvas;
+    uint32_t lock;
+};
+static void begin(struct pnla_state* a, struct surface* surf) {
+    surf->screen = a->render;
+    surf->canvas = pn_malloc(2u * PNBA_WIDTH * PNBA_HEIGHT);
+    if (surf->canvas) {
+        surf->screen.pixels = surf->canvas;
+        surf->screen.stride = PNBA_WIDTH;
+    } else {
+        surf->lock = a->ops->lock(a->owner);
+        a->ops->prepare(a->owner);
+    }
+    if (surf->screen.stage != 0x4d454e55u) {
+        rect(&surf->screen, 0, 0, 320, 52, BLUE);
+        logo(&surf->screen);
+    }
+    rect(&surf->screen, 0, 52, 320, 188, BLUE);
+    surf->screen.stage = 0x4d454e55u;
+}
+static void finish(struct pnla_state* a, struct surface* surf) {
+    const struct pnla_ops* ops = a->ops;
+    Screen* live = &a->render;
+    unsigned first = live->stage == 0x4d454e55u ? 52 : 0;
+    if (surf->canvas) {
+        surf->lock = ops->lock(a->owner);
+        ops->prepare(a->owner);
+        for (unsigned y = first; y < 240; y++) {
+            for (unsigned x = 0; x < 320; x++) {
+                unsigned index = pnba_index(live->stride, x, y);
+                uint16_t v = surf->canvas[y * 320 + x];
+                if (live->pixels[index] != v)
+                    live->pixels[index] = v;
+            }
+        }
+    }
+    live->stage = surf->screen.stage;
+    ops->publish(a->owner, live->pixels, live->stride, first, 240 - first);
+    ops->unlock(a->owner, surf->lock);
+    if (surf->canvas)
+        pn_free(surf->canvas);
+}
+static void window_box(Screen* s, const char* title) {
+    rect(s, 14, 65, 302, 132, SHADOW);
+    rect(s, 9, 60, 302, 132, PAPER);
+    frame(s, 14, 66, 292, 120);
+    frame(s, 16, 68, 288, 116);
+    unsigned w = extent(title, BOLD) + 18;
+    if (w <= 280)
+        rect(s, (320 - w) / 2, 61, w, 14, PAPER);
+    center(s, title, 62, INK, BOLD);
+}
+static void caret(Screen* s, const char* name, unsigned n, unsigned from) {
+    const unsigned x = 57 + 7 * from;
+    /* Include the previous caret after a deletion. Stop before the closing bracket. */
+    unsigned end = n < PN_DISK_STEM ? n + 2 : n + 1;
+    rect(s, x, 112, 7 * (end - from), 15, BLUE);
+    text(s, name + from, x, 114, WHITE, CELL);
+    rect(s, 58 + 7 * n, 124, 5, 2, GOLD);
+    char count[] = "00/24";
+    decimal(count, n);
+    rect(s, 252, 114, 35, 11, PAPER);
+    text(s, count, 252, 114, INK, CELL);
+}
+static void name_box(Screen* s, const char* title, const char* detail, const char* name,
+                     unsigned n) {
+    window_box(s, title);
+    text(s, "Record name", 32, 87, INK, BOLD);
+    rect(s, 32, 102, 256, 1, INK);
+    text(s, ">", 33, 114, BLUE, BOLD);
+    rect(s, 47, 110, 196, 19, BLUE);
+    text(s, "[", 49, 114, WHITE, CELL);
+    text(s, "]", 234, 114, WHITE, CELL);
+    caret(s, name, n, 0);
+    text(s, detail, 32, 148, INK, CELL);
+    center(s, "[Del] Erase     [Enter] Continue", 202, GOLD, CELL);
+    center(s, "[Esc] Back      [On] Exit", 218, WHITE, CELL);
+}
 static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
                 const char* detail, char* stem) {
     Screen* s = &a->render;
@@ -367,26 +455,12 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
     unsigned n = 0;
     while (n < PN_DISK_STEM && stem[n])
         n++;
-    int first = 1;
+    struct surface surf;
+    begin(a, &surf);
+    name_box(&surf.screen, title, detail, stem, n);
+    finish(a, &surf);
     for (;;) {
-        unsigned mask = ops->lock(a->owner);
-        ops->prepare(a->owner);
-        if (first) {
-            rect(s, 0, 52, 320, 188, BLUE);
-            panel(s, title, detail);
-            frame(s, 55, 111, 210, 27);
-            center(s, "Up to 24 characters", 153, INK, CELL);
-            legend(s, 7, "[Del]", "Erase");
-            legend(s, 86, "[Enter]", "Next");
-            legend(s, 176, "[Esc]", "Back");
-            legend(s, 251, "[On]", "Exit");
-        }
-        rect(s, 56, 112, 208, 25, WHITE);
-        unsigned x = text(s, stem, 65, 119, INK, CELL);
-        rect(s, x, 118, 2, 13, BLUE);
-        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 112, first ? 240 : 25);
-        ops->unlock(a->owner, mask);
-        first = 0;
+        unsigned old = n;
         while (name_key(keys)) {
         }
         unsigned k;
@@ -408,96 +482,113 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
             stem[n++] = k;
             stem[n] = 0;
         }
+        if (old != n) {
+            unsigned mask = ops->lock(a->owner);
+            ops->prepare(a->owner);
+            caret(s, stem, n, n < old ? n : old);
+            ops->publish(a->owner, s->pixels, s->stride, 112, 15);
+            ops->unlock(a->owner, mask);
+        }
     }
 }
 
-/* The outer frame and wordmark stay in place while changing focus. */
-static void list_box(Screen* s, const char* title, const char* detail, const char* const* items,
-                     unsigned count, unsigned focus, int boot, unsigned delay) {
-    if (s->stage != 0x4d454e55u) {
-        rect(s, 0, 0, 320, 240, BLUE);
-        logo(s);
-    }
-    s->stage = 0x4d454e55u;
-    rect(s, 0, 52, 320, 188, BLUE);
-    rect(s, 14, 65, 302, 132, SHADOW);
-    rect(s, 9, 60, 302, 132, PAPER);
-    frame(s, 14, 66, 292, 120);
-    frame(s, 16, 68, 288, 116);
-    unsigned span = extent(title, BOLD) + 18u;
-    if (span <= 280)
-        rect(s, (320 - span) / 2, 61, span, 14, PAPER);
-    center(s, title, 62, INK, BOLD);
-    unsigned top = 76, rows = 7;
-    if (!boot && count <= 6) {
-        center(s, detail, 78, INK, CELL);
-        rows = 6;
-        top = 94;
-    }
-    if (count > rows && count <= 8 && boot == 0)
-        rows = 8;
+struct layout {
+    unsigned rows, top, line, start, shown;
+};
+static struct layout list_layout(unsigned count, int boot, unsigned cursor) {
+    unsigned rows = boot ? 7 : count > 6 ? 8 : 6;
+    unsigned top = !boot && count <= 6 ? 94u : 76u;
     unsigned line = rows == 8 ? 13 : 15;
-    unsigned start = focus < rows ? 0 : focus + 1 - rows;
-    unsigned shown = count - start < rows ? count - start : rows;
+    unsigned start = cursor < rows ? 0 : cursor + 1 - rows;
+    unsigned shown = count < rows ? count : rows;
     if (!boot && shown < rows)
         top += (rows - shown) * line / 2;
     if (boot && shown < rows) {
         top += 4;
         line = 17;
     }
-    for (unsigned i = 0; i < shown; i++) {
-        unsigned k = start + i, y = top + i * line;
-        int highlight = k == focus;
-        if (highlight)
-            rect(s, 20, y, 280, line, BLUE);
-        unsigned x = 24;
-        if (!boot && k < 9) {
-            char n[] = "[1]";
-            n[1] += k;
-            text(s, n, x, y + 2, highlight ? GOLD : BLUE, CELL);
-            x += 28;
-        }
-        const char* item = items[k];
-        char short_name[40];
-        if (boot && extent(item, CELL) > 39 * 7) {
-            unsigned n = 0, at = 0;
-            while (item[n]) {
-                if (item[n] == '[')
-                    at = n;
-                n++;
-            }
-            if (at && n - at < 34) {
-                unsigned len = 35 - (n - at);
-                for (unsigned j = 0; j < len; ++j)
-                    short_name[j] = item[j];
-                for (unsigned j = 0; j < 4; ++j)
-                    short_name[len + j] = "... "[j];
-                for (unsigned j = at; j <= n; ++j)
-                    short_name[len + 4 + j - at] = item[j];
-                item = short_name;
-            }
-        }
-        text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
+    return (struct layout){rows, top, line, start, shown};
+}
+static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y, unsigned line,
+                     int highlight, int boot) {
+    rect(s, 20, y, 280, line, highlight ? BLUE : PAPER);
+    unsigned x = 24;
+    if (!boot && k < 9) {
+        char n[] = "[1]";
+        n[1] += k;
+        text(s, n, x, y + 2, highlight ? GOLD : BLUE, CELL);
+        x += 28;
     }
+    const char* item = items[k];
+    char short_name[40];
+    if (boot && extent(item, CELL) > 39 * 7) {
+        unsigned n = 0, at = 0;
+        while (item[n]) {
+            if (item[n] == '[')
+                at = n;
+            n++;
+        }
+        if (at && n - at < 34) {
+            unsigned len = 35 - (n - at);
+            for (unsigned j = 0; j < len; ++j)
+                short_name[j] = item[j];
+            for (unsigned j = 0; j < 4; ++j)
+                short_name[len + j] = "... "[j];
+            for (unsigned j = at; j <= n; ++j)
+                short_name[len + 4 + j - at] = item[j];
+            item = short_name;
+        }
+    }
+    text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
+}
+static void boot_caption(Screen* s, unsigned delay) {
+    rect(s, 0, 200, 320, 14, BLUE);
+    if (delay) {
+        char label[] = "Booting in 00s - Any key to stop";
+        decimal(label + 11, delay);
+        center(s, label, 201, GOLD, CELL);
+    } else
+        center(s, "[Up] [Down] Move     [Tab] Next", 201, WHITE, CELL);
+}
+static void list_box(Screen* s, const char* title, const char* detail, const char* const* items,
+                     unsigned count, unsigned focus, int boot, unsigned delay) {
+    window_box(s, title);
+    struct layout l = list_layout(count, boot, focus);
+    if (!boot && count <= 6)
+        center(s, detail, 78, INK, CELL);
+    for (unsigned i = 0; i < l.shown; i++)
+        list_row(s, items, l.start + i, l.top + i * l.line, l.line, l.start + i == focus, boot);
     if (boot) {
-        if (delay) {
-            char line1[] = "Booting in 00s - Any key to stop";
-            decimal(line1 + 11, delay);
-            center(s, line1, 201, GOLD, CELL);
-        } else
-            center(s, "[Tab] Next   [Shift]+[Tab] Previous", 201, WHITE, CELL);
+        boot_caption(s, delay);
         legend(s, 6, "[Enter]", "Boot");
         legend(s, 94, "[Menu]", "Options");
         legend(s, 194, "[Scratchpad]", "Setup");
     } else {
-        center(s, count > 6 ? detail : "[Tab] Next   [Shift]+[Tab] Previous", 200, WHITE, CELL);
+        center(s, count > 6 ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE, CELL);
         legend(s, 28, "[Enter]", "Select");
         legend(s, 142, "[Esc]", "Back");
         legend(s, 233, "[On]", "Exit");
     }
 }
+static void info_box(Screen* s, const char* title, const char* detail, const char* const* items,
+                     unsigned count) {
+    window_box(s, title);
+    for (unsigned i = 0; i + 1 < count && i < 12; i += 2) {
+        unsigned y = 79 + (i / 2) * 14;
+        text(s, items[i], 28, y, INK, CELL);
+        text(s, items[i + 1], 118, y, BLUE, BOLD);
+    }
+    rect(s, 26, 164, 268, 1, INK);
+    center(s, detail, 169, INK, CELL);
+    center(s, "[Enter] OK     [Esc] Back", 207, GOLD, CELL);
+}
+static void buttons(Screen* s, int yes) {
+    rect(s, 88, 148, 54, 17, yes ? BLUE : PAPER);
+    rect(s, 180, 148, 54, 17, yes ? PAPER : BLUE);
+    text(s, "[Yes]", 97, 151, yes ? WHITE : INK, CELL);
+    text(s, "[No]", 193, 151, yes ? INK : WHITE, CELL);
+}
 static void modal(Screen* s, const char* title, const char* detail, int yes) {
-    rect(s, 0, 52, 320, 188, BLUE);
     rect(s, 16, 69, 296, 114, SHADOW);
     rect(s, 12, 65, 296, 114, PAPER);
     frame(s, 16, 69, 288, 106);
@@ -522,9 +613,7 @@ static void modal(Screen* s, const char* title, const char* detail, int yes) {
             detail++;
         row++;
     }
-    rect(s, yes ? 88 : 180, 148, 54, 17, BLUE);
-    text(s, "[Yes]", 97, 151, yes ? WHITE : INK, CELL);
-    text(s, "[No]", 193, 151, yes ? INK : WHITE, CELL);
+    buttons(s, yes);
     center(s, "[Y] Yes    [N] No    [Esc] Cancel", 207, GOLD, CELL);
 }
 /* Named events are above all numeric hotkeys. Only the touchpad needs a
@@ -579,58 +668,49 @@ static unsigned event_key(const volatile uint16_t* matrix) {
             return OTHER;
     return 0;
 }
-extern int pn_touchpad_read(unsigned, unsigned, void*);
-static unsigned arrow(void) {
-    uint8_t report[12] = {0};
-    if (!pn_touchpad_read(0, 10, report) || !report[10])
-        return 0;
-    unsigned x = report[2] * 256u + report[3];
-    /* Extremes of the 2328-unit touchpad. A centre click never confirms. */
-    return x < 776u ? LEFT : x > 1552u ? RIGHT : 0;
+#include "boot_arrows.h"
+static unsigned input(const volatile uint16_t* keys, struct pn_arrows* pad, unsigned now) {
+    unsigned keycode = event_key(keys);
+    return keycode ? keycode : pn_arrows_poll(pad, now);
 }
-static int ask(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
-               const char* detail) {
+static void update_list(struct pnla_state* a, const char* const* items, struct layout* l,
+                        unsigned old, unsigned focus, int boot, int caption, unsigned delay) {
     const struct pnla_ops* ops = a->ops;
-    unsigned yes = 0;
-    int held = 1;
-    unsigned down = 0;
-    for (;;) {
-        uint32_t lock = ops->lock(a->owner);
-        ops->prepare(a->owner);
-        modal(&a->render, title, detail, yes);
-        ops->publish(a->owner, a->render.pixels, a->render.stride, 0, 240);
-        ops->unlock(a->owner, lock);
-        unsigned tick = ops->ticks(a->owner);
-        for (;;) {
-            unsigned c = event_key(keys);
-            unsigned now = ops->ticks(a->owner);
-            if (!c && ((tick - now) & 65535u) >= 512) {
-                down = arrow();
-                tick = now;
-            }
-            if (!c)
-                c = down;
-            if (!c) {
-                held = 0;
+    Screen* s = &a->render;
+    if (old == focus && !caption)
+        return;
+    uint32_t mask = ops->lock(a->owner);
+    ops->prepare(a->owner);
+    if (old != focus) {
+        unsigned start = l->start;
+        if (focus < start)
+            l->start = focus;
+        else if (focus >= start + l->shown)
+            l->start = focus - l->shown + 1;
+        for (unsigned i = 0; i < l->shown; i++) {
+            unsigned k = l->start + i, y = l->top + i * l->line;
+            if (start == l->start && k != focus && k != old)
                 continue;
-            }
-            if (held)
-                continue;
-            held = 1;
-            if (c == EXIT)
-                return -1;
-            if (c == BACK || c == NO)
-                return 0;
-            if (c == YES)
-                return 1;
-            if (c == ACCEPT)
-                return yes ? 1 : 2;
-            if (c == LEFT || c == RIGHT || c == NEXT || c == PREV) {
-                yes ^= 1;
-                break;
-            }
+            list_row(s, items, k, y, l->line, k == focus, boot);
+            if (start == l->start)
+                ops->publish(a->owner, s->pixels, s->stride, y, l->line);
         }
+        if (start != l->start)
+            ops->publish(a->owner, s->pixels, s->stride, l->top, l->shown * l->line);
     }
+    if (caption) {
+        if (delay) {
+            char digits[3] = {0};
+            decimal(digits, delay);
+            unsigned x =
+                (PNBA_WIDTH - 7 * (sizeof("Booting in 00s - Any key to stop") - 1)) / 2 + 11 * 7;
+            rect(s, x, 201, 14, 11, BLUE);
+            text(s, digits, x, 201, GOLD, CELL);
+        } else
+            boot_caption(s, 0);
+        ops->publish(a->owner, s->pixels, s->stride, 200, 14);
+    }
+    ops->unlock(a->owner, mask);
 }
 int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
                  const char* detail, const char* const* items, unsigned count,
@@ -639,65 +719,91 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         return -1;
     if (!count)
         return ui->edit_name ? edit(a, keys, title, detail, ui->edit_name) : -1;
-    if (ui->mode == PN_MENU_CONFIRM)
-        return ask(a, keys, title, detail);
-    int boot = ui->mode == PN_MENU_BOOT;
+    int boot = ui->mode == PN_MENU_BOOT, ask = ui->mode == PN_MENU_CONFIRM,
+        info = ui->mode == PN_MENU_INFO;
     int simple = !boot && count == 1;
     const struct pnla_ops* ops = a->ops;
     unsigned cursor = boot && ui->cursor < count ? ui->cursor : 0;
-    while (event_key(keys)) {
-    }
     unsigned seconds = boot && cursor + 1 < count ? ui->countdown : 0;
-    uint32_t elapsed = 0;
+    unsigned yes = 0;
+    struct surface surf;
+    begin(a, &surf);
+    Screen* s = &surf.screen;
+    if (ask)
+        modal(s, title, detail, 0);
+    else if (info)
+        info_box(s, title, detail, items, count);
+    else if (simple) {
+        panel(s, title, detail);
+        rect(s, 44, 134, 232, 19, BLUE);
+        center(s, items[0], 138, WHITE, CELL);
+        center(s, "[Enter] Select    [Esc] Back", 216, GOLD, CELL);
+    } else
+        list_box(s, title, detail, items, count, cursor, boot, seconds);
+    finish(a, &surf);
+    struct layout l = list_layout(count, boot, cursor);
+    struct pn_arrows pad;
+    unsigned prev = ops->ticks(a->owner), elapsed = 0;
+    pn_arrows_init(&pad, prev);
+    int held = 1;
     for (;;) {
-        uint32_t mask = ops->lock(a->owner);
-        ops->prepare(a->owner);
-        Screen* s = &a->render;
-        if (simple) {
-            rect(s, 0, 52, 320, 188, BLUE);
-            panel(s, title, detail);
-            rect(s, 44, 134, 232, 19, BLUE);
-            center(s, items[0], 138, WHITE, CELL);
-            center(s, "[Enter] Select    [Esc] Back", 216, GOLD, CELL);
-        } else
-            list_box(s, title, detail, items, count, cursor, boot, seconds);
-        ops->publish(a->owner, s->pixels, s->stride, 0, 240);
-        ops->unlock(a->owner, mask);
-        uint32_t prev = ops->ticks(a->owner);
-        unsigned c;
-        while (!(c = event_key(keys))) {
-            if (!seconds)
-                continue;
-            unsigned now = ops->ticks(a->owner);
+        unsigned now = ops->ticks(a->owner);
+        unsigned c = input(keys, &pad, now);
+        if (seconds && !c) {
             elapsed += (prev - now) & 65535u;
-            prev = now;
             if (elapsed >= 32768u) {
                 elapsed -= 32768u;
                 if (!--seconds)
                     return cursor + 1;
-                break;
+                update_list(a, items, &l, cursor, cursor, boot, 1, seconds);
             }
         }
-        if (!c)
+        prev = now;
+        if (!c) {
+            held = 0;
             continue;
-        seconds = 0;
-        while (event_key(keys)) {
         }
+        if (held)
+            continue;
+        held = 1;
+        unsigned cancel = seconds;
+        seconds = 0;
         if (c == EXIT)
             return -1;
         if (c == BACK)
             return 0;
+        if (ask) {
+            if (c == NO)
+                return 0;
+            if (c == YES)
+                return 1;
+            if (c == ACCEPT)
+                return yes ? 1 : 2;
+            if (c == PREV || c == NEXT || c == LEFT || c == RIGHT) {
+                yes ^= 1;
+                unsigned mask = ops->lock(a->owner);
+                ops->prepare(a->owner);
+                buttons(&a->render, yes);
+                ops->publish(a->owner, a->render.pixels, a->render.stride, 148, 17);
+                ops->unlock(a->owner, mask);
+            }
+            continue;
+        }
         if (c == ACCEPT)
             return cursor + 1;
+        if (info || simple)
+            continue;
         if (boot && (c == CONTEXT || c == SETTINGS)) {
             ui->cursor = cursor;
             return c == CONTEXT ? PN_MENU_OPTIONS : PN_MENU_GLOBAL;
         }
+        unsigned old = cursor;
         if (c == PREV || c == LEFT)
             cursor = cursor ? cursor - 1 : count - 1;
         else if (c == NEXT || c == RIGHT)
             cursor = cursor + 1 < count ? cursor + 1 : 0;
         else if (c <= count && c <= 9)
             cursor = c - 1;
+        update_list(a, items, &l, old, cursor, boot, cancel, 0);
     }
 }

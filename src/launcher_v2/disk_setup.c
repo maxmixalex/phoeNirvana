@@ -8,8 +8,8 @@
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
-#include "disk_setup.h"
 #include "boot_package.h"
+#include "disk_setup.h"
 #include "pn_launcher_animation.h"
 #include "pn_nest.h"
 #include "pn_nest_setup_capacity31.h"
@@ -489,7 +489,8 @@ static int copy_file(const char* from, const char* to, uint32_t bytes, uint8_t* 
     return ok;
 }
 /* Walk independently of native file handles. Source and destination paths
- * are reused through recursion. Delete always visits the first remaining item. */
+ * are reused through recursion. Delete always visits the first remaining item.
+ */
 enum tree_op { MEASURE, COPY, ERASE };
 struct tree {
     char src[256], dst[256];
@@ -617,17 +618,101 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
     *selected = ui->instance_id;
     return 1;
 }
+#ifndef PN_BUILD_SHA
+#define PN_BUILD_SHA "local"
+#endif
+static int information(struct browser* b, const char* title, const char* footer,
+                       const char* const* rows, unsigned count) {
+    b->ui->mode = PN_MENU_INFO;
+    int rc = b->ui->menu(b->ui, title, footer, rows, count);
+    b->ui->mode = PN_MENU_LIST;
+    return rc < 0 ? -1 : 0;
+}
+static void number(char* dest, unsigned n) {
+    if (n >= 10) {
+        *dest++ = (char)('0' + n / 10);
+    }
+    *dest++ = (char)('0' + n % 10);
+    *dest = 0;
+}
+static int about(struct browser* b) {
+    const char* rows[12];
+    const struct pn_disk_progress* ui = b->ui;
+    char memory[10];
+    number(memory, ui->ram_mib);
+    put(memory + length(memory), " MiB");
+    char systems[4], records[4];
+    number(systems, b->systems);
+    number(records, b->count);
+    rows[0] = "Model";
+    rows[1] = ui->model ? ui->model : "Unknown";
+    rows[2] = "Original OS";
+    rows[3] = ui->stock_version ? ui->stock_version : "Unknown";
+    rows[4] = "RAM";
+    rows[5] = ui->ram_mib ? memory : "Unknown";
+    rows[6] = "Systems";
+    rows[7] = systems;
+    rows[8] = "Records";
+    rows[9] = records;
+#if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
+    rows[10] = "Debug SHA";
+#else
+    rows[10] = "Build SHA";
+#endif
+    rows[11] = PN_BUILD_SHA;
+    return information(b, "About phoeNirvana", "github.com/zyf722/phoeNirvana", rows, 12);
+}
+static int properties(struct browser* b, const struct instance* d) {
+    char size[7] = "00 MiB", id[9], path[128], root[128];
+    digits(size, d->disk.slot);
+    for (unsigned i = 0; i < 8; i++)
+        id[i] = "0123456789ABCDEF"[(d->disk.id >> (28 - 4 * i)) & 15u];
+    id[8] = 0;
+    if (!join(root, sizeof root, b->boot, d->name))
+        return alert(b, "Properties", "Invalid record path.");
+    int missing = 0;
+    PN_FILE* f =
+        join(path, sizeof path, root, "ndless/ndless_resources.tns") ? current(path, &missing) : 0;
+    const char* ndless = f ? "Present" : missing ? "Absent" : "Unknown";
+    if (f)
+        pn_fclose(f);
+    const char* rows[12];
+    rows[0] = "Name";
+    rows[1] = d->name;
+    rows[2] = "System";
+    rows[3] = b->images[d->os].info.label;
+    rows[4] = "Disk size";
+    rows[5] = size;
+    rows[6] = "Ndless file";
+    rows[7] = ndless;
+    rows[8] = "Last boot";
+    rows[9] = d->disk.id == b->note.last ? "Yes" : "No";
+    rows[10] = "Volume ID";
+    rows[11] = id;
+    put(path, "boot/");
+    put(path + 5, d->name);
+    put(path + length(path), "/");
+    return information(b, "Record Properties", path, rows, 12);
+}
 static int global_settings(struct browser* b) {
-    const char* options[3];
-    options[0] = "Auto Boot Delay...";
-    options[1] = "Operating Systems...";
-    options[2] = "About phoeNirvana";
+    const char* options[2];
+    options[1] = "About phoeNirvana";
     struct pn_disk_progress* ui = b->ui;
+    char summary[40] = "Operating Systems    ";
+    number(summary + 21, b->systems);
+    if (b->systems == 1 && length(b->images[0].info.label) <= 24) {
+        put(summary, "OS    ");
+        put(summary + 6, b->images[0].info.label);
+    }
     for (;;) {
-        char detail[] = "Auto boot in 00 seconds";
-        detail[13] = '0' + b->note.delay / 10;
-        detail[14] = '0' + b->note.delay % 10;
-        int rc = ui->menu(ui, "Settings", b->note.delay ? detail : "Auto boot is off", options, 3);
+        char delay[36] = "Auto Boot Delay...     ";
+        if (b->note.delay) {
+            number(delay + 23, b->note.delay);
+            put(delay + length(delay), "s");
+        } else
+            put(delay + 23, "Off");
+        options[0] = delay;
+        int rc = ui->menu(ui, "Settings", summary, options, 2);
         if (rc <= 0)
             return rc;
         if (rc == 1) {
@@ -650,16 +735,7 @@ static int global_settings(struct browser* b) {
                 else if (alert(b, "Settings", "Cannot save the boot delay.") < 0)
                     return -1;
             }
-        } else if (rc == 2) {
-            int i = choose_os(b, "Operating Systems", -1);
-            if (i < 0)
-                return -1;
-            if (i) {
-                const char* file = b->images[i - 1].file + length(b->os) + 1;
-                if (alert(b, b->images[i - 1].info.label, file) < 0)
-                    return -1;
-            }
-        } else if (alert(b, "phoeNirvana", "Boot Manager\ngithub.com/zyf722/phoeNirvana") < 0)
+        } else if (about(b) < 0)
             return -1;
     }
 }
@@ -708,13 +784,8 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
         return 2;
     if (action == 3)
         return new_record(b, d, selected);
-    if (action == 7) {
-        char line[70];
-        put(line, "00 MiB\n");
-        digits(line, d->disk.slot);
-        put(line + 7, b->images[d->os].info.label);
-        return alert(b, d->name, line);
-    }
+    if (action == 7)
+        return properties(b, d);
     char dir[128];
     if (!join(dir, sizeof(dir), b->boot, d->name))
         return 0;

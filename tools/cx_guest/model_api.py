@@ -22,6 +22,7 @@ NATIVE = {
     "pn_rename": 0x104414F4,
     "pn_errno_addr": 0x10430244,
     "pn_ferror": 0x10438F1C,
+    "pn_touchpad_read": 0x102452D0,
 }
 STUB = {
     "pn_control_irqs": 0,
