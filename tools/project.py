@@ -16,10 +16,14 @@ PYTHON = (
     "tools/si34_launcher_handoff/disk_family.py",
     "tools/cx64_raster.py",
     "tools/test_cx64_raster_arm.py",
+    "tools/test_cx_model.py",
+    "tools/prepare_cx.py",
 )
+BOARD = "host/phoeplatform/board.py"
+IDENTITY = (f"{BOOT}/src/platform_identity.c", "tests/model/platform_identity.c")
 C = (
-    f"{BOOT}/src/platform_identity.c",
-    "tests/model/platform_identity.c",
+    *IDENTITY,
+    "src/board_info/capture.c",
     f"{CODEC}/memory.c",
     f"{CODEC}/crc32.c",
     f"{CODEC}/pn_compressed.c",
@@ -58,11 +62,13 @@ def run(*args: str) -> None:
 def check(task: str) -> None:
     if task == "lint-check":
         run("ruff", "check", "--select", "E9,F821,F822,F823", ".")
-        run("ruff", "check", *PYTHON)
+        run("ruff", "check", *PYTHON, BOARD)
     elif task == "format-check":
-        run("ruff", "format", "--check", *PYTHON)
+        run("ruff", "format", "--check", *PYTHON, BOARD)
     elif task == "type-check":
         run("mypy", *PYTHON)
+        # The parent package also imports the legacy, untyped CM catalog.
+        run("mypy", "--follow-imports=skip", BOARD)
     elif task == "c-format-check":
         run("clang-format", "--dry-run", "--Werror", *C, *FORMAT_ONLY)
     elif task == "c-tidy":
@@ -100,7 +106,7 @@ def check(task: str) -> None:
     elif task == "identity":
         with TemporaryDirectory() as folder:
             exe = str(Path(folder) / "identity")
-            run("cc", *FLAGS, *C[:2], "-o", exe)
+            run("cc", *FLAGS, *IDENTITY, "-o", exe)
             run(exe)
     elif task == "format":
         run("ruff", "format", *PYTHON)

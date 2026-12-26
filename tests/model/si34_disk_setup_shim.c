@@ -53,6 +53,8 @@ int main(int argc, char** argv) {
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
     int slot = pn_disk_select("/payload.pncz.tns", buf, &host, &ui);
+    if (slot >= 0 && ui.created && pn_boot_menu(slot, &ui) != 1)
+        slot = -1;
     if (irq_mask != 7 || *buttons)
         abort();
     printf("%d\n", slot);

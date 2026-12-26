@@ -617,7 +617,7 @@ int pn_main(int argc, char **argv) {
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
         (const volatile uint16_t *)0x900e0014u:0;
     int choice=0;
-    if(boot_key(keys)){
+    if(ui.created || boot_key(keys)){
         choice=pn_boot_menu(slot,&ui);
         if(choice!=1)goto menu_done;
         keys=0;

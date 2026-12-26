@@ -765,15 +765,26 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
     }
 
     if (preload_file[0]) {
-        load_file(nand_data, nand_metrics, PartitionManuf, preload_file[0], 0);
-
-        // Overwrite some values to match the configuration
+        uint32_t loaded = load_file(nand_data, nand_metrics, PartitionManuf, preload_file[0], 0);
         struct manuf_data_804 *manuf = (struct manuf_data_804 *)&nand_data[0x844];
-        manuf->product = product >> 4;
-        manuf->revision = product & 0xF;
-        if (product >= 0x0F)
-            manuf->ext.features = features;
-        ecc_fix(nand_data, nand_metrics, nand_metrics.page_size < 0x800 ? 4 : 1);
+        if ((product >> 4) == 0x10) {
+            // Preserve the CX hardware revision and feature bits. Never relabel a CAS dump.
+            if (loaded < 0x848 || *(uint32_t *)nand_data != 0x796EB03C ||
+                manuf->product != 0x10 || manuf->revision > 15 || manuf->ext.signature != 0x4C9E5F91)
+                return false;
+            uint32_t cfg = manuf->ext.config_sdram;
+            if ((cfg & 7) + ((cfg >> 3) & 7) != 4) return false;
+            for (uint32_t off : {manuf->ext.offset_diags, manuf->ext.offset_boot2,
+                                 manuf->ext.offset_bootdata, manuf->ext.offset_filesys})
+                if (off < loaded || (off & 0x7ff) || off / 0x800 >= nand_metrics.num_pages)
+                    return false;
+        } else {
+            manuf->product = product >> 4;
+            manuf->revision = product & 0xF;
+            if (product >= 0x0F)
+                manuf->ext.features = features;
+            ecc_fix(nand_data, nand_metrics, nand_metrics.page_size < 0x800 ? 4 : 1);
+        }
     } else if(product != 0x0C0) { // Unless CAS+, create manuf area
         *(uint32_t *)&nand_data[0] = 0x796EB03C;
         ecc_fix(nand_data, nand_metrics, 0);

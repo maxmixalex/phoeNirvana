@@ -14,7 +14,7 @@ struct pn_disk_progress {
     uint8_t* buffer;
     unsigned size, mib;
     char live[128];
-    int growing, destination, can_back;
+    int growing, destination, can_back, created;
 };
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 int pn_boot_menu(int, struct pn_disk_progress*);

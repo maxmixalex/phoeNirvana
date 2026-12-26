@@ -1,16 +1,18 @@
-# phoeNirvana W28
+# phoeNirvana W29
 
 For the CM-C CAS with 32 MiB of RAM, stock OS 3.1.0.392, Ndless r914 and guest OS 6.4.0.74. This build awaits hardware testing.
 
-## Update from W27
+## Update from W28
 
 Return to the original OS. Back up **disk.pnsc.tns** from the launcher directory to your computer. Replace **both launcher.tns and payload.pncz.tns** in the same directory using WebTILP. Keep your disk, ndless and nest directories. Unplug USB and open launcher.
 
-If you see Create Disk unexpectedly, press [On] to exit and check the three files are together. For an old root disk, use W27 → [EE] → Manage disk → Move beside launcher before updating. W28 ignores root disks.
+If you see Create Disk unexpectedly, press [On] to exit and check the three files are together. For an old root disk, use W27 → [EE] → Manage disk → Move beside launcher before updating. W29 ignores root disks.
 
 ## First installation
 
 Create phoeNirvana in My Documents on the original OS. Transfer just the two program files above. Disconnect USB and open launcher. Press [1] through [5] to highlight 16, 32, 48, 64 or 80 MiB. Press [Enter], then [Tab] to select Create and [Enter] to confirm. Let disk creation finish without resetting the handheld.
+
+Creation returns to the Boot Menu. Press [Enter] on Start system to boot, or select Exit to stay in the original OS. The next ordinary launch starts the system directly.
 
 Choose the language and font size. Save and reopen a test document. Use Home → [5] → [A] for system details and Home → [5] → [9] → [Enter] to return to the original OS. Optional guest Ndless r2023 uses ndless_resources.tns in the stock phoeNirvana/ndless directory. Keep the original Ndless installation. Do not send system updates to the guest.
 

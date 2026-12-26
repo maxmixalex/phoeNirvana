@@ -167,7 +167,8 @@ static void lcd_draw_cursor(uint16_t *buffer)
     cursor_palette_cache[0] = rgb888_to_rgb565(lcd.cursor_palette[0]);
     cursor_palette_cache[1] = rgb888_to_rgb565(lcd.cursor_palette[1]);
 
-    if(lcd.cursor_config & 0b110000)
+    const bool portrait = (features & FEATURE_HWW) == FEATURE_HWW;
+    if(!portrait && (lcd.cursor_config & 0b110000))
     {
         gui_debug_printf("Cursor index != 0 not implemented");
         return;
@@ -181,20 +182,18 @@ static void lcd_draw_cursor(uint16_t *buffer)
 
     const uint8_t cs = 32 << (lcd.cursor_config & 0b1); // 32 or 64
 
-    if((features & FEATURE_HWW) == FEATURE_HWW)
-    {
-        gui_debug_printf("Cursor on 240x320 not implemented");
-        return;
-    }
+    // In 32x32 mode the PL111 can select one of four cursor RAM banks.
+    const size_t bank = portrait && cs == 32 ? ((lcd.cursor_control >> 4) & 3) * 1024 : 0;
 
     for(int cy = srcy; cy < cs; cy++)
         for(int cx = srcx; cx < cs; cx++)
         {
-            // For some reason, X/Y = (Y/-X) here
-            uint16_t x = cy - srcy + dsty,
-                     y = 239 - (cx - srcx + dstx);
+            // HW-W uses the same transpose as lcd_cx_w_draw_frame().
+            uint16_t x = cy - srcy + dsty;
+            uint16_t row = cx - srcx + dstx;
+            uint16_t y = portrait ? row : 239 - row;
             if(x < 320 && y < 240)
-                lcd_draw_cursorpx(buffer, cy*cs+cx, y*320+x);
+                lcd_draw_cursorpx(buffer, bank + cy*cs+cx, y*320+x);
         }
 }
 

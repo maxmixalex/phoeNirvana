@@ -284,7 +284,16 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     unsigned size = (mib << 20) + 22528u;
     if (done > size)
         return;
-    unsigned tag = (phase << 16) | (done >> 17) | (done == size ? 0x8000 : 0);
+    unsigned fill = 0, acc = 0;
+    for (unsigned i = 0; i < 25; ++i) {
+        acc += done;
+        if (acc >= size) {
+            ++fill;
+            acc -= size;
+        }
+    }
+    /* Publish only when the displayed MiB counter or a bar cell changes. */
+    unsigned tag = (phase << 16) | ((done >> 20) << 5) | fill;
     if (a->render.stage == tag)
         return;
     unsigned old = a->render.stage >> 16;
@@ -297,14 +306,6 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
               phase == 1 ? "Writing disk.pnsc.tns" : "Checking disk.pnsc.tns");
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
         frame(s, 58, 116, 204, 18);
-    }
-    unsigned fill = 0, acc = 0;
-    for (unsigned i = 0; i < 25; ++i) {
-        acc += done;
-        if (acc >= size) {
-            ++fill;
-            acc -= size;
-        }
     }
     for (unsigned i = 0; i < 25; ++i)
         rect(s, 61 + 8 * i, 119, 6, 12, i < fill ? BLUE : TRACK);

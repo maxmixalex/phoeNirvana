@@ -100,8 +100,10 @@ class DiskFamily(unittest.TestCase):
             self.assertEqual(play("5102"), -1)
             self.assertEqual(play("22", "full"), -1)
             self.assertFalse(disk.exists())
-            for i, buttons in enumerate(("12", "22", "32", "42", "52")):
-                self.assertEqual(play(buttons), i)
+            # Exit, start, On, Back followed by start, Exit (no Grow at 80 MiB).
+            for i, buttons in enumerate(("123", "221", "329", "4201", "522")):
+                self.assertEqual(play(buttons), i if i in (1, 3) else -1)
+                self.assertEqual(play(""), i)
                 with disk.open("rb") as stream:
                     self.assertEqual(
                         hashlib.file_digest(stream, "sha256").hexdigest(),

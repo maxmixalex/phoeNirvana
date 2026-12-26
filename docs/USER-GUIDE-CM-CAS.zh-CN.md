@@ -1,18 +1,20 @@
-# phoeNirvana W28
+# phoeNirvana W29
 
 仅用于 CM-C CAS（32 MiB，原厂 3.1.0.392，Ndless r914），运行 6.4.0.74。本版待实机复测。
 
-## 从 W27 更新
+## 从 W28 更新
 
 1. 回到原厂，先把启动器旁的 `disk.pnsc.tns` 复制到电脑。这是你的文档盘。
 2. 用 WebTILP 把包里的 **launcher.tns 和 payload.pncz.tns 一起覆盖到原目录**。保留盘、ndless 和 nest。传完拔线，打开 launcher。
 3. 应该直接启动。如果看到 Create Disk，按 **[On]** 退出，检查上面三个文件是否在同一个目录。不要建新盘。
 
-旧盘还在根目录的用户，先用 W27 的 [EE] → Manage disk → Move beside launcher 移出来。W28 不会查找或删除根目录旧盘。
+旧盘还在根目录的用户，先用 W27 的 [EE] → Manage disk → Move beside launcher 移出来。W29 不会查找或删除根目录旧盘。
 
 ## 首次安装
 
 在原厂“我的文档”中新建 phoeNirvana，只传入上面两个程序文件。拔线，打开 launcher。按 [1] 到 [5] 选 16、32、48、64 或 80 MiB，按 [Enter]。确认页默认 Cancel，按 [Tab] 切到 Create，再按 [Enter]。空间不足时选小一档。写盘期间不要复位。
+
+建好后会停在 **Boot Menu**。按 **[Enter]** 启动，选 **Exit** 回原厂。下次打开 launcher 就会直接启动。
 
 进入 6.4 后选择语言和字号。新建一份文档，保存并重开。主页 **[5] → [A]** 查看版本和盘容量，**[5] → [9] → [Enter]** 返回原厂。需要客体 Ndless 时，把 r2023 的 ndless_resources.tns 放进原厂的 phoeNirvana/ndless。保留原厂自己的 Ndless。不要向客体发送系统升级包。
 

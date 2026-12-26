@@ -117,25 +117,38 @@ int pn_disk_tail(PN_FILE* f) {
 }
 static int expand(PN_FILE* input, PN_FILE* output, int slot, uint8_t* buf,
                   struct pn_disk_progress* ui) {
-    unsigned written = 0;
+    /* Dictionary runs are often only one sector. Pack them into the existing
+     * buffer and reuse a full constant block until another run changes it. */
+    unsigned written = 0, used = 0, next = 0, solid = 2;
     for (unsigned run = pn_first[slot]; run < pn_first[slot + 1]; run++) {
         unsigned index = pn_runs[run].index, left = pn_runs[run].count * 2048u;
-        if (index < 2)
-            memset(buf, index ? 255 : 0, CHUNK);
-        else if (pn_fseek(input, PN_BASE_BYTES + 2048u * (index - 2), 0))
-            return 0;
+        if (index >= 2) {
+            if (next != index && pn_fseek(input, PN_BASE_BYTES + 2048u * (index - 2), 0))
+                return 0;
+            next = index + pn_runs[run].count;
+        }
         while (left) {
-            unsigned n = left > CHUNK ? CHUNK : left;
-            if (index >= 2 && !read_all(input, buf, n))
-                return 0;
-            if (pn_fwrite(buf, 1, n, output) != n || pn_ferror(output))
-                return 0;
+            unsigned n = left > CHUNK - used ? CHUNK - used : left;
+            if (index >= 2) {
+                if (!read_all(input, buf + used, n))
+                    return 0;
+                solid = 2;
+            } else if (solid != index) {
+                memset(buf + used, index ? 255 : 0, n);
+                solid = n == CHUNK ? index : 2;
+            }
             left -= n;
-            written += n;
-            ui->draw(ui, 1, written);
+            used += n;
+            if (used == CHUNK || (!left && run + 1 == pn_first[slot + 1])) {
+                if (pn_fwrite(buf, 1, used, output) != used || pn_ferror(output))
+                    return 0;
+                written += used;
+                used = 0;
+                ui->draw(ui, 1, written);
+            }
         }
     }
-    return 1;
+    return written == disk_bytes(slot);
 }
 /* One check of the closed, staged file on creation only. */
 static int ready(int slot, uint8_t* buf, uint32_t bytes, struct pn_disk_progress* ui) {
@@ -260,6 +273,7 @@ static int identify(const char* path, uint8_t* buf, int full) {
 }
 int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_handoff* host,
                    struct pn_disk_progress* ui) {
+    ui->created = 0;
     if (!beside(ui->live, host, "disk.pnsc.tns"))
         return stop(ui, "Move the launcher to a shorter path.");
     int slot = identify(ui->live, scratch, 0);
@@ -294,16 +308,22 @@ int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_hando
         return stop(ui, "Close documents and retry.");
     int result = create(path, slot, bytes, buf, ui);
     pn_free(buf);
+    ui->created = result >= 0;
     return result;
 }
 struct transfer {
     PN_FILE *in, *out;
-    unsigned bytes, crc;
+    unsigned bytes, crc, next_sector;
     struct pn_disk_progress* ui;
 };
 static int read_at(void* owner, uint32_t at, uint32_t n, uint8_t* data) {
     struct transfer* t = owner;
-    return !pn_fseek(t->in, at * 2048u, 0) && read_all(t->in, data, n * 2048u);
+    if (at != t->next_sector && pn_fseek(t->in, at * 2048u, 0))
+        return 0;
+    if (!read_all(t->in, data, n * 2048u))
+        return 0;
+    t->next_sector = at + n;
+    return 1;
 }
 static int append(void* owner, const uint8_t* data, uint32_t n) {
     struct transfer* t = owner;

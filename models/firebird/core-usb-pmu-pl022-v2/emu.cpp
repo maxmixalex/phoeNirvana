@@ -266,10 +266,10 @@ bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapsh
                     snapshot.header.version != PN_USBMODE_SNAPSHOT_VER)
                 || !flash_resume(&snapshot)
                 || !flash_read_settings(&sdram_size, &product, &features, &asic_user_flags)
-                || (product & ~0xfu) != 0x110u || asic_user_flags != 3u ||
-                    sdram_size != 32u*1024u*1024u
+                || !pn_identity_matches(pn_cm_identity_profile, product, asic_user_flags, sdram_size)
                 || !cpu_resume(&snapshot)
                 || !memory_resume(&snapshot)
+                || mem_areas[1].size != sdram_size
                 || !sched_resume(&snapshot)
                 || !pn_usbmode_resume(&snapshot)
                 || !pn_pl022_resume(&snapshot)
@@ -450,7 +450,7 @@ bool emu_suspend(const char *file)
     strncpy(snapshot.header.path_flash, path_flash.c_str(), sizeof(snapshot.header.path_flash) - 1);
 
     pn_cm_identity_tag identity_tag;
-    if((product & ~0xfu) != 0x110u || asic_user_flags != 3u ||
+    if(!pn_identity_matches(pn_cm_identity_profile, product, asic_user_flags, mem_areas[1].size) ||
             !pn_cm_identity_make_tag(pn_cm_identity_profile,&identity_tag) ||
             !snapshot_write(&snapshot,&snapshot.header,sizeof snapshot.header) ||
             !snapshot_write(&snapshot,&identity_tag,sizeof identity_tag)) {

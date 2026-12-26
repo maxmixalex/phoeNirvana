@@ -49,7 +49,10 @@ def main() -> int:
             ]
         )
         if result == 0:
-            print("Host interpreter model compiled. No guest or device was executed.")
+            harness = target / "headless-usb-pmu-pl022-v2" / "phoe-harness"
+            result = subprocess.call(
+                [sys.executable, "tools/test_cx_model.py", str(harness)], cwd=ROOT
+            )
         return result
 
 

@@ -3,12 +3,22 @@
 import argparse, json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'host'))
+from phoeplatform.board import identify_package, identify_raw, identify_word, inspect_board, inspect_report, route
 from phoeplatform import PlatformError, catalog, diagnose, example_request, require_offline_build
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest='command', required=True)
+    r = sub.add_parser('route', help='identify board, stock and guest families offline')
+    device = r.add_mutually_exclusive_group(required=True)
+    device.add_argument('--report', type=Path, help='board.tns from boardinfo')
+    device.add_argument('--manuf', type=Path, help='manuf.img.tns or raw CX/CM NAND')
+    for role in ('stock', 'guest'):
+        group = r.add_mutually_exclusive_group()
+        group.add_argument('--'+role+'-raw', type=Path, help='RAM image starting at 0x10000000')
+        group.add_argument('--'+role+'-os', type=Path, help='TI OS update package')
+        group.add_argument('--'+role+'-signature', type=lambda word:int(word,0), help='word at 0x10000020')
     sub.add_parser('catalog')
     example = sub.add_parser('example-request')
     example.add_argument('--tuple-id', help='exact registered offline tuple; defaults to historical logical tuple')
@@ -21,7 +31,21 @@ def main():
     ap.add_argument('--output', type=Path)
     args = ap.parse_args()
     try:
-        if args.command == 'catalog':
+        if args.command == 'route':
+            def image(role):
+                raw = getattr(args, role+'_raw')
+                update = getattr(args, role+'_os')
+                word = getattr(args, role+'_signature')
+                if raw:
+                    return identify_raw(raw)
+                if update:
+                    return identify_package(update)
+                return identify_word(word) if word is not None else None
+            if args.report:
+                report = inspect_report(args.report, image('stock'), image('guest'))
+            else:
+                report = route(inspect_board(args.manuf), image('stock'), image('guest'))
+        elif args.command == 'catalog':
             report = catalog()
         elif args.command == 'example-request':
             report = example_request(args.tuple_id)
