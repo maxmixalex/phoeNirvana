@@ -125,9 +125,17 @@ class DiskFamily(unittest.TestCase):
                     stream.seek(4096)
                     self.assertEqual(stream.read(4), b"edit")
                 prefs.unlink()
-                # Existing unconfigured legacy pairs are bootable without a scan or write.
-                self.assertEqual(play("", "no-scan"), i)
+                # With no preferences, even a disk named "disk" must open
+                # the menu and ask which system to use before the first start.
+                self.assertEqual(play("", "no-scan"), -1)
+                self.assertEqual(play("[Select disk][disk][payload][Exit]"), -1)
                 self.assertFalse(prefs.exists())
+                self.assertEqual(play("[Select disk][disk][payload][Start system]"), i)
+                self.assertEqual(play("", "no-scan"), i)
+                prefs.unlink()
+                with disk.open("rb") as stream:
+                    stream.seek(4096)
+                    self.assertEqual(stream.read(4), b"edit")
                 disk.unlink()
 
             other = docs / "other.pncz.tns"

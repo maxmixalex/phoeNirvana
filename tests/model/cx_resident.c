@@ -5,8 +5,8 @@
 #include "cx_disk_link.h"
 #include "selection.h"
 int bind_before_mapping(void) {
-    return pn_cx_bind_disk((uint8_t*)0x12000000, pn_cx_layout.bytes, &pn_cx_layout, selected_disk,
-                           "A:\\documents\\launcher.tns");
+    return pn_cx_bind_named_disk((uint8_t*)0x12000000, pn_cx_layout.bytes, &pn_cx_layout,
+                                 selected_disk, SELECTED_LAUNCHER, SELECTED_NAME);
 }
 #endif
 #define RESULT ((volatile int32_t*)0x13310000)
@@ -28,6 +28,22 @@ static int32_t request(unsigned op, unsigned seq, unsigned lba, unsigned count) 
     RESULT[slot] = pnr_service_entry(r);
     if (!RESULT[slot] && r->completed != r->count)
         RESULT[slot] = -200;
+#ifdef PNR_SELECT_DISK
+    /* Resolve the stock-created inbox from the separate, remounted volume. */
+    if (!RESULT[slot] && op == PNR_INIT) {
+        char disk[128], queue[128];
+        if (!pn_cx_disk_paths(disk, queue, SELECTED_LAUNCHER, SELECTED_NAME))
+            return RESULT[slot] = -201;
+        unsigned n = 0;
+        while (queue[n])
+            ++n;
+        queue[n - 1] = 0;
+        uint8_t attr = 0;
+        int rc = ((int32_t (*)(uint8_t*, const char*))PN_STOCK31_ATTRIBUTES)(&attr, queue);
+        if (rc || (attr & 0x1eu) != 0x10u)
+            return RESULT[slot] = rc ? rc : -202;
+    }
+#endif
     return RESULT[slot];
 }
 #ifdef PNR_EXTRACT

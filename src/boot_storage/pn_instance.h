@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef PN_INSTANCE_H
 #define PN_INSTANCE_H
-/* The legacy queue is <folder>\nest\. A named volume uses
- * <folder>\pn-<stem>\nest\. Its journal and recovery files therefore
- * stay separate even for two identical clones of one factory volume.
- * The name travels in the existing checked Nest record. No extra SRAM. */
-#define PN_NAMED_VOLUME 0x80u
+/* Every disk uses <folder>\pn-<stem>\nest\. Its journal and recovery
+ * files stay separate even for two clones of one factory volume. The name
+ * travels in the existing checked Nest record. No extra SRAM. */
 static inline unsigned pn_ascii_fold(unsigned c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
@@ -31,16 +29,8 @@ static inline unsigned pn_disk_stem(const char* name) {
             return 0;
     return n - 9;
 }
-static inline int pn_default_disk(const char* name, unsigned stem) {
-    if (stem != 4)
-        return 0;
-    for (unsigned i = 0; i < 4; i++)
-        if (pn_ascii_fold((unsigned char)name[i]) != (unsigned char)"disk"[i])
-            return 0;
-    return 1;
-}
 /* queue is the normalized native root captured by the launcher. */
-static inline int pn_instance_path(char out[128], const char* queue, unsigned named) {
+static inline int pn_instance_path(char out[128], const char* queue) {
     unsigned n = 0;
     while (n < 256 && queue[n])
         n++;
@@ -49,24 +39,16 @@ static inline int pn_instance_path(char out[128], const char* queue, unsigned na
     for (unsigned i = 0; i < 6; i++)
         if (queue[n - 6 + i] != "\\nest\\"[i])
             return 0;
-    const char* stem = "disk";
-    unsigned len = 4, dir = n - 5;
-    if (named) {
-        unsigned end = dir - 1;
-        dir = end;
-        while (dir && queue[dir - 1] != '\\')
-            --dir;
-        if (dir < 3 || end - dir <= 3 || queue[dir] != 'p' || queue[dir + 1] != 'n' ||
-            queue[dir + 2] != '-')
-            return 0;
-        stem = queue + dir + 3;
-        len = end - dir - 3;
-        /* pn_disk_stem and pn_default_disk already ran before capture.
-         * Decode only the bounded directory field from that checked handoff. */
-        if (len > 24)
-            return 0;
-    }
-    if (dir + len + sizeof(".pnsc.tns") > 128)
+    unsigned end = n - 6, dir = end;
+    while (dir && queue[dir - 1] != '\\')
+        --dir;
+    if (dir < 3 || end - dir <= 3 || queue[dir] != 'p' || queue[dir + 1] != 'n' ||
+        queue[dir + 2] != '-')
+        return 0;
+    /* pn_disk_stem already checked the name before native capture. */
+    const char* stem = queue + dir + 3;
+    unsigned len = end - dir - 3;
+    if (len > 24 || dir + len + sizeof(".pnsc.tns") > 128)
         return 0;
     for (unsigned i = 0; i < dir; i++)
         out[i] = queue[i];

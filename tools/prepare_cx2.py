@@ -17,10 +17,33 @@ RAW_BLOCK = 64 * RAW_PAGE
 BLOCKS = 1024
 
 
-def model_header() -> bytes:
-    """Minimal anonymous FieldParser geometry, with no factory identity data."""
-    fields = b"\x51\x02\x00\x1d\x54\x04\x00\x00\x00\x00"
-    return b"\x50\x0f" + struct.pack(">I", len(fields)) + fields
+def model_header(*, language: str = "en", captivate: bool = False) -> bytes:
+    """Non-CAS board data for the simulator, without identity material.
+
+    Reproduce the scalar layout of the CX II family. Exclude executable
+    records, per-unit data and credentials. Boot ROM can request provisioning.
+    """
+    if len(language) != 2 or not language.isascii() or not language.isalpha():
+        raise ValueError("expected a two-letter language code")
+    fields = bytearray()
+
+    def add(tag: int, data: bytes) -> None:
+        fields.extend(struct.pack(">HB", tag | 13, len(data)))
+        fields.extend(data)
+
+    add(0x5100, struct.pack(">H", 0x1D))
+    add(0x5200, struct.pack(">H", 2))
+    add(0x5300, language.lower().encode("ascii") + b"\0")
+    add(0x5400, struct.pack(">I", int(captivate)))
+    # Reference scalar values from the CX II family. No host CX PWM values.
+    for tag, value in ((0x5600, 1), (0x5700, 125), (0x5710, 225), (0x5720, 0), (0x5730, 25)):
+        add(tag, struct.pack(">I", value))
+    return struct.pack(">HI", 0x500F, len(fields)) + fields + b"\xff\xf0"
+
+
+def model_block(*, language: str = "en", captivate: bool = False) -> bytes:
+    """Logical block zero, with erased padding and no per-page spare bytes."""
+    return model_header(language=language, captivate=captivate).ljust(BLOCK, b"\xff")
 
 
 def _field(data: bytes, pos: int, limit: int) -> tuple[int, int, int]:
@@ -46,7 +69,8 @@ def _check_model(block: bytes) -> None:
     tag, pos, end = _field(block, 0, len(block))
     if tag != 0x5000:
         raise ValueError("expected a CX II manufacturing area")
-    end = min(end, PAGE)
+    if end > PAGE:
+        raise ValueError("CX II model fields exceed page zero")
     product = hardware = False
     while pos < end:
         tag, start, pos = _field(block, pos, end)
@@ -58,9 +82,8 @@ def _check_model(block: bytes) -> None:
             if hardware or pos - start != 4:
                 raise ValueError("expected one 4-byte hardware flags field")
             hardware = True
-        if product and hardware:
-            return
-    raise ValueError("missing CX II product or hardware flags on the first page")
+    if not product or not hardware:
+        raise ValueError("missing CX II product or hardware flags on the first page")
 
 
 def read_manuf(source: Path, *, whole: bool = False) -> bytes:
@@ -91,21 +114,30 @@ def create(
     manuf: Path | None = None,
     *,
     nand: Path | None = None,
+    captivate: bool = False,
 ) -> None:
     if os.path.lexists(output):
         raise FileExistsError(output)
     if manuf and nand:
         raise ValueError("choose one manufacturing area or NAND image")
+    if captivate and (manuf or nand):
+        raise ValueError("hardware flags already provided by the manufacturing block")
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         base = Path(folder)
         flash = base / "install.img"
         source = manuf or nand
         manuf = base / "manuf.img"
-        manuf.write_bytes(read_manuf(source, whole=nand is not None) if source else model_header())
+        manuf.write_bytes(
+            read_manuf(source, whole=nand is not None)
+            if source
+            else model_block(captivate=captivate)
+        )
         boot = base / "bootloader.img"
+        loader = base / "osloader.img"
+        loader.write_bytes(package.get(loader.name, 3 * BLOCK))
         setup = base / "installer.img"
-        boot.write_bytes(package.get(boot.name, 10 * BLOCK))
-        setup.write_bytes(package.get(setup.name, 16 * BLOCK))
+        boot.write_bytes(package.get(boot.name, 4 * BLOCK))
+        setup.write_bytes(package.get(setup.name, 8 * BLOCK))
         subprocess.run(
             [
                 str(harness.resolve()),
@@ -117,6 +149,8 @@ def create(
                 str(manuf),
                 "--preload-bootloader",
                 str(boot),
+                "--preload-osloader",
+                str(loader),
                 "--preload-os",
                 str(setup),
             ],
@@ -125,7 +159,7 @@ def create(
         if flash.stat().st_size != BLOCKS * RAW_BLOCK:
             raise ValueError("unexpected flash size")
         with flash.open("rb") as src:
-            for block, part in ((0, manuf), (1, boot), (11, setup)):
+            for block, part in ((0, manuf), (1, boot), (8, loader), (11, setup)):
                 src.seek(block * RAW_BLOCK)
                 with part.open("rb") as raw:
                     while data := raw.read(PAGE):
@@ -145,16 +179,28 @@ def main() -> None:
     inputs.add_argument(
         "--nand", type=Path, help="local non-CAS CX II NAND (128/132 MiB), only block 0 is read"
     )
+    inputs.add_argument("--captivate", action="store_true", help="model a CapTIvate CX II touchpad")
     p.add_argument("--boot1", type=Path, help="local CX II ROM for an original boot")
     p.add_argument("update", type=Path)
     p.add_argument("output", type=Path)
     args = p.parse_args()
-    if args.boot1 and (not (args.manuf or args.nand) or not args.boot1.is_file()):
-        p.error("original boot requires CX II ROM and matching CX II manufacturing data")
+    if args.boot1 and not args.boot1.is_file():
+        p.error("expected a local CX II ROM")
     try:
-        create(args.harness, Package(args.update), args.output, args.manuf, nand=args.nand)
+        create(
+            args.harness,
+            Package(args.update),
+            args.output,
+            args.manuf,
+            nand=args.nand,
+            captivate=args.captivate,
+        )
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         p.error(str(exc))
+    if not args.manuf and not args.nand:
+        print(
+            "Synthetic CX II profile. No factory identity. Original ROM may request manufacturing data."
+        )
     if args.boot1:
         print(
             shlex.join(
@@ -169,8 +215,6 @@ def main() -> None:
                 ]
             )
         )
-    elif not args.manuf and not args.nand:
-        print("Model geometry only. No ROM, no factory identity, no installed OS.")
 
 
 if __name__ == "__main__":

@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
-    const char* source = PN_BASE_BYTES ? "/payload.pncz.tns" : "/disk.pages";
+    const char* source = PN_BASE_BYTES ? NULL : "/disk.pages";
     ui.force_menu = *buttons != 0;
     int slot = pn_disk_select(source, buf, &host, &ui);
     if (slot >= 0) {

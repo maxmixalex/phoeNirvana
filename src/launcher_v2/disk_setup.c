@@ -372,8 +372,6 @@ static int native_scan(const char* path, pnnest_rel31_visit visit, void* owner) 
 
 #define PREFS "boot.pnmi.tns"
 #define BACKUP "backup.pnsc.tns"
-#define DISK "disk.pnsc.tns"
-#define PAYLOAD "payload.pncz.tns"
 #define HISTORY 8u
 #define PAGE 5u
 struct pairing {
@@ -708,8 +706,6 @@ static int change_disk(struct browser* b, struct pairing* p, int* slot) {
         if (action <= 0)
             return action;
         const char* payload = mapped(&b->note, other.disk);
-        if (!payload && same(other.disk, DISK))
-            payload = PAYLOAD;
         if (payload)
             put(other.payload, payload);
         int detected = selected(b, &other);
@@ -752,16 +748,13 @@ int pn_disk_select(const char* source, uint8_t* scratch, const struct pnnest_han
         ui->can_back = 1;
         if (notice(ui, "Check boot.pnmi.tns. Choices will not be saved.") < 0)
             return -1;
-    } else if (b->note.last[0] || !b->note.generation) {
-        int legacy = !b->note.generation;
-        put(p.disk, legacy ? DISK : b->note.last);
-        put(p.payload, legacy ? PAYLOAD : mapped(&b->note, p.disk));
+    } else if (b->note.last[0]) {
+        /* Only a saved start supplies a default. A pair of sibling filenames
+         * says nothing about which system the user chose for that disk. */
+        put(p.disk, b->note.last);
+        put(p.payload, mapped(&b->note, p.disk));
         slot = selected(b, &p);
         if (slot >= 0 && available(ui->payload)) {
-            if (legacy) {
-                put(b->note.last, p.disk);
-                memcpy(b->note.pairs, &p, sizeof(p));
-            }
             if (!ui->force_menu)
                 return slot;
         } else if (slot >= 0) {

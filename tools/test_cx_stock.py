@@ -8,6 +8,7 @@ Use the same raw NAND file that backs the input snapshot.
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -21,6 +22,36 @@ FIXTURE = ROOT / "tests/model"
 GUI_PC = 0x102BF18C
 START = 0x13800000
 END = START + 0xFFF0
+
+
+def instance(value: str) -> tuple[str, str]:
+    """Return the model launcher path and one selected sibling basename."""
+    parts = value.split("/")
+    if (
+        len(parts) != 2
+        or any(not re.fullmatch(r"[a-z0-9_. -]{1,24}", s) or s.strip(" .") != s for s in parts)
+        or parts[1] == "backup"
+    ):
+        raise argparse.ArgumentTypeError("expected a folder/name pair below Documents")
+    return rf"A:\documents\{parts[0]}\launcher.tns", parts[1] + ".pnsc.tns"
+
+
+def instance_option(cli: argparse.ArgumentParser) -> None:
+    cli.add_argument(
+        "--instance",
+        type=instance,
+        default="phoe/main",
+        metavar="FOLDER/NAME",
+        help="launcher folder and virtual disk stem below Documents (default phoe/main)",
+    )
+
+
+def instance_header(pair: tuple[str, str]) -> str:
+    launcher, name = pair
+    return (
+        f"#define SELECTED_LAUNCHER {json.dumps(launcher)}\n"
+        f"#define SELECTED_NAME {json.dumps(name)}\n"
+    )
 
 
 def compile_case(directory: Path, phase: str, seed: Path | None = None) -> Path:
@@ -50,7 +81,17 @@ def compile_case(directory: Path, phase: str, seed: Path | None = None) -> Path:
             f"-I{SC}",
             f"-I{ROOT / 'src/virtual_disk'}",
             "-DPNST_REOPEN" if phase == "reopen" else "-DPNST_CUT_AFTER_COMMIT",
-            *([f"-DPNST_SEED_BYTES={seed.stat().st_size}"] if seed else []),
+            *(
+                [
+                    f"-DPNST_SEED_BYTES={seed.stat().st_size}",
+                    "-include",
+                    str(directory / "instance.h"),
+                    f"-I{ROOT / 'src/boot_storage'}",
+                    str(ROOT / "src/boot_storage/pn_cx_disk.c"),
+                ]
+                if seed
+                else []
+            ),
             FIXTURE / "cx_rel_disk.c",
             *(SC / (unit + ".c") for unit in sources),
             ROOT / "legacy/CM24/source/boot/compressed/memory.c",
@@ -181,7 +222,7 @@ def exercise(
     )
     report = struct.unpack("<64i", result.read_bytes())
     if seed and report[0] == 100 and report[4] == seed.stat().st_size:
-        print(f"copied {report[4]} bytes with stock REL")
+        print(f"copied {report[4]} bytes with stock REL, verified {report[25]} directories")
         return
     if report[0] != 100 or report[16:18] != (2, 2):
         raise RuntimeError(f"{phase} failed at step {report[0]}, stock results {report[1:16]}")
@@ -220,6 +261,7 @@ def main() -> None:
     cli.add_argument(
         "--output", type=Path, help="save the disposable NAND copy for the resident test"
     )
+    instance_option(cli)
     args = cli.parse_args()
     if args.seed and (not args.output or args.boot1):
         cli.error("seed requires --output and cannot run the journal-only cold restart")
@@ -231,6 +273,8 @@ def main() -> None:
         cli.error("--boot1 or --output requires --nand")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        if args.seed:
+            (work / "instance.h").write_text(instance_header(args.instance), encoding="ascii")
         exercise(args.harness, work, args.snapshot, "commit", args.seed)
         if not args.nand:
             return

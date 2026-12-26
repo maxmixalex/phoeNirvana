@@ -16,6 +16,6 @@ int pnnest_launcher_argument31(const char *program,const char *documents,const c
 int pnnest_launcher_capture31(struct pnnest_handoff *,uint32_t,const char *,uint32_t);
 #ifdef PN_DISK_FAMILY
 /* Re-capture the checked native authority with a private queue for this disk. */
-int pnnest_instance31(struct pnnest_handoff *,const char *,unsigned *);
+int pnnest_instance31(struct pnnest_handoff *,const char *);
 #endif
 #endif

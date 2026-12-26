@@ -219,6 +219,7 @@ static void __attribute__((noinline)) format_device_error(char *out, unsigned ca
     diagnostic_text(out, &used, capacity, "Original OS preserved.");
 }
 
+#ifndef PN_DISK_FAMILY
 static int sibling(char *out, const char *program, const char *name) {
     uint32_t len = 0, slash = 0;
     while (program[len]) {
@@ -231,6 +232,7 @@ static int sibling(char *out, const char *program, const char *name) {
         out[slash + len] = name[len]; if (!name[len]) return 1;
     }
 }
+#endif
 static int table_memory(uint32_t address, uint32_t n, uint32_t ram) {
     return pn_range(address, n, PN_RAM_BASE, ram) ||
            pn_range(address, n, PN_SRAM_WORK_BASE, PN_SRAM_WORK_BYTES);
@@ -610,7 +612,6 @@ int pn_main(int argc, char **argv) {
 #ifdef PN_DISK_FAMILY
     _Static_assert(0x310u+PN_BOOT_IDENTITY_BYTES==PN_DISK_SLOT &&
                    PN_DISK_SLOT+2==PN_LCD_BOOT_OFFSET,"capacity handoff padding");
-    if(!sibling(path,argv[0],"payload.pncz.tns")) {error="Invalid launcher path.";goto out;}
     animation.scratch=(uint32_t)scratch;
     struct pn_disk_progress ui={.draw=setup_frame,.menu=setup_menu,.owner=&animation,.ops=&animation_ops};
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
@@ -618,7 +619,7 @@ int pn_main(int argc, char **argv) {
     ui.force_menu=boot_key(keys);
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);
 select_instance:;
-    int slot=pn_disk_select(path,scratch,roots,&ui);
+    int slot=pn_disk_select(0,scratch,roots,&ui);
     if(slot<0){setup_close(&animation);pn_free(scratch);return 0;}
     if(ui.force_menu)keys=0;
     const uint8_t *volume=pn_disk_id[slot];
@@ -777,14 +778,13 @@ select_instance:;
     if (prepared) { journal_detail = (uint32_t)prepared; error = pn_resource_error(prepared); goto out; }
 #ifdef PN_LAUNCH_NEST
     /* Ordinary stock filesystem ownership still applies here. Only after
-     * payload/resource validation, ensure the one queue beside this launcher
+     * payload/resource validation, ensure the selected disk's queue
      * is inside the actual Documents root. Existing directories are read-only
      * checks; type/I/O failures stop before any handoff or guest execution. */
 #ifdef PN_DISK_FAMILY
-    unsigned named=0;
-    int nest_setup=pnnest_instance31(roots,ui.disk_name,&named);
+    int nest_setup=pnnest_instance31(roots,ui.disk_name);
     if(!nest_setup)nest_setup=pnnest_setup_capacity31(roots);
-    uint8_t token=(uint8_t)((slot+1)|named);
+    uint8_t token=(uint8_t)(slot+1);
     scratch[8192+PN_DISK_SLOT]=token;
     scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
 #else

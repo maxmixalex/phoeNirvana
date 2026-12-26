@@ -814,7 +814,8 @@ static void help() {
          "  --flash FILE         optional actual raw NAND; otherwise erased NAND\n"
          "  --cx-asic N          CX silicon word observed at 0x900a0000 (default 0x101)\n"
          "  --features N         explicit hardware feature bits (default CM 0x05, CX 0x185)\n"
-         "  --create-flash FILE  create Firebird NAND, then exit\n"
+         "  --preload-osloader FILE   CX II OS Loader for block 8\n"
+        "  --create-flash FILE  create Firebird NAND, then exit\n"
          "  --manuf FILE         manufacturing data for --create-flash\n"
          "  --preload-bootloader FILE  signed bootloader/boot2 .img container\n"
          "  --preload-os FILE    installer .img on CX II, OS .img on CX/CM\n"
@@ -869,7 +870,7 @@ static void help() {
 
 int main(int argc, char **argv) {
     const char *model = nullptr, *payload = nullptr, *boot1 = nullptr, *flash = nullptr, *trace_path = nullptr, *summary_path = nullptr;
-    const char *create_flash = nullptr, *preload[4] = {nullptr, nullptr, nullptr, nullptr};
+    const char *create_flash = nullptr, *preload[4] = {}, *osloader = nullptr;
     const char *snapshot_in = nullptr, *snapshot_out = nullptr, *save_flash = nullptr;
     const char *frame_path = nullptr;
     const char *identity_profile = nullptr;
@@ -900,6 +901,7 @@ int main(int argc, char **argv) {
         else if (arg == "--preload-bootloader") preload[1] = next();
         else if (arg == "--preload-diags") preload[2] = next();
         else if (arg == "--preload-os") preload[3] = next();
+        else if (arg == "--preload-osloader") osloader = next();
         else if (arg == "--snapshot-in") snapshot_in = next();
         else if (arg == "--snapshot-out") snapshot_out = next();
         else if (arg == "--save-flash") save_flash = next();
@@ -1034,13 +1036,16 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "Unknown model %s\n", model); return 2; }
     features = cx ? FEATURE_HWW : (cx2 ? 0 : FEATURE_CX);
     if (have_features) features = custom_features;
+    if (osloader && (!cx2 || !create_flash)) {
+        fprintf(stderr, "--preload-osloader requires CX II flash creation\n"); return 2;
+    }
     if (create_flash) {
         if ((cx || cx2) && preload[0] && have_features) {
             fprintf(stderr, "CX --manuf supplies the hardware features, omit --features\n"); return 2;
         }
         uint8_t *bytes = nullptr;
         size_t size = 0;
-        if (!flash_create_new(true, preload, product, features, ram_mib == 64, &bytes, &size)) {
+        if (!flash_create_new(true, preload, product, features, ram_mib == 64, &bytes, &size, osloader)) {
             fprintf(stderr, "Firebird NAND creation failed\n"); free(bytes); return 2;
         }
         FILE *f = fopen(create_flash, "wb");

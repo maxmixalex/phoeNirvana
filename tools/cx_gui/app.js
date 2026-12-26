@@ -59,7 +59,7 @@ function switchMode(next) {
     $("hint").textContent = info.hint;
     $("note").textContent = info.note;
     $("info").replaceChildren();
-    $("name").value = mode === "grow" ? "disk-larger" : "disk";
+    $("name").value = mode === "grow" ? "disk-larger" : "main";
     report();
     render();
 }

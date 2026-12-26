@@ -708,7 +708,7 @@ static uint8_t bootdata_cx2[] = {
     0x00, 0x00, 0x00, 0x00, // No idea
 };
 
-static bool load_file_cx2(uint8_t *nand_data, struct nand_metrics nand_metrics, uint32_t block, uint32_t offset, const char *filename)
+static bool load_file_cx2(uint8_t *nand_data, struct nand_metrics nand_metrics, uint32_t block, uint32_t blocks, const char *filename)
 {
     FILE *f = fopen_utf8(filename, "rb");
     if (!f) {
@@ -716,13 +716,16 @@ static bool load_file_cx2(uint8_t *nand_data, struct nand_metrics nand_metrics, 
         return false;
     }
 
-    size_t block_offset = block * (nand_metrics.page_size & ~0x7F) << nand_metrics.log2_pages_per_block;
-    bool ret = load_file_part(nand_data, nand_metrics, block_offset + offset, f, -1) != 0;
+    const uint32_t block_size = (nand_metrics.page_size & ~0x7Fu) << nand_metrics.log2_pages_per_block;
+    const uint32_t limit = blocks * block_size;
+    // Prevent an oversized component from spilling into the next partition.
+    const uint32_t count = load_file_part(nand_data, nand_metrics, block * block_size, f, limit);
+    bool ret = count > 0 && fgetc(f) == EOF && !ferror(f);
     fclose(f);
     return ret;
 }
 
-bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned int product, unsigned int features, bool large_sdram, uint8_t **nand_data_ptr, size_t *size) {
+bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned int product, unsigned int features, bool large_sdram, uint8_t **nand_data_ptr, size_t *size, const char *osloader) {
     assert(nand_data_ptr);
     assert(size);
 
@@ -741,7 +744,7 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
     {
         bool ret = true;
         if(preload_file[0]) // Manuf
-            ret = load_file_cx2(nand_data, nand_metrics, 0, 0, preload_file[0]);
+            ret = load_file_cx2(nand_data, nand_metrics, 0, 1, preload_file[0]);
         else
             ret = false; // Manuf is required
         if (ret && product == 0x1D0) {
@@ -751,11 +754,13 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
                 return false;
         }
         if(ret && preload_file[1]) // Bootloader
-            ret = load_file_cx2(nand_data, nand_metrics, 1, 0, preload_file[1]);
+            ret = load_file_cx2(nand_data, nand_metrics, 1, 4, preload_file[1]);
+        if(ret && osloader) // OS Loader
+            ret = load_file_cx2(nand_data, nand_metrics, 8, 3, osloader);
         if(ret && preload_file[2]) // Diags
-            ret = load_file_cx2(nand_data, nand_metrics, 29, 0, preload_file[2]);
+            ret = load_file_cx2(nand_data, nand_metrics, 29, 5, preload_file[2]);
         if(ret && preload_file[3]) // Installer
-            ret = load_file_cx2(nand_data, nand_metrics, 11, 0, preload_file[3]);
+            ret = load_file_cx2(nand_data, nand_metrics, 11, 8, preload_file[3]);
 
         if(!ret)
             return false;

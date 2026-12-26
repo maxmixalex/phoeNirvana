@@ -5,6 +5,8 @@
     "test_prepare_cx",
     "test_cx_guest",
     "test_manuf",
+    "test_cx_power",
+    "test_nand_inspect",
     "test_instances",
     "test_nand_web",
     "test_disk_family",

@@ -18,7 +18,9 @@ OPERATIONS = {
     "WRITE": 6,
     "SEEK": 7,
     "CLOSE": 8,
+    "ATTRIBUTES": 12,
     "FLUSH": 14,
+    "MKDIR": 15,
 }
 # These are ARM symbol and literal-load sites for the live 4.5.0 stock driver.
 # Do not extrapolate a code or data delta from a different OS release.

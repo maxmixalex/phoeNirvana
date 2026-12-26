@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from cx_guest.package import Package
-from prepare_cx2 import BLOCK, BLOCKS, PAGE, RAW_PAGE, create, model_header, read_manuf
+from prepare_cx2 import BLOCK, BLOCKS, PAGE, RAW_PAGE, create, model_block, model_header, read_manuf
 
 
 def logical(header: bytes) -> bytes:
@@ -18,6 +18,26 @@ class Manuf(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.source = Path(tmp.name) / "local.img"
+
+    def test_anonymous_board_descriptors(self) -> None:
+        for flag in (False, True):
+            block = model_block(language="EN", captivate=flag)
+            self.assertEqual(len(block), BLOCK)
+            self.assertIn(b"\x53\x0d\x03en\0", block)
+            self.assertIn(b"\x54\x0d\x04" + int(flag).to_bytes(4, "big"), block)
+            end = 6 + int.from_bytes(block[2:6], "big")
+            self.assertEqual(block[end : end + 2], b"\xff\xf0")
+            self.assertEqual(block[end + 2 :], b"\xff" * (BLOCK - end - 2))
+            self.source.write_bytes(block)
+            self.assertEqual(read_manuf(self.source), block)
+        with self.assertRaises(ValueError):
+            model_block(language="invalid")
+
+    def test_duplicate_product_after_hardware_is_rejected(self) -> None:
+        fields = b"\x51\x02\x00\x1d\x54\x04\0\0\0\0\x51\x02\x00\x1c"
+        self.source.write_bytes(logical(b"\x50\x0e" + len(fields).to_bytes(2, "big") + fields))
+        with self.assertRaisesRegex(ValueError, "product"):
+            read_manuf(self.source)
 
     def test_page_layouts_and_full_images(self) -> None:
         block = logical(model_header())

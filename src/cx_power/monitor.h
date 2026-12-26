@@ -23,6 +23,14 @@ struct cx_effect {
     uint32_t notify;
 };
 
+/* Rechargeable pack, converted ADC readings and the late-board path. */
+static inline int cx_late_pack(const struct cx_power* p) {
+    return (p->features & 0x85u) == 0x85u && p->mode <= 7;
+}
+static inline unsigned cx_uses_held_pack(const struct cx_power* p) {
+    return p->mode >= 2 && p->mode <= 6;
+}
+
 /* Only use on the stock OS, before the original memory is repurposed. */
 int cx_read_levels(uint32_t signature, struct cx_levels* levels);
 

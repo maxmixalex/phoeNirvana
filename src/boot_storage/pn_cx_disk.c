@@ -8,8 +8,8 @@ static uint32_t word(const uint8_t* p) {
 static int dot(const char* p, unsigned n) {
     return n == 0 || (p[0] == '.' && (n == 1 || (n == 2 && p[1] == '.')));
 }
-static int beside(char out[128], const char* launcher, const char* name) {
-    if (launcher[0] != 'A' || launcher[1] != ':' || launcher[2] != '\\')
+int pn_cx_disk_paths(char out[128], char* queue, const char* launcher, const char* name) {
+    if (!out || !launcher || launcher[0] != 'A' || launcher[1] != ':' || launcher[2] != '\\')
         return 0;
     unsigned dir = 3, i = 3;
     for (; i < 256 && launcher[i]; i++) {
@@ -33,6 +33,18 @@ static int beside(char out[128], const char* launcher, const char* name) {
         out[dir + i] = name[i];
     for (i = dir + size; i < 128; i++)
         out[i] = 0;
+    if (queue) {
+        /* The queue and disk suffixes have equal length, including NUL. */
+        _Static_assert(3 + sizeof("\\nest\\") == sizeof(".pnsc.tns"), "instance path size");
+        for (i = 0; i < dir; ++i)
+            queue[i] = launcher[i];
+        for (i = 0; i < 3; ++i)
+            queue[dir + i] = "pn-"[i];
+        for (i = 0; i < stem; ++i)
+            queue[dir + 3 + i] = name[i];
+        for (i = 0; i < sizeof("\\nest\\"); ++i)
+            queue[dir + 3 + stem + i] = "\\nest\\"[i];
+    }
     return 1;
 }
 
@@ -56,7 +68,7 @@ int pn_cx_bind_named_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_bin
         word(selected + 20) != 22528 + 2048 * n || word(selected + 24) != 1 || word(selected + 28))
         return -2;
     char dest[128];
-    if (!beside(dest, launcher, name))
+    if (!pn_cx_disk_paths(dest, 0, launcher, name))
         return -3;
     for (unsigned i = 0; i < 16; i++)
         pages[at + i] = selected[i];
@@ -67,9 +79,4 @@ int pn_cx_bind_named_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_bin
     for (unsigned i = 0; i < sizeof(dest); i++)
         pages[path + i] = (uint8_t)dest[i];
     return 0;
-}
-
-int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
-                    const uint8_t selected[32], const char* launcher) {
-    return pn_cx_bind_named_disk(pages, bytes, layout, selected, launcher, "disk.pnsc.tns");
 }

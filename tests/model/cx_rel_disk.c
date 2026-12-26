@@ -19,7 +19,38 @@
     } while (0)
 #if defined(PNST_SEED_BYTES)
 #define IMAGE ((const uint8_t*)0x12500000)
-static const char path[] = "A:\\documents\\disk.pnsc.tns";
+#include "pn_cx_disk.h"
+#include "pn_instance.h"
+static int32_t setup(char path[128]) {
+    char queue[128], decoded[128];
+    if (!pn_cx_disk_paths(path, queue, SELECTED_LAUNCHER, SELECTED_NAME) ||
+        !pn_instance_path(decoded, queue))
+        return -1;
+    for (unsigned i = 0; path[i] || decoded[i]; ++i)
+        if (path[i] != decoded[i])
+            return -2;
+    /* This fixture owns only components below the mounted Documents root. */
+    typedef int32_t (*attr_fn)(uint8_t*, const char*);
+    attr_fn attributes = (attr_fn)PN_STOCK31_ATTRIBUTES;
+    REPORT[25] = 0;
+    for (unsigned i = sizeof("A:\\documents\\") - 1; queue[i]; i++) {
+        if (queue[i] != '\\')
+            continue;
+        queue[i] = 0;
+        uint8_t attr = 0;
+        int32_t rc = attributes(&attr, queue);
+        if (rc == -3024) {
+            rc = ((int32_t (*)(const char*))PN_STOCK31_MKDIR)(queue);
+            if (!rc)
+                rc = attributes(&attr, queue);
+        }
+        if (rc || (attr & 0x1eu) != 0x10u)
+            return rc ? rc : -3;
+        ++REPORT[25];
+        queue[i] = '\\';
+    }
+    return REPORT[25] == 3 ? 0 : -4;
+}
 #else
 #define COUNT 5
 #define BYTES (PNST_DATA_OFFSET + COUNT * PNST_SECTOR_BYTES)
@@ -109,6 +140,8 @@ __attribute__((section(".entry"))) void start(void) {
     int32_t fd;
 #ifndef PNST_REOPEN
 #ifdef PNST_SEED_BYTES
+    char path[128];
+    STEP(1, setup(path));
     uint32_t length = PNST_SEED_BYTES;
 #else
     uint32_t length = 0;

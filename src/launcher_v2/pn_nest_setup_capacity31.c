@@ -122,14 +122,12 @@ int pnnest_disk_space31(const struct pnnest_handoff *r,uint32_t bytes) {
 }
 
 #include "../boot_storage/pn_instance.h"
-int pnnest_instance31(struct pnnest_handoff *r,const char *name,unsigned *flag) {
+int pnnest_instance31(struct pnnest_handoff *r,const char *name) {
     unsigned stem=pn_disk_stem(name);
     if(!stem||!pnnest_handoff_valid(r,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u)||r->reserved!=1)
         return -6101;
-    *flag=pn_default_disk(name,stem)?0:PN_NAMED_VOLUME;
     unsigned base=length(r->launcher_queue)-5;
     if(base+stem+sizeof(".pnsc.tns")>128)return -6101;
-    if(!*flag)return 0;
     struct namespace_identity mount;
     if(identity(r,&mount))return -6102;
     char path[160];
@@ -158,7 +156,7 @@ int pnnest_instance31(struct pnnest_handoff *r,const char *name,unsigned *flag) 
     rc=pnnest_launcher_capture31(r,PNNEST_BOOT_CONTEXT_BYTES,path,0x102dc6b0u);
     if(rc||!same(r,&mount))return -6102;
     char checked[128];
-    if(!pn_instance_path(checked,r->launcher_queue,*flag))return -6101;
+    if(!pn_instance_path(checked,r->launcher_queue))return -6101;
     for(unsigned i=0;i<stem+sizeof(".pnsc.tns");i++)
         if(pn_ascii_fold((uint8_t)checked[base+i])!=pn_ascii_fold((uint8_t)name[i]))return -6101;
     return 0;

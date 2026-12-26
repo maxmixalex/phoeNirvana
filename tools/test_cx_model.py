@@ -99,7 +99,35 @@ def exercise(harness: Path, work: Path) -> None:
     (work / "cx2.reset").write_bytes(
         struct.pack("<4I", 0xE59F0004, 0xE5901000, 0xEAFFFFFE, 0x900A0000)
     )
-    run("--create-flash", "cx2.img", "--manuf", "cx2.dat", model="cx2")
+    loader = work / "loader.test"
+    loader.write_bytes(b"test loader" + bytes(2048) + b"end")
+    run(
+        "--create-flash",
+        "cx2.img",
+        "--manuf",
+        "cx2.dat",
+        "--preload-osloader",
+        loader.name,
+        model="cx2",
+    )
+    with (work / "cx2.img").open("rb") as stream:
+        stream.seek(8 * 64 * 2112)
+        if stream.read(2048) != loader.read_bytes()[:2048]:
+            raise ValueError("wrong CX II OS Loader partition")
+        stream.seek(64, 1)
+        if stream.read(14) != loader.read_bytes()[2048:]:
+            raise ValueError("CX II OS Loader crosses spare area")
+    loader.write_bytes(bytes(3 * 64 * 2048 + 1))
+    run(
+        "--create-flash",
+        "oversize.img",
+        "--manuf",
+        "cx2.dat",
+        "--preload-osloader",
+        loader.name,
+        model="cx2",
+        expect=2,
+    )
     run(
         "--boot1",
         "cx2.reset",

@@ -1,6 +1,6 @@
 # Historical qualification records
 
-These entries record their own revisions. See [W32](development/W32.md) for current results.
+These entries record their own revisions. See [W33](development/W33.md) for current results.
 
 ## R10 source continuation — 2026-12-13
 

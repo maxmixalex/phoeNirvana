@@ -9,9 +9,6 @@
 static int valid(int32_t mv) {
     return mv >= 0 && mv <= INT32_MAX / 9;
 }
-static int late(uint32_t features) {
-    return (features & 0x85u) == 0x85u;
-}
 int cx_adc_reduce(const int32_t samples[10], int32_t* raw) {
     if (!samples || !raw)
         return CX_MISSING;
@@ -80,13 +77,13 @@ int cx_reference(const struct cx_calibration* c, int32_t first_sys_raw, int32_t 
 int cx_sample_mv(const struct cx_power* p, const struct cx_raw* r, struct cx_sample* out) {
     if (!p || !r || !out)
         return CX_MISSING;
-    if (!late(p->features) || p->mode > 7)
+    if (!cx_late_pack(p))
         return CX_UNSUPPORTED;
     int32_t a = 0, b = 0, sys, pack;
     if (cx_adc_voltage(&p->adc, 1, r->adc1, &b) || cx_adc_voltage(&p->adc, 4, r->adc4, &a) ||
         cx_adc_voltage(&p->adc, 2, r->adc2, &sys))
         return CX_MISSING;
-    if (p->mode >= 2 && p->mode <= 6) {
+    if (cx_uses_held_pack(p)) {
         pack = p->battery.held_mv;
         if (!valid(pack))
             return CX_MISSING;
@@ -158,7 +155,7 @@ int cx_update(struct cx_power* p, const struct cx_levels* levels, const struct c
               const struct cx_sample* second, const struct cx_aux* aux, struct cx_effect* effect) {
     if (!p || !levels || !first || !second || !effect || !usable(first) || !usable(second))
         return CX_MISSING;
-    if (!late(p->features))
+    if (!cx_late_pack(p))
         return CX_UNSUPPORTED;
     if (differs(first->a, second->a) || differs(first->b, second->b) ||
         differs(first->system, second->system))

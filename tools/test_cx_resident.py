@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from build_cx_resident import ARM, CODE, DEVICE, PAGE, ROOT, SHARED, identity
-from test_cx_stock import updated_image
+from test_cx_stock import instance_header, instance_option, updated_image
 
 FIXTURE = ROOT / "tests/model"
 PACKED = 0x12000000
@@ -98,6 +98,7 @@ def exercise(
     flash: Path,
     expected: bytes,
     cut: bool,
+    target: str,
     extract_bytes: int = 0,
 ) -> None:
     env = os.environ.copy()
@@ -164,6 +165,11 @@ def exercise(
     offsets = {row["va"]: row["offset"] for row in meta["pages"]}
     final = (work / "end.bin").read_bytes()
 
+    path = meta["symbols"]["pnr_disk_path"]
+    start = offsets[path & -PAGE] + (path & 4095)
+    if final[start : start + 128] != target.encode().ljust(128, b"\0"):
+        raise RuntimeError("the resident opened an unexpected disk path")
+
     def stats(name: str, n: int) -> tuple[int, ...]:
         addr = meta["symbols"][name]
         offset = offsets[addr & -PAGE] + (addr & 4095)
@@ -204,6 +210,7 @@ def main() -> None:
     cli.add_argument(
         "--extract", type=Path, help="read and compare all logical sectors of a fresh factory disk"
     )
+    instance_option(cli)
     a = cli.parse_args()
     cap = a.capsule
     meta = json.loads((cap / "capsule.json").read_bytes())
@@ -226,10 +233,14 @@ def main() -> None:
         expected = bytes(((i * 73 + 31) ^ (i >> 9) ^ (i >> 4)) & 0xFF for i in range(8192))
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        target = meta["native_path"]
         if a.disk:
+            launcher, name = a.instance
+            target = launcher.rpartition("\\")[0] + "\\" + name
             selected = uuid + struct.pack("<4I", sectors, 22528 + 2048 * sectors, 1, 0)
             (work / "selection.h").write_text(
-                "static const unsigned char selected_disk[32]={"
+                instance_header(a.instance)
+                + "static const unsigned char selected_disk[32]={"
                 + ",".join(map(str, selected))
                 + "};\n"
             )
@@ -237,7 +248,14 @@ def main() -> None:
         tables = make_mmu(meta["pages"], (cap / "pages.bin").stat().st_size, bool(a.extract))
         (work / "tables.bin").write_bytes(tables)
         exercise(
-            a.harness, cap, work, a.flash, expected, a.reopen, sectors * 2048 if a.extract else 0
+            a.harness,
+            cap,
+            work,
+            a.flash,
+            expected,
+            a.reopen,
+            target,
+            sectors * 2048 if a.extract else 0,
         )
         if a.extract:
             got = (work / "payload").read_bytes()
@@ -251,7 +269,8 @@ def main() -> None:
             print(f"matched all {sectors} sectors, {len(got)} bytes")
         if a.reopen:
             changed = bytes(v ^ 0x63 for v in expected)
-            exercise(a.harness, cap, work, updated_image(work, a.flash), changed, False)
+            exercise(a.harness, cap, work, updated_image(work, a.flash), changed, False, target)
+        print(f"resident path {target}")
 
 
 if __name__ == "__main__":

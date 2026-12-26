@@ -1,18 +1,20 @@
-# phoeNirvana W32 for CM-C CAS
+# phoeNirvana W33 for CM-C CAS
 
 Use the CM package on a CM-C CAS running 3.1.0.392 with Ndless. The guest is CX II CAS 6.4.0.74. Keep this package off first-generation CX devices.
 
 ## Install or update
 
-Back up the existing folder to your computer. In the original OS, transfer launcher.tns and payload.pncz.tns together to the same folder. Keep disk.pnsc.tns, nest and ndless. Disconnect USB and open launcher. An existing default disk starts directly. If the menu appears unexpectedly, choose Select disk before creating anything.
+Back up the whole folder on the original OS. Replace launcher.tns and payload.pncz.tns together. Keep your disk files and preferences. Disconnect USB and open launcher. If you have no saved start, use Select disk to choose a disk, then choose its payload and Start system. This also applies to a disk called disk.pnsc.tns.
 
 For a new install, create a phoeNirvana folder under My Documents and transfer the same two files. Choose Create disk, type a name such as main (up to 24 letters, digits or hyphens), press [Enter] and select the full payload. Choose 16, 32, 48, 64 or 80 MiB. Press [Tab] to select Create and confirm with [Enter]. The menu returns. Select Start system. Try saving and reopening a document. To return to the original OS, press [5] → [9] → [Enter] at Home.
 
 ## Switching disks
 
-Hold [EE] while opening launcher. Use [Tab] to move, [Enter] to confirm, [Esc] to go back and [On] to exit. Select disk and Select payload change the pending choice. Start system makes it the default. Creation alone preserves the previous default. The file boot.pnmi.tns caches eight associations. Moving it aside resets preferences. The original disk and payload filenames still work without it.
+Hold [EE] while opening launcher. Use [Tab] to move, [Enter] to confirm, [Esc] to go back and [On] to exit. Select disk and Select payload change the pending choice. Start system makes it the default. Creation alone preserves the previous default. The file boot.pnmi.tns caches eight associations. Moving it aside resets preferences.
 
-The W29 CM payload can be kept as w29.pncz.tns alongside W32. Both run the same guest OS. Prefer W32 when two equal-sized disks use Nest. For disk.pnsc.tns use nest/ and ndless/ beside launcher. For main.pnsc.tns use pn-main/nest/ and pn-main/ndless/. The welcome screen shows the original example. Guest Nest still uses phoeNirvana/nest. Place the guest r2023 ndless_resources.tns in the corresponding original-side ndless folder. Leave the original system's own Ndless installed.
+W33 accepts W32 and W33 payloads for the same 6.4.0.74 CAS release. Update older payloads using the included file. All disks have their own folders beside launcher. For main.pnsc.tns use pn-main/nest/ and pn-main/ndless/. The guest folder stays phoeNirvana/nest. Place the guest r2023 ndless_resources.tns in that disk’s original-side ndless folder.
+
+For disk.pnsc.tns the corresponding folder is pn-disk. Complete pending transfers before updating. Move your own files from the previous shared folders to the corresponding new folders. The launcher leaves old folders alone. Keep the original system’s own Ndless installed.
 
 ## Maintenance
 

@@ -104,3 +104,9 @@ against a migrated cache.
 ```sh
 python3 tools/nand/web/test_browser.py
 ```
+
+## Inspect a complete capture offline
+
+Run `python3 tools/nand/inspect_raw.py backup.suspect.raw backup.json` from the repository root using the matching report filename. A complete first-generation CX image is 65,536 physical pages of 2,112 bytes. The inspector only reads the files. With a local dump of post-mount stock CX 4.5 model RAM, append `--stock-ram ram.bin` to compare live replacement pairs.
+
+Compare warning pages with the marked blocks, both bad-block table copies and any unstable reads. The reported page and block numbers start at zero. A page with an empty spare area may lack stored error correction data. Keep these pages separate from stored-code mismatches. Never drop a marked block or splice in its replacement. This report does not establish a consistent point-in-time filesystem snapshot.
