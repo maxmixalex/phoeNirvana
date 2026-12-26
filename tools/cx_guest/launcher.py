@@ -1,4 +1,4 @@
-"""Build a first-generation CX Zehn launcher paired with a private flat guest."""
+"""Link a single position-independent launcher with the two original-OS ABIs."""
 
 import argparse
 import json
@@ -12,7 +12,10 @@ from pathlib import Path
 from build_cx_close import symbols
 from build_cx_gate import SHARED
 from cx_live_bindings import headers
-from test_cx_stock import ROOT, instance_option
+from si34_launcher_handoff.disk_family import pack_unified
+from test_cx_stock import ROOT
+
+from cx_guest.blocks import pack
 
 PROJECT = Path(__file__).resolve().parents[2]
 CM = ROOT / "legacy/CM24/source/boot"
@@ -47,7 +50,8 @@ def build(
     live: Path,
     guest: Path,
     out: Path,
-    instance: tuple[str, str],
+    cm: Path,
+    pages: Path,
     *,
     model: bool = False,
 ) -> None:
@@ -55,9 +59,15 @@ def build(
         raise ValueError("expected a 23 MiB staged guest")
     out.mkdir(mode=0o700)
     cap = gate / "cap"
-    abi, expect = headers(live.read_bytes())
-    (out / "live.h").write_text(abi)
-    (out / "expected_stock_code.h").write_text(expect)
+    # A private relink kit keeps just the two generated bindings, so a
+    # reproducible launcher build need not redistribute a host RAM snapshot.
+    if live.is_dir():
+        for name in ("live.h", "expected_stock_code.h"):
+            (out / name).write_bytes((live / name).read_bytes())
+    else:
+        services, expect = headers(live.read_bytes())
+        (out / "live.h").write_text(services)
+        (out / "expected_stock_code.h").write_text(expect)
     (out / "pn_stage_build.h").touch()
     sectors = int(json.loads((cap / "capsule.json").read_bytes())["storage_identity"]["sectors"])
     flags = [
@@ -91,7 +101,9 @@ def build(
         elf = out / f"{name}.elf"
         binary = out / f"{name}.bin"
         subprocess.run(
-            [*flags, f"-Wl,-T,{script},--gc-sections", *inputs, "-o", elf], cwd=out, check=True
+            [*flags, f"-Wl,-T,{script},--gc-sections", *inputs, "-o", elf],
+            cwd=out,
+            check=True,
         )
         subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
         return binary.read_bytes()
@@ -109,109 +121,220 @@ def build(
     if not 0 < size <= 0xD000 or size % 4:
         raise ValueError("invalid SRAM stage size")
     image = guest.read_bytes()
-    disk, config = capacity_offsets(gate, image, sectors)
+    disk, gate_count = capacity_offsets(gate, image, sectors)
     crc = zlib.crc32(image)
     (out / "transfer.h").write_text(
         f"#define SRAM_BYTES {size}u\n#define GATE_SECTORS {sectors}u\n"
-        f"#define DISK_COUNT_AT {disk:#x}u\n#define GATE_COUNT_AT {config:#x}u\n"
-        f"#define VOLUME_NAME {json.dumps(instance[1])}\n#define PAYLOAD_CRC {crc:#x}u\n"
+        f"#define DISK_COUNT_AT {disk:#x}u\n#define GATE_COUNT_AT {gate_count:#x}u\n"
+        f"#define PAYLOAD_CRC {crc:#x}u\n"
     )
     (out / "blob.S").write_text(
         '.section .rodata.pn_sram_blob,"a",%progbits\n.balign 8\n.global pn_sram_blob\n'
         '.hidden pn_sram_blob\npn_sram_blob:\n.incbin "sram.bin"\n.section .note.GNU-stack,"",%progbits\n'
     )
-    subprocess.run(
-        [
-            *flags,
-            "-fpie",
-            "-include",
-            SRC / "cx64_boot/pn_cx64_decode.h",
-            "-c",
-            CM / "src/quiesce.c",
-            "-o",
-            out / "quiesce.o",
-        ],
-        check=True,
-    )
-    subprocess.run(
-        [
-            *flags,
-            "-fpie",
-            f"-I{SRC}/boot_storage",
-            "-c",
-            SRC / "launcher_v2/cx_stage.c",
-            "-o",
-            out / "cx_stage.o",
-        ],
-        check=True,
-    )
-    common: list[str | Path] = [
+    pack(guest, out / "cx.blocks")
+    pack_unified(cm / "payload.pncz.tns", out / "cx.blocks", pages, out)
+    compiler = [
+        *flags,
         "-fpie",
-        "-Wl,--emit-relocs",
-        f"-I{cap}",
+        "-fno-stack-protector",
+        "-fno-asynchronous-unwind-tables",
+        "-fstack-usage",
+        "-DPN_DISK_FAMILY",
+        "-DPN_UNIFIED",
+        f"-I{CM}/compressed/vendor/7zip",
+        f"-I{CM.parent}/runtime",
         *(
             f"-I{SRC}/{item}"
             for item in (
-                "launcher_v2",
+                "launcher",
                 "boot_storage",
                 "stock_container",
+                "nest",
+                "power",
                 "resident",
                 "si3_runtime",
                 "virtual_disk",
                 "cx_power",
             )
         ),
+    ]
+    common_flags = [arg for arg in compiler if arg not in ("-DPN_CX64_LCD", f"-I{out}")]
+    # Headers for the two native ABIs intentionally share filenames. The
+    # expected CM OS words and stage IDs must come from its own input.
+    common_flags += [
+        f"-I{cm}",
+        f"-I{out}",
+        "-DZ7_SFX",
+        "-DPN_STAGE_ENABLED",
+        "-DPN_GUEST_CAS=1u",
+        "-DPN_LAUNCH_NATIVE",
+        "-DPN_LAUNCH_ANIMATION",
+        "-DPN_PAIRED_DECODE",
+        "-DPN_LAUNCH_NEST",
+        '-DPN_BOOT_FONT_HEADER="pn_boot_font.private.h"',
+        "-DPN_LAUNCH_BROWSER",
+        "-DPN_LAUNCH_CUSTODY",
+        "-DPN_LAUNCH_CM31_SERVICE",
+        "-DPN_LAUNCH_CM_CRITICAL",
+        "-DPN_LAUNCH_CM_WELCOME",
+        "-DPNL_CONTAINER_SECTORS=8192u",
+        "-DPN_CAPACITY_BIND=1",
+        "-DPN_COMPRESSED_FAST_CRC",
+    ]
+    # disk_family.h is common, and is needed before the historical CM one.
+    config = out / "config"
+    config.mkdir()
+    (config / "disk_family.h").write_bytes((out / "disk_family.h").read_bytes())
+    common_flags.insert(1, f"-I{config}")
+
+    def obj(source: Path, opts: list[str], prefix: str, *extra: str, cwd: Path = out) -> Path:
+        output = out / (prefix + source.name + ".o")
+        subprocess.run([*opts, *extra, "-c", source, "-o", output], cwd=cwd, check=True)
+        return output
+
+    abi = [
+        *compiler,
+        f"-I{cap}",
         "-include",
-        out / "live.h",
+        str(out / "live.h"),
         "-include",
-        cap / "selected.h",
-        out / "quiesce.o",
-        out / "blob.S",
-        CM / "src/start.S",
+        str(cap / "selected.h"),
+    ]
+    profile = [
+        APP / "pn_live_vfs.c",
+        APP / "pn_nest_setup_capacity31.c",
+        SRC / "nest/pn_nest_handoff.c",
+        SRC / "nest/pn_nest_setup31.c",
+        SRC / "nest/pn_nest_rel31_scan.c",
         CM / "src/compressed_enter.S",
         CM / "src/sram_prepare.c",
-        CM / "compressed/crc32.c",
-        CM / "compressed/memory.c",
-        APP / "pn_cx_launcher.c",
-        APP / "pn_cx_notes.S",
-        out / "cx_stage.o",
-        SRC / "launcher_v2/pn_cx_record.c",
-        SRC / "launcher_v2/pn_cx_storage.c",
-        SRC / "launcher_v2/pn_live_vfs.c",
-        SRC / "boot_storage/pn_cx_disk.c",
-        SRC / "stock_container/stock31_selected.c",
-        SRC / "stock_container/pnsc_transaction.c",
-        SRC / "cx_power/stock.c",
-        SRC / "cx_power/cx_capture_adc.c",
     ]
-    body = link("launcher", CM / "loader.ld", *common, SRC / "cx_check/stage.S", "-lgcc")
+    cx = [
+        obj(source, abi, "cx-")
+        for source in [
+            *profile,
+            APP / "pn_cx_launcher.c",
+            APP / "pn_cx_storage.c",
+            APP / "pn_cx_record.c",
+            APP / "pn_cx_notes.S",
+            APP / "pn_cx_nest.c",
+            SRC / "nest/pn_nest_retained.c",
+            SRC / "boot_storage/pn_cx_disk.c",
+            SRC / "stock_container/stock31_selected.c",
+            SRC / "cx_power/stock.c",
+            SRC / "cx_power/cx_capture_adc.c",
+            out / "blob.S",
+        ]
+    ]
+    cx.append(
+        obj(
+            CM / "src/quiesce.c",
+            compiler,
+            "cx-",
+            "-include",
+            str(SRC / "cx64_boot/pn_cx64_decode.h"),
+        )
+    )
+    cx.append(obj(APP / "cx_stage.c", compiler, "cx-"))
+    # Only ABI-sensitive symbols are private to this partial link. All disk
+    # management, CRC, memory functions, menu and screen rendering link once.
+    arm = "arm-none-eabi-"
+    native = out / "native.o"
+    subprocess.run([arm + "ld", "-r", "-o", native, *cx], check=True)
+    defined = subprocess.check_output([arm + "nm", "-g", "--defined-only", native], text=True)
+    shared = {"pn_cx_host", "pn_cx_launch", "pn_cx_roots", "pn_cx_status"}
+    rename = out / "profile.syms"
+    rename.write_text(
+        "".join(
+            f"{name} cx_{name}\n"
+            for line in defined.splitlines()
+            if (name := line.split()[-1]) not in shared
+        )
+    )
+    subprocess.run([arm + "objcopy", "--redefine-syms", rename, native], check=True)
+    objects = [
+        obj(source, common_flags, "boot-")
+        for source in [
+            CM / "src/start.S",
+            *profile,
+            CM / "src/validate.c",
+            CM / "src/quiesce.c",
+            CM / "src/stage_record.c",
+            CM / "src/runtime_binding.c",
+            CM / "src/platform_identity.c",
+            SRC / "launcher/pn_launcher_preflight.c",
+            SRC / "launcher/read_only_syscalls.S",
+            APP / "resident_loader.c",
+            APP / "live_enter.c",
+            APP / "container_validate.c",
+            SRC / "boot_display/pn_boot_animation.c",
+            SRC / "boot_display/pn_launcher_animation.c",
+            SRC / "stock_container/pnsc_transaction.c",
+            CM / "compressed/crc32.c",
+            CM / "compressed/memory.c",
+            SRC / "boot_hash/pn_sha256_armv5.c",
+            SRC / "nest/pn_nest_capacity.c",
+            SRC / "power/cm31_service_handoff.c",
+            SRC / "power/cm31_launcher_capture.c",
+            APP / "disk_setup.c",
+            APP / "disk_grow.c",
+            APP / "disk_ui.c",
+            APP / "pn_block.c",
+            SRC / "nest/pn_nest_maintenance.c",
+        ]
+    ]
+    objects.append(
+        obj(
+            CM / "compressed/vendor/openssl/sha256-armv4.S",
+            common_flags,
+            "boot-",
+            "-D__ARM_MAX_ARCH__=5",
+            "-D__ARM_ARCH__=5",
+        )
+    )
+    objects.append(obj(cm / "sram_blob.S", common_flags, "boot-", cwd=cm))
+    body = link(
+        "launcher",
+        CM / "loader.ld",
+        "-Wl,--emit-relocs",
+        *objects,
+        native,
+        SRC / "cx_check/stage.S",
+        "-lgcc",
+    )
     subprocess.run([sys.executable, CM / "tools/check_pic.py", out / "launcher.elf"], check=True)
-    n = 36 + len(body)
-    header = struct.pack("<4s8I", b"Zehn", 1, n, 0, 1, 0, n, 0, 12 | (1 << 8))
+    # Old Ndless enters at file+4. Current Ndless scans PRG for an embedded
+    # Zehn header, which declares direct column-LCD support. Both begin at
+    # the very same _start. No second program, file extraction or installer.
+    size = 36 + len(body)
+    header = struct.pack(
+        "<4sI4s8I",
+        b"PRG",
+        0xEA000008,
+        b"Zehn",
+        1,
+        size,
+        0,
+        1,
+        0,
+        size,
+        0,
+        12 | (1 << 8),
+    )
     (out / "launcher.tns").write_bytes(header + body)
     if model:
-        direct = link(
-            "desktop", CM / "loader.ld", *common, PROJECT / "tests/model/cx_desktop_api.S", "-lgcc"
-        )
-        if len(body) != len(direct):
-            raise RuntimeError("API adapters do not have matching sizes")
-        symbols = subprocess.check_output(["arm-none-eabi-nm", out / "launcher.elf"], text=True)
-        start = next(
-            int(row.split()[0], 16) for row in symbols.splitlines() if row.endswith(" T open_file")
-        )
-        if body[:start] != direct[:start] or body[start + 144 :] != direct[start + 144 :]:
-            raise RuntimeError("launcher differs outside model API stubs")
+        from cx_guest.model_api import instrument
+
+        instrument(out, body)
 
 
 def main() -> None:
     os.umask(0o077)
     cli = argparse.ArgumentParser(description=__doc__)
-    for arg in ("gate", "live", "guest", "out"):
+    for arg in ("gate", "live", "guest", "out", "cm", "pages"):
         cli.add_argument(arg, type=lambda x: Path(x).resolve())
-    cli.add_argument(
-        "--model", action="store_true", help="also link a test-only stock desktop API adapter"
-    )
-    instance_option(cli)
+    cli.add_argument("--model", action="store_true")
     build(**vars(cli.parse_args()))
 
 

@@ -8,7 +8,7 @@
 #include "pn_stage_record.h"
 #include "pn_stage_build.h"
 #include "pn_legacy_lcd_context.h"
-#include "pn_platform_identity.h"
+#include "pn_identity_read.h"
 #include "pn_resource_prepare.h"
 #include "vendor/7zip/Sha256.h"
 #include "expected_image.h"
@@ -437,16 +437,8 @@ static uint32_t digest(const void *data, uint32_t bytes, uint8_t out[32]
 static int manufacturing(const struct host *h, uint8_t *scratch,
                          struct pn_legacy_lcd_boot *display,
                          struct pn_platform_identity *identity) {
-    typedef void (*read_fn)(void *, int, int, int, int, void *);
-    uint8_t *second = scratch + 4096;
-    for (unsigned n = 0; n < 4096; ++n) { scratch[n] = 0xa5; second[n] = 0x5a; }
-    ((read_fn)h->read_nand)(scratch, 4096, 0, 0, 0, 0);
-    ((read_fn)h->read_nand)(second, 4096, 0, 0, 0, 0);
-    if (!pn_platform_identity_capture(identity,scratch,second,
-        *(const volatile uint32_t *)0x900a0000u,
-        *(const volatile uint32_t *)0x10000020u,
-        PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1) ||
-        identity->original_OS_signature != h->signature) return 0;
+    if (!pn_identity_read(identity,scratch,h->signature,h->read_nand,
+                          PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1)) return 0;
     /* These fields are taken from the same two matching manufacturer reads.
      * Resource preparation later reuses only the first 4096 scratch bytes. */
     copy(&display->width, scratch + 0x824, 8);
@@ -505,6 +497,15 @@ static int capture_display(struct pn_legacy_lcd_boot *display, uint32_t ram) {
 
 #ifdef PN_LAUNCH_ANIMATION
 #include "boot_animation.inc"
+static void setup_animation(struct pnla_host *animation,struct pnla_ops *ops,uint32_t ram,uint32_t stack_top){
+    /* Individual PIC function references: a constant pointer-table initializer
+     * would create absolute .data relocations in this nonrelocating PRG. */
+    ops->lock=animation_lock;ops->unlock=animation_unlock;
+    ops->ticks=animation_ticks;ops->capture=animation_capture;
+    ops->prepare=animation_prepare;ops->publish=animation_publish;
+    animation->ram=ram;
+    animation->stack_top=stack_top;
+}
 #ifdef PN_DISK_FAMILY
 #include "disk_ui.h"
 static void setup_close(struct pnla_host *a){
@@ -558,6 +559,36 @@ static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done
     pn_disk_bar(&a->state,phase,done,ui->mib,ui->growing);
 }
 #endif
+static void start_image(struct pnla_host *a,const struct pnla_ops *ops,uint8_t *payload,uint32_t bytes){
+    a->payload=(uint32_t)payload;a->payload_bytes=bytes;
+    /* Optional screen rollback memory is requested only after the large
+     * compressed allocation succeeded. Failure never rejects the boot. */
+#ifdef PN_DISK_FAMILY
+    if(a->backup) setup_resume(a);
+    else
+#endif
+    {
+    a->backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
+    if (a->backup && !pnla_begin(&a->state,ops,a,
+                                      a->backup,PNBA_WIDTH*PNBA_HEIGHT)) {
+        pn_free(a->backup);a->backup=0;
+    }
+    }
+    pnla_progress(&a->state,PNLA_PREPARE,1,1);
+}
+#ifdef PN_UNIFIED
+#include "pn_unified.h"
+void pn_image_begin(struct pn_disk_progress *ui,uint8_t *payload,uint32_t bytes){
+    struct pnla_host *a=ui->owner;
+    start_image(a,ui->ops,payload,bytes);
+    if(!ui->force_menu)pn_boot_hint(&a->state,1);
+}
+void pn_image_progress(struct pn_disk_progress *ui,unsigned done,unsigned total){
+    struct pnla_host *a=ui->owner;
+    pnla_progress(&a->state,PNLA_PAYLOAD_READ,done,total);
+    if(done==total&&!ui->force_menu)pn_boot_hint(&a->state,0);
+}
+#endif
 #endif
 
 int pn_main(int argc, char **argv) {
@@ -566,39 +597,46 @@ int pn_main(int argc, char **argv) {
     /* Ndless 3.1's syscall dispatcher requires the caller's SVC stack. */
     if ((cpsr & 31) != 0x13 || argc != 1 || !argv || !argv[0]) return 1;
     uint32_t signature = *(const volatile uint32_t *)0x10000020u;
+    int cx=0;
+#ifdef PN_UNIFIED
+    cx=pn_cx_host(signature);
+    if(cx<0)return 1;
+#endif
     const struct host *host = 0;
     for (unsigned n = 0; n < sizeof(hosts)/sizeof(hosts[0]); ++n)
         if (hosts[n].signature == signature) host = hosts + n;
-    if (!host || host->model != PN_EXPECTED_MODEL ||
+    if (!cx && (!host || host->model != PN_EXPECTED_MODEL ||
         !pn_board_matches_guest(host->product, PN_GUEST_CAS) ||
-        (*(volatile uint32_t *)0x900a0000u & 0x00ffffffu) != 0x101) {
+        (*(volatile uint32_t *)0x900a0000u & 0x00ffffffu) != 0x101)) {
         error_message("This launcher does not match the original OS or hardware model."); return 1;
     }
-    if (!host->adc_active) {
+    if (!cx && !host->adc_active) {
         error_message("This original OS does not yet have a verified peripheral shutdown profile."); return 1;
     }
-    uint32_t ram = host->model == 2 ? PN_CM_RAM_BYTES : PN_CX_RAM_BYTES;
+    uint32_t ram = !cx && host->model == 2 ? PN_CM_RAM_BYTES : PN_CX_RAM_BYTES;
 #ifdef PN_LAUNCH_ANIMATION
     struct pnla_host animation={0};
     struct pnla_ops animation_ops;
-    /* Individual PIC function references: a constant pointer-table initializer
-     * would create absolute .data relocations in this nonrelocating PRG. */
-    animation_ops.lock=animation_lock;animation_ops.unlock=animation_unlock;
-    animation_ops.ticks=animation_ticks;animation_ops.capture=animation_capture;
-    animation_ops.prepare=animation_prepare;animation_ops.publish=animation_publish;
-    animation.ram=ram;
-    animation.stack_top=(uint32_t)__builtin_frame_address(0)+16u;
+    setup_animation(&animation,&animation_ops,ram,(uint32_t)__builtin_frame_address(0)+16u);
 #endif
     uint8_t boot_context[PN_BOOT_CONTEXT_BYTES];
-    if (!capture_boot_context(boot_context, ram)) {
+    if (!cx && !capture_boot_context(boot_context, ram)) {
         error_message("The original Boot1/Boot2 handoff is not safely preservable."); return 1;
     }
     uint32_t journal_started = 0, journal_error = 0, journal_detail = 0, journal_observed = 0;
     uint8_t *scratch = pn_malloc(10240), *payload = 0;
     PN_FILE *f = 0; char path[256]; uint8_t header[128];
     if (!scratch) { error = "Not enough memory for validation."; goto out; }
-    copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
+    if(!cx)copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
 #ifdef PN_LAUNCH_NEST
+#ifdef PN_UNIFIED
+    char native[128];
+    if(cx){
+        if(pn_cx_roots(argv[0],native,(void *)(scratch+8192+PN_NEST_CONTEXT_OFFSET))){
+            error="Cannot resolve the launcher directory.";goto out;
+        }
+    }else
+#endif
     if(pnnest_launcher_capture31((struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),
         PN_NEST_CONTEXT_OFFSET+PN_NEST_CONTEXT_BYTES,argv[0],signature)) {
         error="Nest source and Documents paths could not be verified.";goto out;
@@ -608,7 +646,7 @@ int pn_main(int argc, char **argv) {
         (struct pn_legacy_lcd_boot *)(scratch + 8192 + PN_LCD_BOOT_OFFSET);
     struct pn_platform_identity *platform_identity =
         (struct pn_platform_identity *)(scratch + 8192 + PN_PLATFORM_IDENTITY_OFFSET);
-    if (!manufacturing(host, scratch, display,platform_identity)) { error = "Manufacturing, memory, display or partition layout is outside this image's hardware profile."; goto out; }
+    if (!cx && !manufacturing(host, scratch, display,platform_identity)) { error = "Manufacturing, memory, display or partition layout is outside this image's hardware profile."; goto out; }
 #ifdef PN_DISK_FAMILY
     _Static_assert(0x310u+PN_BOOT_IDENTITY_BYTES==PN_DISK_SLOT &&
                    PN_DISK_SLOT+2==PN_LCD_BOOT_OFFSET,"capacity handoff padding");
@@ -616,11 +654,24 @@ int pn_main(int argc, char **argv) {
     struct pn_disk_progress ui={.draw=setup_frame,.menu=setup_menu,.owner=&animation,.ops=&animation_ops};
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
         (const volatile uint16_t *)0x900e0014u:0;
+#ifdef PN_UNIFIED
+    ui.cx=cx;
+#endif
     ui.force_menu=boot_key(keys);
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);
 select_instance:;
     int slot=pn_disk_select(0,scratch,roots,&ui);
     if(slot<0){setup_close(&animation);pn_free(scratch);return 0;}
+#ifdef PN_UNIFIED
+    if(cx){
+        uint32_t nand_id=0;
+        int rc=pn_cx_launch(native,&ui,scratch,roots,&nand_id);
+        setup_close(&animation);
+        if(rc==PN_BACK_TO_MENU){ui.force_menu=1;goto select_instance;}
+        pn_free(scratch);
+        return pn_cx_status(rc,nand_id);
+    }
+#endif
     if(ui.force_menu)keys=0;
     const uint8_t *volume=pn_disk_id[slot];
     uint32_t volume_bytes=rd32(volume+20);
@@ -684,21 +735,7 @@ select_instance:;
         error = "Not enough contiguous memory. Close documents and try again."; goto out;
     }
 #ifdef PN_LAUNCH_ANIMATION
-    animation.payload=(uint32_t)payload;animation.payload_bytes=bytes;
-    /* Optional screen rollback memory is requested only after the large
-     * compressed allocation succeeded. Failure never rejects the boot. */
-#ifdef PN_DISK_FAMILY
-    if(animation.backup) setup_resume(&animation);
-    else
-#endif
-    {
-    animation.backup=pn_malloc(PNBA_WIDTH*PNBA_HEIGHT*2u);
-    if (animation.backup && !pnla_begin(&animation.state,&animation_ops,&animation,
-                                      animation.backup,PNBA_WIDTH*PNBA_HEIGHT)) {
-        pn_free(animation.backup);animation.backup=0;
-    }
-    }
-    ANIMATION(PNLA_PREPARE,1,1);
+    start_image(&animation,&animation_ops,payload,bytes);
 #endif
     copy(payload, header, 128);
 #ifdef PN_LAUNCH_ANIMATION

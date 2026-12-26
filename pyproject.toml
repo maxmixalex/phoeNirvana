@@ -20,5 +20,5 @@ follow_imports = "skip"
 
 # Import the separate, typed guest modules without checking the old CM catalog.
 [[tool.mypy.overrides]]
-module = "phoeplatform"
+module = ["phoeplatform", "si34_memory_fontbanks"]
 follow_imports = "skip"

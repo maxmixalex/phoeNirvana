@@ -37,6 +37,9 @@ struct pnfs_cx64_receipt pnret_cx64_sync_receipt;
 struct pnlog_cx64_receipt pnret_cx64_log_receipt;
 #endif
 
+#ifdef PN_CX_UI_PAGE
+#include "../cm24_settings.h"
+#else
 static const uint16_t label_en[] = u"Return to Original OS...";
 static const uint16_t label_zh[] = u"返回原厂系统...";
 static const uint16_t title_en[] = u"Return to Original OS";
@@ -46,19 +49,26 @@ static const uint16_t confirm_zh[] = u"是否返回原厂系统？";
 static const uint16_t unavailable_en[] =
     u"Return is unavailable. The system has not been restarted.";
 static const uint16_t unavailable_zh[] = u"目前无法返回。系统未重启。";
-static const char dialog_id[] = "DLG PHOE - Return Original";
 
 static int chinese(void) {
     const char* language = FN(const char* (*)(void), PNGUI_LANGUAGE)();
     return language && language[0] == 'z' && language[1] == 'h';
 }
 
+#endif
+static const char dialog_id[] = "DLG PHOE - Return Original";
 int32_t pnret_cx64_confirm(void* parent) {
     const uint32_t config[2] = {(uint32_t)(uintptr_t)dialog_id, 0};
+#ifdef PN_CX_UI_PAGE
+    int32_t result =
+        FN(int32_t (*)(void*, const uint16_t*, const uint16_t*, const uint32_t*),
+           PNGUI_CONFIRM)(parent, pnui_name, PNUI_STRING(localized()->question), config);
+#else
     int zh = chinese();
     int32_t result =
         FN(int32_t (*)(void*, const uint16_t*, const uint16_t*, const uint32_t*),
            PNGUI_CONFIRM)(parent, zh ? title_zh : title_en, zh ? confirm_zh : confirm_en, config);
+#endif
     pnret_cx64_dialog_result = result;
     /* Original factory-default confirmation compares exactly 0x13ef.
      * This dialog renders OK/Cancel; Esc and Cancel preserve runtime/docs. */
@@ -83,6 +93,7 @@ int32_t pnret_cx64_close_documents(void* unused) {
     return after == before ? 1 : PNRET_DOCUMENT_FAILED;
 }
 
+#ifndef PN_CX_UI_PAGE
 static void unavailable(void* parent) {
     const uint32_t config[2] = {(uint32_t)(uintptr_t)dialog_id, 0};
     int zh = chinese();
@@ -90,11 +101,20 @@ static void unavailable(void* parent) {
         parent, zh ? title_zh : title_en, zh ? unavailable_zh : unavailable_en, config);
 }
 
+#endif
 void pnret_cx64_activate(void* parent, uint32_t command, uint32_t event) {
     /* Focus and hover use this callback too; they must never request exit. */
-    if (command != PNRET_COMMAND || (event != 0x14c0bu && event != 0x14c0du))
+    if (event != 0x14c0bu && event != 0x14c0du)
         return;
     if (pnret_cx64_receipt.state != PNRET_IDLE)
+        return;
+#ifdef PN_CX_UI_PAGE
+    if (command == PNUI_MORE) {
+        pnui_show(parent);
+        return;
+    }
+#endif
+    if (command != PNRET_COMMAND)
         return;
     ++pnret_cx64_activations;
     if (!pnret_cx64_receipt.magic && pnret_initialize(&pnret_cx64_receipt))
@@ -116,6 +136,14 @@ void pnret_cx64_activate(void* parent, uint32_t command, uint32_t event) {
         pnret_cx64_receipt.state = PNRET_IDLE;
         return;
     }
+#ifdef PN_CX_NEST_ENTRY
+    /* Return transfers run after the unsaved-document dialog. Nest owns a
+     * reversible pause and resumes the logger before asking about a conflict. */
+    if (FN(int (*)(void*, uint32_t), PN_CX_NEST_ENTRY)(parent, 3)) {
+        pnret_cx64_receipt.state = PNRET_IDLE;
+        return;
+    }
+#endif
     pnret_cx64_receipt.state = PNRET_QUIESCING;
     /* The device backend and the two model-only variants share the dialog. */
 #if defined(PNRET_LINKED_STORAGE)
@@ -138,20 +166,37 @@ void pnret_cx64_activate(void* parent, uint32_t command, uint32_t event) {
      * Even the sync diagnostic never unmounts, closes the outer storage or
      * restarts. The lifecycle engine is separately testable.
      */
+#ifndef PN_CX_UI_PAGE
     pnret_cx64_receipt.result = PNRET_UNQUALIFIED;
     unavailable(parent);
+#endif
 }
 
 void* pnret_cx64_settings(void) {
+#ifdef PN_CX_NEST_ENTRY
+    /* Review queued notices only from a normal UI callback. */
+    FN(int (*)(void*, uint32_t), PN_CX_NEST_ENTRY)(0, 4);
+#endif
     void* menu = pnret_original_settings();
     if (!menu)
         return menu;
-    void* item = FN(void* (*)(const uint16_t*, uint32_t, void*, uint32_t), PNGUI_MENU_CREATE)(
-        chinese() ? label_zh : label_en, PNRET_COMMAND, (void*)pnret_cx64_activate, 0);
-    if (item) {
+#ifdef PN_CX_UI_PAGE
+    if (PNUI->magic != 0x49554e50u || PNUI->version != 2)
+        return menu;
+    const struct pnui_text* t = localized();
+    const uint16_t* captions[] = {PNUI_STRING(t->label), PNUI_STRING(t->about)};
+#else
+    const uint16_t* captions[] = {chinese() ? label_zh : label_en};
+#endif
+    for (unsigned i = 0; i < sizeof(captions) / sizeof(captions[0]); i++) {
+        void* item = FN(void* (*)(const uint16_t*, uint32_t, void*, uint32_t), PNGUI_MENU_CREATE)(
+            captions[i], PNRET_COMMAND + i, (void*)pnret_cx64_activate, 0);
+        if (!item)
+            break;
         FN(void (*)(void*, uint32_t), PNGUI_MENU_ENABLE)(item, 1);
         FN(void (*)(void*, void*), PNGUI_MENU_APPEND)(menu, item);
-        ++pnret_cx64_menu_builds;
+        if (!i)
+            ++pnret_cx64_menu_builds;
     }
     return menu;
 }

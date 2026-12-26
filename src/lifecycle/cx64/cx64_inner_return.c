@@ -64,6 +64,11 @@ int32_t pnret_cx64_inner_quiesce(struct pnret_cx64_inner_receipt *r){
     result=pnns_cx64_acquire(&r->lease);
     if(result)return failed(r,result);
     if(!context(r))return failed(r,PNINNER_CONTEXT);
+#ifdef PN_CX_NEST_ENTRY
+    /* Consume the approval once, under the final namespace lease. */
+    result=FN(int (*)(void *,uint32_t),PN_CX_NEST_ENTRY)(&r->lease,2);
+    if(result)return failed(r,result);
+#endif
     r->stage=2;return 0;
 }
 

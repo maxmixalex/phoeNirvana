@@ -44,6 +44,13 @@
             </aside>
             <div id="info"></div>
             <div id="settings">
+                <fieldset id="hosts" hidden>
+                    <legend>使用这块磁盘的计算器</legend>
+                    <div id="models">
+                        <button value="cm" aria-pressed="false">CM-C CAS</button>
+                        <button value="cx" aria-pressed="false">一代 CX 非 CAS</button>
+                    </div>
+                </fieldset>
                 <label for="name">磁盘名称</label>
                 <div class="field">
                     <input id="name" value="main" maxlength="34" spellcheck="false" autocomplete="off" autocapitalize="off">
@@ -65,8 +72,8 @@
         <summary>虚拟盘和 payload 有什么区别？</summary>
         <p>虚拟盘（.pnsc.tns）存放文档、设置和系统资源。payload（.pncz.tns）包含运行系统的代码。建盘只生成前者。</p>
         <p>把磁盘和匹配的 payload 放在 launcher.tns 旁。首次使用时在引导菜单选择磁盘和 payload，选 Start system 后记住配对。</p>
-        <p>CX II 非 CAS 制盘使用 6.4.0.74 的 .tco2。生成的盘不含启动器，不能单独启动计算器。<span id="cmHelp">CM-C CAS 制盘使用原配、带建盘数据的完整 payload。</span></p>
-        <p id="liteHelp">CM 已有盘可以省空间。选中原配完整 payload，点击「导出精简版」。在计算器上用精简版替换原 payload，沿用原文件名。保留电脑上的完整包，下次建盘时还需要它。</p>
+        <p>CX II 非 CAS 制盘使用 6.4.0.74 的 .tco2。生成的盘不含启动器，不能单独启动计算器。<span id="cmHelp">CM-C CAS 使用原配完整 payload 建盘。</span></p>
+        <p id="liteHelp">已有磁盘时可精简启动文件。选中原配完整 payload，点击「导出精简版」。在计算器上用精简版替换原 payload，沿用原文件名。保留电脑上的完整包，下次建盘时还需要它。</p>
         <p>扩容时请保留原盘。若要沿用旧关联，在计算器上用扩容后的副本替换旧盘并保持原文件名。</p>
     </details>
 </main>
@@ -75,7 +82,7 @@
 const casTable = /*TABLE*/;
 const DiskTool = (() => {
 /*ENGINE*/
-return {MiB, sizes, inspectDisk, inspectProfiles, inspectPayload, diskName, grow, loadUpdate, resources, freshCX, freshCM, compactCM};
+return {MiB, sizes, inspectDisk, inspectProfiles, inspectPayload, diskName, grow, loadUpdate, resources, freshCX, freshCM, freshPayload, compactCM};
 })();
 </script>
 <script>

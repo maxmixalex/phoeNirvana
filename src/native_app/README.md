@@ -1,7 +1,7 @@
 # Optional Ndless startup integration
 
 This module prepares one explicitly selected upstream resource and activates the
-existing CM adapter once, after the ordinary first-UI services return. It does
+edition-specific 6.4 binding once, after the ordinary first-UI services return. It does
 not invoke the Ndless installer or change the original boot chain. Whole-system
 qualification is separate from the component tests described below.
 
@@ -9,7 +9,7 @@ qualification is separate from the component tests described below.
 
 The supported input is `ndless_resources.tns` from
 [Ndless r2023](https://github.com/ndless-nspire/Ndless/releases/tag/r2023), commit
-`c659d1691295dd5db79ab171fff680638ca6a4bf`, for the existing 6.4.0.74 CAS adapter.
+`c659d1691295dd5db79ab171fff680638ca6a4bf`, for the 6.4.0.74 CAS and non-CAS bindings.
 The resource is 206,320 bytes, SHA-256
 `31fe073d9af63dd25006d0e638b5160c6099d2895bff1fc03b8c10b175733919`.
 The authorized local R8 runtime already contains these exact upstream bytes.
@@ -20,9 +20,9 @@ use MPL 1.1, with the individual file notices controlling SDK and other files.
 
 ## Resource selection and disabling
 
-The original-system folder beside `launcher.tns` may contain
-`ndless/ndless_resources.tns`. A version-2, fixed-path read capability derives
-this location from the captured Launcher parent. Operation 9 accepts only reads
+For `main.pnsc.tns`, place the resource beside the launcher at
+`pn-main/ndless/ndless_resources.tns`. The version-2 read capability uses
+the selected disk folder. Operation 9 accepts only reads
 of that basename and exact size; it accepts no caller-supplied path, listing,
 source mutation, or additional file. Older authority records do not grant it.
 
@@ -35,7 +35,7 @@ original system. A directory conflict, absent or different resource, or failed
 admission leaves the extension disabled; an old guest copy does not activate it.
 
 To enter the guest without Ndless or its startup programs, move or rename the
-original-system `phoeNirvana/ndless/ndless_resources.tns` before launching. This
+original-system `pn-main/ndless/ndless_resources.tns` before launching. This
 also disables the old lazy application entry. Guest configuration and startup
 programs remain in place. A partial unowned staging file is retained rather than
 silently adopted; it may require inspection before another resource copy.

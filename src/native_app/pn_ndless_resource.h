@@ -6,6 +6,15 @@
 #define PNND_AUTHORITY_VERSION 2u
 #define PNND_READ_OPERATION 9u
 #define PNND_RESOURCE_BYTES 206320u
+#if defined(PN_GUEST_CAS) && PN_GUEST_CAS == 0 && PN_GUEST_RAM_MIB == 64
+/* The first-generation CX guest reserves this range before the disk gateway.
+ * Its inactive image contains zeros here. Only a fresh fixed-path read may
+ * populate it. The CM runtime supplies its own previously paired resource. */
+#define PNND_CX_RESOURCE 0x11500298u
+#if PNND_CX_RESOURCE + PNND_RESOURCE_BYTES > 0x11538000u || defined(PNND_EMBEDDED_ADDRESS)
+#error "Invalid CX resource staging layout"
+#endif
+#endif
 #define PNND_VERIFY_SPAN (16u * 1024u)
 #define PNND_RESOURCE_NAME "ndless_resources.tns"
 #define PNND_RESOURCE_SHA256 {0x31,0xfe,0x07,0x3d,0x9a,0xf6,0x3d,0xd2,\

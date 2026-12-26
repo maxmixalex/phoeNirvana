@@ -13,6 +13,9 @@ _Static_assert(sizeof panel == 32, "panel handoff");
 /* Dimming is transient. A second idle notification must never restart the
  * fade from the saved user level, which could flash the backlight. */
 static uint32_t dimmed;
+/* Publish only a completed class-27 Off transition to the idle hook.
+ * A dimmed panel is still on. No MMIO probing in the scheduler loop. */
+__attribute__((section(".cx.idle"))) volatile uint32_t cx_lights_out;
 
 static int wait_ticks(uint16_t ticks) {
     uint16_t start = TICK, prev = start;
@@ -88,6 +91,7 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
         if (req[0] == 101 && state[0])
             req[2] = wake();
         state[0] = 0;
+        cx_lights_out = 0;
         state[2] = (uint32_t)span;
         state[3] = 0;
         state[5] = (uint32_t)((int16_t)v[3] * direction);
@@ -97,6 +101,7 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
     case 1001:
         PWM = 0x100;
         state[0] = 1;
+        cx_lights_out = 1;
         break;
     case 1002:
         if (state[0])
@@ -106,6 +111,7 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
             dimmed = 0;
         }
         state[0] = 0;
+        cx_lights_out = 0;
         break;
     case 1003:
     case 1005:

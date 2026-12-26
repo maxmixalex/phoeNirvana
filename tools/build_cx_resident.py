@@ -12,7 +12,7 @@ import subprocess
 import zlib
 from pathlib import Path
 
-from cx_stock_bindings import BASE, CX450, bindings, literal, word
+from cx_stock_bindings import BASE, CX450, bindings, call, literal, rel_table, word
 
 ROOT = Path(__file__).resolve().parents[1]
 SC = ROOT / "src/stock_container"
@@ -28,7 +28,7 @@ RANGES = (
     (0x10332000, 0x1033A000, "rx"),
     (0x103B0000, 0x103B4000, "rx"),
     (0x10433000, 0x10492000, "rx"),
-    (0x104C0000, 0x104C1000, "rx"),
+    (0x104C0000, 0x104C3000, "rx"),
     (0x10A97000, 0x10A98000, "r"),
     (0x10AD8000, 0x10AE0000, "r"),
     (0x11294000, 0x11295000, "r"),
@@ -115,7 +115,13 @@ def identity(disk: Path | None) -> tuple[bytes, int]:
 
 
 def compile_arm(
-    out: Path, header: dict[str, int], uuid: bytes, sectors: int, path: str, *, shared: int = SHARED
+    out: Path,
+    header: dict[str, int],
+    uuid: bytes,
+    sectors: int,
+    path: str,
+    *,
+    shared: int = SHARED,
 ) -> dict[str, int]:
     if not re.fullmatch(r"A:\\(?:[^:/\\\x00-\x1f]+\\)*[^:/\\\x00-\x1f]+", path) or any(
         p in (".", "..") for p in path.split("\\")
@@ -141,33 +147,93 @@ def compile_arm(
     )
     elf = out / "resident.elf"
     linker = f"--defsym=PNR_CODE_ADDRESS={CODE:#x},--defsym=PNR_PRIVATE_ADDRESS={PRIVATE:#x}"
+    legacy = ROOT / "legacy/CM24/source/boot/compressed"
+    nest = ROOT / "src/nest"
+    sources = [
+        *(
+            SERVICE / (unit + ".c")
+            for unit in (
+                "resident31",
+                "resident31_config",
+                "resident_window",
+                "resident_format3",
+                "resident_physical31",
+            )
+        ),
+        SERVICE / "model_transport.S",
+        *(
+            SC / (unit + ".c")
+            for unit in (
+                "stock_container",
+                "rel31_file_service",
+                "pnsc_transaction",
+                "pnst_rel31_io",
+                "pnst_rel31_cycle",
+                "pnst_rel31_flush",
+            )
+        ),
+        *(
+            nest / ("pn_nest_" + unit + ".c")
+            for unit in (
+                "path",
+                "rel31",
+                "stock31",
+                "capacity",
+                "commit31",
+                "journal31",
+                "claim",
+                "claim_native",
+            )
+        ),
+        legacy / "vendor/7zip/Sha256.c",
+        legacy / "memory.c",
+    ]
+    # As on CM, keep public entry points in ARM and use Thumb-1 internally.
+    common: list[str | Path] = [
+        *ARM,
+        "-include",
+        config,
+        "-DPN_RESIDENT_NEST=1",
+        "-DPN_SI34_NATIVE_WINDOWS=1",
+        "-DPNR_FX_FULL_TRANSFER=1",
+        "-DPN_RESIDENT_NEST_CUSTODY=1",
+        "-DZ7_SFX",
+        f"-I{legacy}",
+        f"-I{legacy / 'freestanding'}",
+        "-ffunction-sections",
+        "-fdata-sections",
+    ]
+    objects = []
+    for source in sources:
+        flags = []
+        if source.suffix == ".c" and source.is_relative_to(ROOT / "src"):
+            flags = ["-mthumb", "-mthumb-interwork", "-DPN_RESIDENT_COMPACT=1"]
+        if source.name == "pn_nest_stock31.c":
+            flags.append("-fno-inline-functions-called-once")
+        obj = out / (source.stem + ".o")
+        subprocess.run([*common, *flags, "-c", source, "-o", obj], check=True)
+        objects.append(obj)
+    retain = [
+        *ADAPTERS,
+        "pnr_initialize",
+        "pnr_runtime_reset",
+        "pnr_runtime_consistent",
+        "pnr_model_transport",
+        "pnr3_layout",
+        "pnr_nest_layout",
+        "pnr_nest_commit_protocol",
+        "pnr_nest_custody_protocol",
+        "pnr_ndless_resource_protocol",
+        "pnnest_rel31_observer_protocol",
+        "pnnest_rel31_first_lower",
+        "pnnest_rel31_next_lower",
+    ]
     subprocess.run(
         [
             *ARM,
-            "-include",
-            config,
-            f"-Wl,{linker},-T,{SERVICE / 'resident31.ld'}",
-            *(
-                SERVICE / (unit + ".c")
-                for unit in (
-                    "resident31",
-                    "resident31_config",
-                    "resident_format3",
-                    "resident_physical31",
-                )
-            ),
-            SERVICE / "model_transport.S",
-            *(
-                SC / (unit + ".c")
-                for unit in (
-                    "stock_container",
-                    "rel31_file_service",
-                    "pnsc_transaction",
-                    "pnst_rel31_io",
-                    "pnst_rel31_cycle",
-                    "pnst_rel31_flush",
-                )
-            ),
+            f"-Wl,{linker},-T,{SERVICE / 'resident31.ld'},--gc-sections",
+            *(f"-Wl,--undefined={n}" for n in retain),
+            *objects,
             "-o",
             elf,
             "-lgcc",
@@ -197,6 +263,23 @@ def service_pages(
                 data[:p] + struct.pack("<II", 0xE51FF004, syms[name]) + data[p + 8 :],
                 perm,
             )
+    # New resident virtual addresses lie outside ARM BL range. Keep a
+    # pair of private veneers near REL and preserve the original arguments,
+    # result and caller return address at both enumeration call sites.
+    stubs = bytearray(PAGE)
+    base = 0x10492000
+    for off, pc, lower, name in (
+        (0, 0x1046FE00, 0x10476900, "pnnest_rel31_first_lower"),
+        (8, 0x10470044, 0x10476A4C, "pnnest_rel31_next_lower"),
+    ):
+        if call(cold, pc) != lower or syms[name] & 3 or base in pages:
+            raise ValueError("unexpected REL enumeration ABI")
+        struct.pack_into("<II", stubs, off, 0xE51FF004, syms[name])
+        page, offset = pc & -PAGE, pc % PAGE
+        data, perm = pages[page]
+        branch = struct.pack("<I", 0xEB000000 | ((base + off - pc - 8) // 4))
+        pages[page] = (data[:offset] + branch + data[offset + 4 :], perm)
+    pages[base] = (bytes(stubs), "rx")
     if optimized:
         table = literal(cold, 0x10447EC4)
         if (
@@ -256,6 +339,27 @@ def build(
         raise ValueError("expected the non-CAS 4.5 cold image")
     init = init_ram.read_bytes()
     header = bindings(init)
+    # CX and CM share the five-argument FX operation. Check the full-count
+    # compare and short-transfer return before binding the same yield point.
+    if (
+        struct.unpack_from("<III", cold, 0x448A8C) != (0xE15B22B2, 0xE51B3010, 0xE1520003)
+        or word(cold, 0x10448AB8) != 0xFFFFF425
+    ):
+        raise ValueError("unrecognized FX completion")
+    ops = rel_table(cold, 0x10470CF0)
+    if (ops[9], *ops[15:21], ops[23]) != (
+        0x1046FC1C,
+        0x1046F7CC,
+        0x1046F994,
+        0x1046F690,
+        0x1046FCD0,
+        0x1046FF3C,
+        0x104700E8,
+        0x1046E6C4,
+    ) or word(cold, 0x1047324C) != 0xE92D4800:
+        raise ValueError("unsupported REL namespace operations")
+    header["PNNS_REL_PROFILE"] = CX450
+    header["PNNS_DRIVE_HEAD"] = literal(cold, 0x1048CB8C)
     header["PNR_OUTER_SECTORS"] = outer_sectors(init, header)
     if any(
         cold[a - BASE : b - BASE] != init[a - BASE : b - BASE] for a, b, p in RANGES if p == "rx"
@@ -269,7 +373,14 @@ def build(
     rows = []
     with (out / "pages.bin").open("xb") as f:
         for va, (data, permissions) in sorted(pages.items()):
-            rows.append({"va": va, "bytes": PAGE, "offset": f.tell(), "permissions": permissions})
+            rows.append(
+                {
+                    "va": va,
+                    "bytes": PAGE,
+                    "offset": f.tell(),
+                    "permissions": permissions,
+                }
+            )
             f.write(data)
     # Embed offsets only, so the same resident serves all menu capacities
     # and can follow the launcher when its parent directory changes.
@@ -285,6 +396,7 @@ def build(
             return offset
 
         ident = locate(syms["pnr_configuration"] + 24, 24)
+        authority = locate(syms["pnr_nest_authority"], 528)
         path_at = locate(syms["pnr_disk_path"], 128)
         initial = uuid + struct.pack("<II", 1, sectors)
         packed = (out / "pages.bin").read_bytes()
@@ -294,6 +406,7 @@ def build(
             raise ValueError("resident disk ABI differs from linked symbols")
         (out / "cx_disk_link.h").write_text(
             '#pragma once\n#include "pn_cx_disk.h"\n'
+            f"#define PN_CX_NEST_OFFSET {authority}u\n"
             "static const struct pn_cx_binding pn_cx_layout={"
             f"{len(packed)},{ident},{path_at},{{" + ",".join(map(str, initial)) + "}};\n"
         )
@@ -301,6 +414,7 @@ def build(
         "schema": "phoe-cx450-resident/1",
         "pages": rows,
         "entry": syms["pnr_service_entry"],
+        "window": syms["pnr_window_binding"],
         "private": PRIVATE,
         "stack_top": PRIVATE + 0x100000,
         "shared": {"lo": shared, "hi": shared + 0x4000},

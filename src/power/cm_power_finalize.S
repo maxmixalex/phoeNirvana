@@ -3,6 +3,21 @@
  * builder and our final power leaf run on this owned stack; the caller stack
  * is then immutable from CRC publication through deep entry. Context/SRAM
  * were already saved by 1010723c/1010724c. */
+#ifdef PN_POWER_CX
+#define PN_HEADER_BUILDER 0x10106f5c
+#define PN_CURRENT_TASK 0x11430858
+#define PN_DMA_RESUME 0x10040384
+#define PN_TIMER_RESET 0x10101548
+#define PN_WAKE_CANCEL 0x10105ae4
+#define PN_WAKE_QUERY_RETURN 0x10105aa8
+#else
+#define PN_HEADER_BUILDER 0x10107188
+#define PN_CURRENT_TASK 0x1149a060
+#define PN_DMA_RESUME 0x10040494
+#define PN_TIMER_RESET 0x10101774
+#define PN_WAKE_CANCEL 0x10105d10
+#define PN_WAKE_QUERY_RETURN 0x10105cd4
+#endif
 .syntax unified
 .arm
 .section .text.pn_cm_power_finalize,"ax",%progbits
@@ -19,7 +34,7 @@ pn_cm_power_finalize:
     str r0, [ip]
     mvn r0, r0
     str r0, [ip, #4]
-    ldr ip, =0x10107188
+    ldr ip, =PN_HEADER_BUILDER
     blx ip
 .global pn_cm_power_published
 pn_cm_power_published:
@@ -72,7 +87,7 @@ pn_cm_power_resume_devices:
     bne .Lnative_stack_fault
     tst sp, #7
     bne .Lnative_stack_fault
-    ldr r3, =0x1149a060
+    ldr r3, =PN_CURRENT_TASK
     ldr r3, [r3]
     ldr r3, [r3, #0x24]
     cmp sp, r3
@@ -82,7 +97,7 @@ pn_cm_power_resume_devices:
      * Require 240 bytes: 8-byte aligned with 12 bytes beyond that maximum. */
     cmp r3, #240
     blo .Lnative_stack_fault
-    ldr r3, =0x1149a060
+    ldr r3, =PN_CURRENT_TASK
     ldr r3, [r3]
     ldr r3, [r3, #0x28]
     cmp sp, r3
@@ -96,7 +111,7 @@ pn_cm_power_resume_devices:
     bl pn_cm_power_resume_devices_c
     pop {r1, r2, r3, r4, ip, lr}
     msr cpsr_cf, ip
-    ldr pc, =0x10040494
+    ldr pc, =PN_DMA_RESUME
 .Lnative_stack_fault:
     ldr r3, =pn_cm_power_state
     mvn ip, #10
@@ -128,14 +143,14 @@ pn_cm_power_wake_policy:
     push {r4, r5, lr}
     sub sp, sp, #12
     mov r5, r0
-    ldr ip, =0x10101774
+    ldr ip, =PN_TIMER_RESET
     blx ip
     mov r0, #5
     bl pn_cm_power_wake_query_c
     cmp r0, #1
     /* Internal cancel never reaches the native enum comparisons. Both
      * original destinations consume the complete original policy frame. */
-    ldreq pc, =0x10105d10
-    ldr pc, =0x10105cd4
+    ldreq pc, =PN_WAKE_CANCEL
+    ldr pc, =PN_WAKE_QUERY_RETURN
 .size pn_cm_power_wake_policy, .-pn_cm_power_wake_policy
 .ltorg

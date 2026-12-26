@@ -13,7 +13,7 @@ int pnnest_retained_valid(const struct pnnest_retained *r,uint32_t epoch) {
         r->version==1&&r->bytes==sizeof(*r)&&r->epoch==epoch&&!r->reserved&&
         r->source_crc==r->handoff.crc32&&r->commit==(PNNEST_RETAINED_MAGIC^r->crc32)&&
         r->crc32==crc(r)&&r->handoff.reserved==1&&
-        pnnest_handoff_valid(&r->handoff,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u);
+        pnnest_handoff_valid(&r->handoff,PNNEST_BOOT_CONTEXT_BYTES,PNNEST_STOCK_SIGNATURE);
 }
 int pnnest_retained_install(struct pnnest_retained *target,uint32_t bytes,
     const struct pnnest_handoff *source,uint32_t context_bytes,uint32_t signature,uint32_t epoch) {

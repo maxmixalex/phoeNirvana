@@ -40,14 +40,32 @@ static int stream(const struct pnnd_sync_api*a,void*owner,uint8_t*buf,
     while(!rc&&done<expected->bytes){
         rc=a->poll(owner);if(rc)break;rc=a->lease(owner);if(rc)break;
         uint32_t n=expected->bytes-done;if(n>1024)n=1024;
+#ifdef PNND_CX_RESOURCE
+        if(expected->bytes!=PNND_RESOURCE_BYTES)return PNNEST_INVALID;
+        uint8_t *staged=(uint8_t *)(uintptr_t)PNND_CX_RESOURCE+done;
+        if(fd>=0){
+            /* Reuse only bytes verified during this lease. The ordinary
+             * publisher independently observes its own file before rename. */
+            if(a->files->write(fd,staged,n)!=(int32_t)n||a->lease(owner))return PNNEST_IO;
+            done+=n;continue;
+        }
+#endif
         rc=a->read(owner,done,buf,n,&got);if(rc)break;
         if(a->lease(owner))return PNNEST_IO;
         if(got!=n)return PNNEST_CONFLICT;
+#ifdef PNND_CX_RESOURCE
+        for(uint32_t i=0;i<n;i++)staged[i]=buf[i];
+        update(&hash,staged,n);
+#else
         update(&hash,buf,n);
         if(fd>=0){int32_t written=a->files->write(fd,buf,n);
             if(a->lease(owner)||written!=(int32_t)n)return PNNEST_IO;}
+#endif
         done+=n;
     }
+#ifdef PNND_CX_RESOURCE
+    if(fd>=0)return rc;
+#endif
     if(!rc){rc=a->read(owner,done,buf,1,&got);if(!rc&&(got||a->lease(owner)))rc=PNNEST_IO;}
     if(rc)return rc;
     finish(&hash,digest);

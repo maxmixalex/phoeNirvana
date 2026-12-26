@@ -18,7 +18,7 @@ Protocol 3 also discovers completed journals when their source entry is already 
 
 ## Queue roots and lifecycle
 
-The paired Launcher captures its real `argv[0]` parent plus `nest/`, and calls the original stock Documents getter. It converts both through the original stock canonicalizer and checks the actual mounted volume and native open table before producing a versioned record. This is not a root guessed from an `A:` label. The guest resolves its user Documents root with the original CM24 getter.
+The launcher captures its real parent and the original Documents root. The selected disk scopes the host queue to `pn-<stem>/nest/` under that parent. The guest uses `Documents/phoeNirvana/nest/` on its own volume. It converts both through the original stock canonicalizer and checks the actual mounted volume and native open table before producing a versioned record. This is not a root guessed from an `A:` label. The guest resolves its user Documents root with the original CM24 getter.
 
 The canonicalizer's logical A: index and the original REL drive handle are separate values. Capture checks the live drive-head identity and requires its handle to match the resolved mount; an ordinary returned-stock handle of 1 is valid. Capacity queries use the actual leased handle, rather than substituting the A: index.
 

@@ -4,7 +4,13 @@
  */
 #include "gateway.h"
 #include "native_window.h"
+#include "../save_service/pn_guest_lifecycle64.h"
 
+#ifdef PN_SPLIT_GATE
+#define WINDOW_CODE __attribute__((section(".pn_irq_text")))
+#else
+#define WINDOW_CODE
+#endif
 #define FN(type,a) ((type)(uintptr_t)(a))
 extern volatile uint32_t pnsg_busy, pnsg_fault;
 volatile struct pnsg_window_state pnsg_window;
@@ -23,11 +29,11 @@ static void masks(uint32_t bits) {
     __asm__ volatile("msr cpsr_c,%0"::"r"(v):"memory","cc");
 }
 static int ordinary(uint32_t task) {
-    return table()==0xa4004000u && task>=0x10000000u && task<=0x11ffff80u &&
-        !(task&3u) && word(0x1149a060u)==task && word(0x1149a068u)==task &&
+    return table()==0xa4004000u && task>=0x10000000u && task<=PN_GUEST_RAM_END-128u &&
+        !(task&3u) && word(PNGL_CURRENT)==task && word(PNGL_EXECUTE)==task &&
         word(task+12u)==0x5441534bu && !byte(task+0x5au) &&
-        !word(task+0x38u) && !word(0x1149a4a0u) &&
-        !word(0x1149a558u) && !word(0x1149a55cu);
+        !word(task+0x38u) && !word(PNGL_PROTECT-0xb8u) &&
+        !word(PNGL_PROTECT) && !word(PNGL_PROTECT+4u);
 }
 static void uncertain(void) {
     pnsg_window.context_failures++;
@@ -59,7 +65,7 @@ int pnsg_guard_power(void) {
 }
 #endif
 
-uint32_t pnsg_window_begin(void) {
+WINDOW_CODE uint32_t pnsg_window_begin(void) {
     uint32_t cpsr=status(), task;
     /* Keep early boot, interrupt callers and callers with their own IRQ
      * exclusion unchanged. A native task must explicitly own this window. */
@@ -71,10 +77,10 @@ uint32_t pnsg_window_begin(void) {
      * reassert it for an owner which was non-preemptible on entry, or
      * allow an IRQ between sampling Current/Execute and the change. */
     masks(0xc0u);
-    task=word(0x1149a060u);
+    task=word(PNGL_CURRENT);
     if(!ordinary(task)) { pnsg_window.declined++; masks(cpsr); return 0; }
     uint32_t old=byte(task+0x1bu)?10u:8u;
-    int32_t returned=old==10u?FN(int32_t (*)(uint32_t),0x103a84a0u)(8u):8;
+    int32_t returned=old==10u?FN(int32_t (*)(uint32_t),PNGL_SET_PREEMPTION)(8u):8;
     pnsg_window.owner=task;
     pnsg_window.old_preemption=old;
     pnsg_window.old_if=cpsr&0xc0u;
@@ -164,7 +170,7 @@ static void mount_progress(void) {
 }
 #endif
 
-void pnsg_window_native(void) {
+WINDOW_CODE void pnsg_window_native(void) {
     /* The assembly boundary has restored native TTBR, domain, control and
      * stack before this instruction. Ordinary task preemption stays off.
      * Hardware IRQ/HISR handling may enqueue real edges; no key is invented
@@ -187,7 +193,7 @@ void pnsg_window_native(void) {
         uncertain();
 }
 
-int pnsg_window_end(void) {
+WINDOW_CODE int pnsg_window_end(void) {
     if(!pnsg_window.enabled) return 0;
     uint32_t task=pnsg_window.owner, old=pnsg_window.old_preemption;
     if(!ordinary(task) || byte(task+0x1bu) || pnsg_busy) {
@@ -197,7 +203,7 @@ int pnsg_window_end(void) {
      * Restoration may immediately let another ordinary client run. */
     pnsg_window.enabled=0;
     pnsg_window.owner=0;
-    if(old==10u&&FN(int32_t (*)(uint32_t),0x103a84a0u)(old)!=8) {
+    if(old==10u&&FN(int32_t (*)(uint32_t),PNGL_SET_PREEMPTION)(old)!=8) {
         uncertain(); return -1;
     }
     return pnsg_fault?-1:0;

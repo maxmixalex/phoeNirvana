@@ -21,6 +21,7 @@ enum cx_stage_status {
 /* Initialize the object to zero. The input is opaque. This loader never
  * transfers execution or detaches the stock volume. Nonzero expected_bytes
  * requires an exact size match. The caller owns the allocation on success. */
+int cx_stage_reserve(struct cx_stage*, uint32_t);
 int cx_stage_load(struct cx_stage* stage, const char* launcher, const char* filename,
                   uint32_t expected_bytes);
 void cx_stage_release(struct cx_stage* stage);

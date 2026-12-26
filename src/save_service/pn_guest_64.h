@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Guest ABI for 6.4.0.74. Values are individual Ndless SDK symbols.
+ * Guest ABI for 6.4.0.74. SDK services and document storage callbacks.
  * The documents entry targets the GUI helper, getcwd and unlink use VFS,
  * and malloc/free/realloc select the same C heap family as the CAS port.
  * The host board and its stock OS never select this table.
@@ -66,6 +66,53 @@
 #define PNG_MALLOC 0x10420100u
 #define PNG_FREE 0x104200c8u
 #define PNG_REALLOC 0x10420184u
+
+/* Document publication, recovery and Lua. These entries are also used by assembler. */
+#define PNG_START_DOCUMENTS 0x1002e0ac
+#define PNG_STARTUP_TASK 0x1002f364
+#define PNG_SAVE_PATH_COMMIT 0x1005ba28
+#define PNG_SAVE_CONTENT 0x1005bc68
+#define PNG_SAVE_CONTINUE 0x1005bfa4
+#define PNG_SAVE_FRAME 0x1005bfcc
+#define PNG_SAVE_XML_OBJECT 0x1005c05c
+#define PNG_SAVE_XML_BUFFER 0x1005c09c
+#define PNG_SAVE_PAGE_OBJECT 0x1005c0d4
+#define PNG_SAVE_BUFFERS 0x1005c0e4
+#define PNG_SAVE_DEFLATE 0x1005c0ec
+#define PNG_SAVE_STREAM 0x1005c0f4
+#define PNG_SAVE_MEMBER 0x1005c114
+#define PNG_SAVE_CONTENT_STATUS 0x1005c1a4
+#define PNG_SAVE_CONTENT_FINISHED 0x1005c1c4
+#define PNG_SAVE_RETURN 0x1005c228
+#define PNG_SAVE_XML_WRITTEN 0x1005c25c
+#define PNG_LUA_ALLOC 0x101867fc
+#define PNG_SAVE_STREAM_END 0x102654a8
+#define PNG_ARCHIVE_FREE 0x1032803c
+#define PNG_ARCHIVE_ALLOC 0x103282c0
+#define PNG_ARCHIVE_DESTROY 0x10360920
+#define PNG_SAVE_BUFFER_END 0x103634e4
+#define PNG_ARCHIVE_FINISH 0x10365edc
+#define PNG_SAVE_DEFLATE_END 0x10367b60
+#define PNG_INIT_FS 0x10492b34
+#define PNG_REL_CAPACITY 0x104c9eb4
+#define PNG_REL_DELETE_SITE 0x104cc6b8
+#define PNG_REL_OPEN_SITE 0x104cc84c
+#define PNG_REL_RENAME_SOURCE_SITE 0x104ccd74
+#define PNG_REL_RENAME_TARGET_SITE 0x104ccee4
+#define PNG_REL_CANONICAL 0x104ce74c
+#define PNG_REL_FIND_FIRST 0x104d20f0
+#define PNG_REL_FIND_NEXT 0x104d223c
+#define PNG_REL_COMPARE 0x104e48c4
+#define PNG_LUA_GC 0x108b0318
+#define PNG_SCRIPT_VTABLE 0x10ad338c
+#define PNG_DOCUMENTS_INITIALIZED 0x11365bb4
+#define PNG_FS_READY_BITS 0x113ef410
+#define PNG_IRQ_NESTING 0x11430c98
+#define PNG_POSIX_RECORDS 0x1145aec4
+#define PNG_POSIX_MAP 0x11461a94
+#define PNG_VFS_RECORDS 0x11463434
+#define PNG_REL_VOLUME 0x11464f34
+#define PNG_SCHEDULER_BUSY 0x1148ed40
 #elif !defined(PN_GUEST_CAS) || PN_GUEST_CAS == 1
 #define PNG_OS_WORD 0x1042aee0u
 #define PNG_RESOURCE "\\phoe-os.tcc2"
@@ -125,6 +172,53 @@
 #define PNG_MALLOC 0x10421120u
 #define PNG_FREE 0x104210e8u
 #define PNG_REALLOC 0x104211a4u
+
+/* Document publication, recovery and Lua. These entries are also used by assembler. */
+#define PNG_START_DOCUMENTS 0x1002e1bc
+#define PNG_STARTUP_TASK 0x1002f474
+#define PNG_SAVE_PATH_COMMIT 0x1005b668
+#define PNG_SAVE_CONTENT 0x1005b8a8
+#define PNG_SAVE_CONTINUE 0x1005bbe4
+#define PNG_SAVE_FRAME 0x1005bc0c
+#define PNG_SAVE_XML_OBJECT 0x1005bc9c
+#define PNG_SAVE_XML_BUFFER 0x1005bcdc
+#define PNG_SAVE_PAGE_OBJECT 0x1005bd14
+#define PNG_SAVE_BUFFERS 0x1005bd24
+#define PNG_SAVE_DEFLATE 0x1005bd2c
+#define PNG_SAVE_STREAM 0x1005bd34
+#define PNG_SAVE_MEMBER 0x1005bd54
+#define PNG_SAVE_CONTENT_STATUS 0x1005bde4
+#define PNG_SAVE_CONTENT_FINISHED 0x1005be04
+#define PNG_SAVE_RETURN 0x1005be68
+#define PNG_SAVE_XML_WRITTEN 0x1005be9c
+#define PNG_LUA_ALLOC 0x10186f9c
+#define PNG_SAVE_STREAM_END 0x10265eb4
+#define PNG_ARCHIVE_FREE 0x1032905c
+#define PNG_ARCHIVE_ALLOC 0x103292e0
+#define PNG_ARCHIVE_DESTROY 0x10361940
+#define PNG_SAVE_BUFFER_END 0x10364504
+#define PNG_ARCHIVE_FINISH 0x10366efc
+#define PNG_SAVE_DEFLATE_END 0x10368b80
+#define PNG_INIT_FS 0x10493b54
+#define PNG_REL_CAPACITY 0x104caed4
+#define PNG_REL_DELETE_SITE 0x104cd6d8
+#define PNG_REL_OPEN_SITE 0x104cd86c
+#define PNG_REL_RENAME_SOURCE_SITE 0x104cdd94
+#define PNG_REL_RENAME_TARGET_SITE 0x104cdf04
+#define PNG_REL_CANONICAL 0x104cf76c
+#define PNG_REL_FIND_FIRST 0x104d3110
+#define PNG_REL_FIND_NEXT 0x104d325c
+#define PNG_REL_COMPARE 0x104e58e4
+#define PNG_LUA_GC 0x108b17c4
+#define PNG_SCRIPT_VTABLE 0x10b3bd44
+#define PNG_DOCUMENTS_INITIALIZED 0x113cf3b4
+#define PNG_FS_READY_BITS 0x11458c18
+#define PNG_IRQ_NESTING 0x1149a4a0
+#define PNG_POSIX_RECORDS 0x114c46cc
+#define PNG_POSIX_MAP 0x114cb29c
+#define PNG_VFS_RECORDS 0x114ccc3c
+#define PNG_REL_VOLUME 0x114ce73c
+#define PNG_SCHEDULER_BUSY 0x114f8548
 #else
 #error "Choose a supported guest ABI"
 #endif

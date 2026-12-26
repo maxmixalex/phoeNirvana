@@ -3,7 +3,7 @@
 Use a 4.5.0.1180 snapshot with a 16 MiB disk in the selected instance.
 The default test reads a virtual disk using native stock services. Supply
 --disk, --payload and --output together to prepare a private Firebird
-copy with two ordinary files for a separate file-based transition test.
+copy with an existing disk, a unified payload and the last-selection record.
 """
 
 import argparse
@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 from test_cx_stock import GUI_PC, instance_header, instance_option, run
@@ -172,13 +173,20 @@ def exercise(harness: Path, snapshot: Path, selected: tuple[str, str], work: Pat
 
 
 def import_file(
-    harness: Path, work: Path, task: Path, source: Path, selected: tuple[str, str], target: Path
+    harness: Path,
+    work: Path,
+    task: Path,
+    source: Path,
+    selected: tuple[str, str],
+    target: Path,
+    *,
+    append_at: int = 0,
 ) -> None:
     launcher, name = selected
     destination = str(Path(launcher.removeprefix("A:").replace(chr(92), "/")).with_name(name))
     length = source.stat().st_size
     (work / "writeselect.h").write_text(
-        f"#define SELECTED_NAME {json.dumps(destination)}\n#define FILE_BYTES {length}u\n",
+        f"#define SELECTED_NAME {json.dumps(destination)}\n#define FILE_BYTES {length}u\n#define APPEND_AT {append_at}u\n",
         encoding="ascii",
     )
     program = compile_case(work, selected, writing=True)
@@ -187,6 +195,11 @@ def import_file(
         harness,
         work,
         task,
+        "--key-at-us",
+        "1000",
+        "6",
+        "9",
+        "0",
         "--load",
         "0x12400000",
         source,
@@ -230,13 +243,38 @@ def seed_pair(
     """Write only inside the model. Firebird captures modified blocks in the new snapshot."""
     if output.exists():
         raise FileExistsError(output)
-    if disk.stat().st_size != 0x1005800 or payload.stat().st_size != 23 << 20:
-        raise ValueError("expected a 16 MiB disk and 23 MiB image")
-    task = prepare(harness, snapshot, work, writing=True)
+    if disk.stat().st_size != 0x1005800:
+        raise ValueError("expected a 16 MiB disk fixture")
+    with payload.open("rb") as stream:
+        if stream.read(4) != b"PNCZ" or not 0 < payload.stat().st_size <= 32 << 20:
+            raise ValueError("expected a unified payload")
+        task = prepare(harness, snapshot, work, writing=True)
+        # The debugger may stop at GUI_PC between the scheduled Tab down/up.
+        # Release it at first import so no simulated modifier survives startup.
+        for offset in range(0, payload.stat().st_size, 16 << 20):
+            part = work / "chunk"
+            part.write_bytes(stream.read(16 << 20))
+            next_task = work / f"chunk-{offset}.snp"
+            import_file(
+                harness,
+                work,
+                task,
+                part,
+                (selected[0], "payload.pncz.tns"),
+                next_task,
+                append_at=offset,
+            )
+            task = next_task
     blank = work / "blank.snp"
     pair = work / "pair.snp"
     import_file(harness, work, task, disk, selected, blank)
-    import_file(harness, work, blank, payload, (selected[0], "guest.tns"), pair)
+    name = selected[1].encode("ascii")
+    record = struct.pack("<8sI40s40s40s", b"PNMI0001", 1, name, name, b"payload.pncz.tns").ljust(
+        692, b"\0"
+    )
+    pref = work / "boot.pnmi.tns"
+    pref.write_bytes(record + struct.pack("<I", zlib.crc32(record)))
+    import_file(harness, work, blank, pref, (selected[0], pref.name), pair)
     with output.open("xb") as dst, pair.open("rb") as src:
         output.chmod(0o600)
         shutil.copyfileobj(src, dst)
@@ -247,8 +285,8 @@ def main() -> None:
     cli.add_argument("harness", type=Path)
     cli.add_argument("snapshot", type=Path)
     cli.add_argument("--disk", type=Path, help="factory disk to import into a model copy")
-    cli.add_argument("--payload", type=Path, help="23 MiB input file for guest.tns")
-    cli.add_argument("--output", type=Path, help="new stock GUI snapshot with both files")
+    cli.add_argument("--payload", type=Path, help="unified payload.pncz.tns")
+    cli.add_argument("--output", type=Path, help="new GUI snapshot with the selected pair")
     instance_option(cli)
     args = cli.parse_args()
     with tempfile.TemporaryDirectory() as tmp:

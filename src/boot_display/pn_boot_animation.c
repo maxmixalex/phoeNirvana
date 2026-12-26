@@ -120,6 +120,21 @@ void pnba_pulse(volatile uint16_t *pixels, uint32_t stride, uint32_t format,
         }
     }
 }
+int pnba_logo(volatile uint16_t *pixels, uint32_t stride) {
+    unsigned x=0,y=0;
+    for (unsigned i=0; i<sizeof(pn_logo_runs); ++i) {
+        unsigned token=pn_logo_runs[i],count=(token&15u)+1u;
+        if (count==16u) count+=pn_logo_runs[++i];
+        uint16_t shade=pn_logo_gray[token>>4]; /* Neutral in RGB and BGR565. */
+        while (count--) {
+            if (y>=PNBA_LOGO_HEIGHT) return 0;
+            pixels[pnba_index(stride,PNBA_LOGO_X+x,PNBA_LOGO_Y+y)]=shade;
+            if (++x==PNBA_LOGO_WIDTH) {x=0;++y;}
+        }
+    }
+    if (x || y!=PNBA_LOGO_HEIGHT) return 0;
+    return 1;
+}
 int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
                uint32_t stride, uint32_t format, uint32_t owner, uint32_t tick) {
     if (!s || !pixels || ((uintptr_t)pixels & 1u) || pnba_storage_width(stride)<PNBA_WIDTH ||
@@ -131,18 +146,7 @@ int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
     s->last_tick=tick&0xffffu;s->frame=0;s->stage=0;s->error=0;s->updates=0;s->active=1;
     for (unsigned y=0; y<PNBA_HEIGHT; ++y)
         for (unsigned x=0; x<PNBA_WIDTH; ++x) pixels[y*pnba_storage_width(stride)+x]=0;
-    unsigned x=0,y=0;
-    for (unsigned i=0; i<sizeof(pn_logo_runs); ++i) {
-        unsigned token=pn_logo_runs[i],count=(token&15u)+1u;
-        if (count==16u) count+=pn_logo_runs[++i];
-        uint16_t shade=pn_logo_gray[token>>4]; /* Neutral in RGB and BGR565. */
-        while (count--) {
-            if (y>=PNBA_LOGO_HEIGHT) return 0;
-            s->pixels[pnba_index(stride,PNBA_LOGO_X+x,PNBA_LOGO_Y+y)]=shade;
-            if (++x==PNBA_LOGO_WIDTH) {x=0;++y;}
-        }
-    }
-    if (x || y!=PNBA_LOGO_HEIGHT) return 0;
+    if(!pnba_logo(pixels,stride))return 0;
     pnba_pulse(pixels,stride,format,0);s->updates=1;
     return 1;
 }

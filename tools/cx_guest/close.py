@@ -38,12 +38,18 @@ def validate_stream(work: Path) -> None:
 
 
 def storage_close(
-    work: Path, gate: Path, out: Path, *, menu: bool = False, restart: bool = False
+    work: Path,
+    gate: Path,
+    out: Path,
+    *,
+    menu: bool = False,
+    restart: bool = False,
+    nest: bool = False,
 ) -> list[str]:
     """Retain the native logger's flush, close and closed flag. Do not initiate shutdown."""
     validate_stream(work)
     folder = out / "close"
-    build(gate, folder, menu=menu, restart=restart)
+    build(gate, folder, menu=menu, restart=restart, nest=nest)
     exports = symbols(folder / "close.elf")
     callback = exports["pnlog_cx64_close_stream"][0]
     record, size = exports["pnlog_cx64_closes"]

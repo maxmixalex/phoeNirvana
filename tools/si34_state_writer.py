@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Supply a same-format, bounded-scratch string encoder for the CM24 ScriptApp resource.
+"""Supply a same-format, bounded-scratch string encoder for both ScriptApp resources.
 
 The original document API, scripts, state reader, second legacy text resource,
 VM, error handling and native code all remain unchanged. This only operates
@@ -38,21 +38,27 @@ def writer_source(source: bytes) -> bytes:
     return packed
 
 
+def pack_state_slot(slot: bytes) -> tuple[bytes, bytes]:
+    """Both 6.4 editions contain the same writer and terminating NUL."""
+    if (
+        len(slot) != LENGTH + 1
+        or slot[-1] != 0
+        or hashlib.sha256(slot[:-1]).hexdigest() != ORIGINAL
+    ):
+        raise ValueError("6.4 ScriptApp writer resource differs")
+    source = WRITER.read_bytes()
+    # Keep the original length and terminator for either length-based or
+    # C-string consumers. No bytes of the next string are touched.
+    return source, writer_source(source).ljust(LENGTH, b" ")
+
+
 def apply_state_writer(image: bytearray, original: bytes) -> dict[str, str | int]:
     if not isinstance(image, bytearray):
         raise TypeError("mutable build image required")
     end = OFFSET + LENGTH
-    if (
-        len(original) <= end
-        or original[end] != 0
-        or hashlib.sha256(original[OFFSET:end]).hexdigest() != ORIGINAL
-        or image[OFFSET : end + 1] != original[OFFSET : end + 1]
-    ):
+    if image[OFFSET : end + 1] != original[OFFSET : end + 1]:
         raise ValueError("CM24 ScriptApp writer resource differs")
-    source = WRITER.read_bytes()
-    # Keep the original length and terminator for either length-based or
-    # C-string consumers. No bytes of the next string are touched.
-    replacement = writer_source(source).ljust(LENGTH, b" ")
+    source, replacement = pack_state_slot(original[OFFSET : end + 1])
     image[OFFSET:end] = replacement
     return {
         "schema": "si34-cm24-scriptapp-state/1",

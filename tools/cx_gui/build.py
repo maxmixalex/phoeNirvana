@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def read_table(path: Path) -> tuple[dict[str, object], int, int]:
+def read_table(path: Path, *, cx: bool = False) -> tuple[dict[str, object], int, int]:
     """Import run positions and disk digests only, never resource bytes."""
     header = path.read_text(encoding="ascii")
 
@@ -22,11 +22,21 @@ def read_table(path: Path) -> tuple[dict[str, object], int, int]:
     def length(key: str) -> int:
         return int(header.split("#define " + key + " ", 1)[1].split("u", 1)[0])
 
-    offsets = numbers("pn_first[]")
-    raw = numbers("pn_runs[]")
-    sums = bytes(numbers("pn_disk_hash[][32]"))
+    prefix = "pn_cx_" if cx else "pn_"
+    offsets = numbers(prefix + "first[]")
+    raw = numbers(prefix + "runs[]")
+    sums = bytes(numbers(prefix + "disk_hash[][32]"))
     base = length("PN_BASE_BYTES")
     size = length("PN_SETUP_BYTES") - base
+    if "#define PN_CX_BYTES " in header:
+        if (
+            length("PN_CM_BYTES") + length("PN_CX_BYTES") != base
+            or length("PN_CM_PAGES") + length("PN_CX_PAGES") != size
+        ):
+            raise ValueError("Inconsistent combined payload sizes")
+        if cx:
+            base += length("PN_CM_PAGES")
+        size = length("PN_CX_PAGES" if cx else "PN_CM_PAGES")
     if (
         offsets[0] != 0
         or len(offsets) != 6
@@ -55,39 +65,56 @@ def read_table(path: Path) -> tuple[dict[str, object], int, int]:
 
 
 def cas_metadata(path: Path, *more: Path) -> dict[str, object]:
-    """Allow distinct CM startup images only when their disk data is identical."""
+    """Admit CM-only and combined files, keeping a single table per edition."""
     expected: dict[str, object] = {}
+    expected_cx: dict[str, object] = {}
     reference: bytes | None = None
+    cx_reference: bytes | None = None
     setups: dict[str, int] = {}
     for current in (path, *more):
         table, base, size = read_table(current)
         if expected and table != expected:
             raise ValueError("CM disk tables differ")
         expected = table
+        header = current.read_text(encoding="ascii")
+        unified = "#define PN_CX_BYTES " in header
+        extra = 0
+        if unified:
+            cx, offset, extra = read_table(current, cx=True)
+            if offset != base + size or (expected_cx and cx != expected_cx):
+                raise ValueError("CX disk tables differ")
+            expected_cx = cx
         payload = current.with_name("payload.pncz.tns")
-        # A single standalone header can provide just the sector run table.
-        if not more and not payload.exists():
+        # A single standalone legacy header can provide just the CM run table.
+        if not unified and not more and not payload.exists():
             continue
-        with payload.open("rb") as stream:
-            head = stream.read(128)
-            if (
-                len(head) != 128
-                or head[:4] != b"PNCZ"
-                or int.from_bytes(head[108:112], "little") != 2
-                or int.from_bytes(head[12:16], "little") + 128 != base
-                or payload.stat().st_size != base + size
-            ):
-                raise ValueError("Complete CM payload does not match disk_family.h")
-            stream.seek(0)
-            startup = stream.read(base)
-            pages = stream.read()
-            if reference is not None and pages != reference:
-                raise ValueError("CM sector dictionaries differ")
-            reference = pages
-            digest = hashlib.sha256(startup)
-            digest.update(pages)
-            setups[digest.hexdigest()] = base
+        image = payload.read_bytes()
+        cm = int.from_bytes(image[12:16], "little") + 128
+        if (
+            image[:4] != b"PNCZ"
+            or int.from_bytes(image[108:112], "little") != 2
+            or cm > base
+            or len(image) != base + size + extra
+            or (
+                unified
+                and (f"#define PN_CM_BYTES {cm}u\n" not in header or image[cm : cm + 4] != b"PNL4")
+            )
+            or (not unified and cm != base)
+        ):
+            raise ValueError("Complete payload does not match disk_family.h")
+        pages = image[base : base + size]
+        if reference is not None and pages != reference:
+            raise ValueError("CM sector dictionaries differ")
+        reference = pages
+        if unified:
+            cx_pages = image[base + size :]
+            if cx_reference is not None and cx_pages != cx_reference:
+                raise ValueError("CX sector dictionaries differ")
+            cx_reference = cx_pages
+        setups[hashlib.sha256(image).hexdigest()] = base
     expected["setups"] = dict(sorted(setups.items())) or None
+    if expected_cx:
+        expected["cx"] = expected_cx
     return expected
 
 
@@ -117,7 +144,7 @@ def main() -> None:
         type=Path,
         action="append",
         default=[],
-        help="Private CM disk_family.h, repeat for compatible complete setup packages",
+        help="Private CM or combined disk_family.h, repeat for compatible packages",
     )
     opts = parser.parse_args()
     output = bundle(*opts.cas_table)

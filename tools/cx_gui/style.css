@@ -45,12 +45,14 @@ label,legend {display:block; font-size:13px; font-weight:600; margin-bottom:8px;
 #name {flex:1; height:40px; outline:none; padding:0 12px; text-transform:lowercase}
 .field span {color:var(--muted); border-left:1px solid var(--edge); background:#f7f9fc; padding:0 13px; line-height:40px; font-size:14px}
 fieldset {border:none; min-width:0; margin:18px 0 0; padding:0}
-#sizes {display:grid; grid-template-columns:repeat(5,1fr); gap:8px}
-#sizes button {height:41px; font:600 14px "Segoe UI",sans-serif; border:1px solid #c6d0df; color:#334861; border-radius:6px; gap:4px}
+#hosts {margin:0 0 16px}
+#models,#sizes {display:grid; grid-template-columns:repeat(5,1fr); gap:8px}
+#models {grid-template-columns:1fr 1fr}
+#settings button {height:41px; font:600 14px "Segoe UI",sans-serif; border:1px solid #c6d0df; color:#334861; border-radius:6px; gap:4px}
 #sizes button small {font-size:12px; font-weight:400}
-#sizes button:disabled {color:#9eaaba; border-color:#e1e6ef; background:#f9fafb}
-#sizes button[aria-pressed=true], #sizes button:enabled:hover {color:var(--blue); background:var(--pale); border-color:var(--blue)}
-#sizes button[aria-pressed=true] {box-shadow:inset 0 0 0 .5px var(--blue)}
+#settings button:disabled {color:#9eaaba; border-color:#e1e6ef; background:#f9fafb}
+#settings button[aria-pressed=true], #settings button:enabled:hover {color:var(--blue); background:var(--pale); border-color:var(--blue)}
+#settings button[aria-pressed=true] {box-shadow:inset 0 0 0 .5px var(--blue)}
 footer {display:flex; align-items:center; justify-content:space-between; border-top:1px solid #e3e8f0; padding:19px 28px; gap:18px; background:#fafbfd}
 p {margin:0; color:var(--muted); font-size:13px; overflow-wrap:anywhere}
 #save {flex:none; color:white; background:var(--blue); border-radius:6px; min-height:41px; padding:0 21px}

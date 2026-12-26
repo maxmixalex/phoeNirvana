@@ -11,18 +11,33 @@ from cx_guest.boot import BASE, capacity, modules
 from cx_guest.display import display
 from cx_guest.early import providers
 from cx_guest.native import RECORD, STOCK_DATA, peripherals
+from cx_guest.nest import nest
+from cx_guest.splash import splash
 from cx_guest.stock_entry import handoff
 
 LIMIT = 0x11700000
 
 
 def assemble_image(
-    work: Path, gate: Path, stock: Path, live: Path, seed: Path, out: Path, *, device: bool = False
+    work: Path,
+    gate: Path,
+    stock: Path,
+    live: Path,
+    seed: Path,
+    out: Path,
+    *,
+    device: bool = False,
+    font: Path | None = None,
 ) -> None:
     out.mkdir(mode=0o700)
     if device:
         # Never import a boot record or loader context into a portable file.
-        args = ["--payload", str(work / "entry.bin"), *providers(work, out), *display(work, out)]
+        args = [
+            "--payload",
+            str(work / "entry.bin"),
+            *providers(work, out),
+            *display(work, out),
+        ]
     else:
         args = handoff(work, stock, out)
     payload = args.index("--payload")
@@ -32,7 +47,9 @@ def assemble_image(
     steps = iter(
         args[payload + 2 :]
         + disk
-        + peripherals(work, live, gate, out, return_stock=True)
+        + peripherals(work, live, gate, out, return_stock=True, nest=device)
+        + (nest(work, out, gate, out / "close") if device else [])
+        + splash(out, gate, font)
         + ["--load", "0x11540000", str(gate / "resident.bin")]
     )
     image = bytearray(LIMIT - BASE)
@@ -82,4 +99,5 @@ if __name__ == "__main__":
     cli.add_argument(
         "--device", action="store_true", help="use live startup data from the launcher"
     )
+    cli.add_argument("--font", type=Path)
     assemble_image(**vars(cli.parse_args()))

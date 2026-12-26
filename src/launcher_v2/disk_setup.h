@@ -20,10 +20,15 @@ struct pn_disk_progress {
     char* edit_name;
     int growing, can_back, force_menu;
     int remember;
+    /* Set by the launcher from the host hardware before entering the menu.
+     * Never inferred from a filename, volume, preferences or payload. */
+    int cx;
 };
 /* Returns the selected capacity slot and the exact sibling paths, or -1 on Exit. */
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 /* Call only after validating the selected payload, before the boot handoff. */
 int pn_disk_remember(struct pn_disk_progress*);
+/* At the end of the CM stream accept the paired full/slim lengths or the
+ * original CM dictionary. After the CX stream only a full trailer is valid. */
 int pn_disk_tail(void*, unsigned base);
 #endif

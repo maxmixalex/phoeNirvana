@@ -332,34 +332,34 @@ int pnns_request(struct pnns_context*c,struct pnns_request*r){
  r->source_delete_allowed=c->state==PNNS_COMPLETE&&c->durable;
  return result;
 }
-#if !defined(PN_STOCK31_SIGNATURE) || PN_STOCK31_SIGNATURE == 0x102dc6b0u
+#ifdef PNNS_REL_BASE
 static int native_capacity(const char*root,uint32_t bytes,uint32_t files,uint32_t dirs){
  /* This service owns the separately initialized REL_mount(0,0) namespace.
   * Its exact original ABI is pinned by the resident build, independently of
   * the stock UI's NU drive aliases or a caller's working directory. */
- return pnnest_capacity_check((pnnest_capacity_api*)0x10395410u,0,root,
+ return pnnest_capacity_check((pnnest_capacity_api*)PNNS_REL_SPACE,0,root,
      pnnest_stock31_bound_volume_bytes(),bytes,files,dirs);
 }
 #endif
 const struct pnns_api *pnns_cm31_api(void){
-#if defined(PN_STOCK31_SIGNATURE) && PN_STOCK31_SIGNATURE != 0x102dc6b0u
+#ifndef PNNS_REL_BASE
  return 0;
 #else
 #if defined(PN_RESIDENT_NEST) && defined(PNR_PHYSICAL31)
  extern int pnnest_stock31_transaction(uint32_t,const char *,uint32_t,uint32_t,uint32_t,const uint8_t *);
 #endif
  static const struct pnns_api api={
-  (int32_t(*)(uint32_t,const char*,uint32_t,uint32_t))0x10395630u,
-  (int32_t(*)(int32_t,void*,uint32_t))0x1039577cu,
-  (int32_t(*)(int32_t,const void*,uint32_t))0x10395998u,
-  (int32_t(*)(int32_t,int32_t,uint32_t))0x10395c58u,
-  (int32_t(*)(int32_t))0x10396060u,(int32_t(*)(int32_t))0x10396164u,
-  (int32_t(*)(const char*,const char*))0x103963dcu,
-  (int32_t(*)(const char*))0x10396518u,(int32_t(*)(void*,const char*))0x10396a1cu,
-  (int32_t(*)(void*))0x10396e34u,
-  (int32_t(*)(uint8_t*,const char*))0x10396fa8u,native_capacity,
+  (int32_t(*)(uint32_t,const char*,uint32_t,uint32_t))PNNS_REL_OPEN,
+  (int32_t(*)(int32_t,void*,uint32_t))PNNS_REL_READ,
+  (int32_t(*)(int32_t,const void*,uint32_t))PNNS_REL_WRITE,
+  (int32_t(*)(int32_t,int32_t,uint32_t))PNNS_REL_SEEK,
+  (int32_t(*)(int32_t))PNNS_REL_FLUSH,(int32_t(*)(int32_t))PNNS_REL_CLOSE,
+  (int32_t(*)(const char*,const char*))PNNS_REL_RENAME,
+  (int32_t(*)(const char*))PNNS_REL_MKDIR,(int32_t(*)(void*,const char*))PNNS_REL_FIRST,
+  (int32_t(*)(void*))PNNS_REL_END,
+  (int32_t(*)(uint8_t*,const char*))PNNS_REL_ATTRIBUTES,native_capacity,
 #if defined(PN_RESIDENT_NEST) && defined(PNR_PHYSICAL31)
-  0,(int32_t(*)(const char*))0x10396968u,pnnest_stock31_transaction
+  0,(int32_t(*)(const char*))PNNS_REL_UNLINK,pnnest_stock31_transaction
 #else
   0,0,0
 #endif

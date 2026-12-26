@@ -1,0 +1,55 @@
+"""Bind only Ndless service stubs to the 4.5 desktop in a disposable Firebird image."""
+
+import struct
+import subprocess
+from pathlib import Path
+
+from test_cx_stage import SERVICES
+
+NATIVE = {
+    **SERVICES,
+    "stage_alloc": SERVICES["stock_alloc"],
+    "pn_fopen": SERVICES["open_file"],
+    "pn_fread": SERVICES["read_file"],
+    "pn_fclose": SERVICES["close_file"],
+    "pn_malloc": SERVICES["stock_alloc"],
+    "pn_free": SERVICES["stage_free"],
+    "pn_fseek": SERVICES["seek_file"],
+    "pn_fwrite": 0x10439C8C,
+    "pn_mkdir": 0x1043FD84,
+    "pn_rmdir": 0x10441740,
+    "pn_unlink": 0x10441BB4,
+    "pn_rename": 0x104414F4,
+    "pn_errno_addr": 0x10430244,
+    "pn_ferror": 0x10438F1C,
+}
+STUB = {
+    "pn_control_irqs": 0,
+    "interrupts": 0,
+    "dialog": 0,
+    "pn_show_dialog": 0,
+    "hwtype": 1,
+    "subtype": 0,
+    "available": 1,
+}
+
+
+def instrument(out: Path, body: bytes) -> None:
+    binary = bytearray(body)
+    nm = subprocess.check_output(["arm-none-eabi-nm", out / "launcher.elf"], text=True)
+    for row in nm.splitlines():
+        parts = row.split()
+        if len(parts) != 3 or parts[1] != "T":
+            continue
+        name = parts[2]
+        if name not in NATIVE and name not in STUB:
+            continue
+        addr = int(parts[0], 16)
+        start, swi, end = struct.unpack_from("<III", binary, addr)
+        if (start, swi >> 24, end) != (0xE92D4010, 0xEF, 0xE8BD8010):
+            raise ValueError(f"unexpected service stub: {name}")
+        if name in NATIVE:
+            struct.pack_into("<III", binary, addr, 0xE59FF000, 0xE1A00000, NATIVE[name])
+        else:
+            struct.pack_into("<III", binary, addr, 0xE3A00000 | STUB[name], 0xE12FFF1E, 0xE1A00000)
+    (out / "desktop.bin").write_bytes(binary)

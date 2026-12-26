@@ -14,10 +14,12 @@ from cx_guest.board_io import board_io
 from cx_guest.boot import BASE, HEADLESS, branch, calculate_keys, capacity, modules
 from cx_guest.bootdata import bootdata
 from cx_guest.close import storage_close, verify_menu, verify_stock_return
+from cx_guest.critical import critical
 from cx_guest.early import SOURCE, assemble, cx_command
 from cx_guest.irq_delay import irq_delay
 from cx_guest.log_request import log_request
 from cx_guest.otg import usb
+from cx_guest.power import power
 from cx_guest.return_menu import menu_keys
 
 RECORD = 0xA4012EB0
@@ -77,7 +79,14 @@ def timers(work: Path, out: Path) -> list[str]:
         if f.read(4) != struct.pack("<I", 0xE92D41F0):
             raise ValueError("unexpected timer constructor")
     code = assemble(out, SOURCE / "pn_cx_timer.S", TIMER, 128, "pn_cx_timer_create")
-    return ["--load", hex(TIMER), str(code), "--set32", hex(CREATE), hex(branch(CREATE, TIMER))]
+    return [
+        "--load",
+        hex(TIMER),
+        str(code),
+        "--set32",
+        hex(CREATE),
+        hex(branch(CREATE, TIMER)),
+    ]
 
 
 def run(
@@ -105,12 +114,21 @@ def run(
 
 
 def peripherals(
-    work: Path, live: Path, gate: Path, out: Path, *, menu: bool = False, return_stock: bool = False
+    work: Path,
+    live: Path,
+    gate: Path,
+    out: Path,
+    *,
+    menu: bool = False,
+    return_stock: bool = False,
+    nest: bool = False,
 ) -> list[str]:
     """Keep the same first-generation drivers for both storage transports."""
     return [
         *usb(work, out),
         *adc(work, out, live),
+        *(power(work, out, live) if nest else []),
+        *(critical(work, out, gate) if nest else []),
         *timers(work, out),
         *log_request(work, out),
         *irq_delay(work, out),
@@ -118,7 +136,7 @@ def peripherals(
         *board_io(work, out),
         *flags(work, out),
         *bootdata(work, out),
-        *storage_close(work, gate, out, menu=menu or return_stock, restart=return_stock),
+        *storage_close(work, gate, out, menu=menu or return_stock, restart=return_stock, nest=nest),
     ]
 
 
@@ -175,7 +193,9 @@ def run_model(
             stdout=log,
             stderr=log,
             env=dict(
-                os.environ, PN_NAND_AUDIT=str(out / "audit"), PN_NAND_DELTA=str(out / "changes")
+                os.environ,
+                PN_NAND_AUDIT=str(out / "audit"),
+                PN_NAND_DELTA=str(out / "changes"),
             ),
         )
     result = json.loads((out / "result.json").read_bytes())

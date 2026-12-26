@@ -90,9 +90,18 @@ function freshCX([os, embed], target) {
 
 // A full setup payload includes a sector dictionary. Its run table lives in
 // the paired launcher's disk_family.h, not in the PNCZ header.
-async function freshCM(src, target, table) {
-    const {base, pages} = inspectPayload(src);
-    requireOK(table && table.length === pages, "此 payload 没有配套的 CM 建盘模板。");
+function fits(info, table) {
+    return table && info.model === 2 && (!info.cx || table.cx)
+        && info.pages === table.length + (info.cx ? table.cx.length : 0);
+}
+async function freshPayload(src, target, metadata, cx) {
+    const info = inspectPayload(src);
+    requireOK(fits(info,metadata) && (!cx || info.cx), "此 payload 缺少所选机型的建盘数据。");
+    if (metadata.setups) {
+        requireOK(await compactCM(src,info,metadata), "完整 payload 校验失败。请重新选择原文件。");
+    }
+    const table = cx ? metadata.cx : metadata;
+    const base = info.base + (cx ? metadata.length : 0);
     const i = sizes.indexOf(target);
     requireOK(i >= 0 && table.runs[i], "模板不包含此容量。");
     const out = new Uint8Array(target*MiB + headerPages*B);
@@ -111,11 +120,15 @@ async function freshCM(src, target, table) {
     return out;
 }
 
-// Only a full image matching the build-time setup digest may be shortened.
-// This exports an existing standalone PNCZ verbatim, without repacking it.
+function freshCM(src, target, table) {
+    return freshPayload(src, target, table, false);
+}
+
+// Preserve every startup stream verbatim. Drop only complete dictionaries
+// from files whose complete build-time digest and prefix length both match.
 async function compactCM(src, info, table) {
-    if (!table?.setups || info.model !== 2 || info.pages !== table.length
-        || src.length !== info.base + table.length) return null;
+    if (!table?.setups || !fits(info,table)
+        || src.length !== info.base + info.pages) return null;
     const digest = hex(new Uint8Array(await crypto.subtle.digest("SHA-256",src)));
     const base = table.setups[digest];
     return base === info.base ? src.subarray(0,base) : null;

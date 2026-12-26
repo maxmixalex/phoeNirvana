@@ -25,7 +25,7 @@
 /* A pitch of exactly 240 means packed columns on W displays.
  * All other accepted pitches are in physical row-major pixels. */
 static inline unsigned pnba_columns(uint32_t stride) {
-#if defined(PNBA_COMPACT) || defined(PN_LAUNCH_CM31_SERVICE)
+#if defined(PNBA_COMPACT) || (defined(PN_LAUNCH_CM31_SERVICE) && !defined(PN_UNIFIED))
     (void)stride;
     return 0;
 #else
@@ -56,6 +56,14 @@ struct pnba_state {
     uint32_t stride, owner, format, active;
     uint32_t last_tick, frame, stage, error, updates;
 };
+/* The owner has verified a full physical framebuffer. */
+int pnba_logo(volatile uint16_t *, uint32_t);
+static inline unsigned pnba_native_stage(unsigned phase) {
+    static const uint8_t stages[]={0,PNBA_STAGE_MOUNT_FILES,PNBA_STAGE_CHECK_SAVES,
+        PNBA_STAGE_CHECK_SAVES,PNBA_STAGE_CHECK_SAVES,PNBA_STAGE_DOCUMENTS,
+        PNBA_STAGE_NEST,0,PNBA_STAGE_HOME};
+    return phase<sizeof(stages)?stages[phase]:0;
+}
 int pnba_begin(struct pnba_state *, volatile uint16_t *, size_t pixel_count,
                uint32_t stride, uint32_t format, uint32_t owner, uint32_t tick);
 /* Returns a dirty-row mask (zero means no draw). Optional private boot glyphs

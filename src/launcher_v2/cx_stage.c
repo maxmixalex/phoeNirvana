@@ -95,6 +95,30 @@ void cx_stage_release(struct cx_stage* stage) {
     stage->data = 0;
     stage->size = 0;
 }
+int cx_stage_reserve(struct cx_stage* s, uint32_t reserve) {
+    if (!s || s->allocation)
+        return CX_STAGE_IN_USE;
+    if (!reserve || reserve > MAX_FILE)
+        return CX_STAGE_LENGTH;
+    s->allocation = stage_alloc(reserve + PAGE - 1);
+    if (!s->allocation) {
+        cx_stage_release(s);
+        return CX_STAGE_ALLOC;
+    }
+    uint32_t a = (uint32_t)(uintptr_t)s->allocation;
+    if (!within(a, reserve + PAGE - 1)) {
+        cx_stage_release(s);
+        return CX_STAGE_MAPPING;
+    }
+    uint32_t aligned = (a + PAGE - 1u) & ~(PAGE - 1u);
+    if (!contiguous(aligned, reserve)) {
+        cx_stage_release(s);
+        return CX_STAGE_MAPPING;
+    }
+    s->data = (uint8_t*)s->allocation + (aligned - a);
+    s->size = reserve;
+    return 0;
+}
 static int load(struct cx_stage* s, const char* launcher, const char* name, uint32_t expected,
                 uint32_t reserve) {
     if (!s || s->allocation)
@@ -114,22 +138,9 @@ static int load(struct cx_stage* s, const char* launcher, const char* name, uint
     uint32_t bytes = (uint32_t)end;
     if (!reserve)
         reserve = bytes;
-    s->allocation = stage_alloc(reserve + PAGE - 1);
-    if (!s->allocation) {
-        rc = CX_STAGE_ALLOC;
+    rc = cx_stage_reserve(s, reserve);
+    if (rc)
         goto close;
-    }
-    uint32_t a = (uint32_t)(uintptr_t)s->allocation;
-    if (!within(a, reserve + PAGE - 1)) {
-        rc = CX_STAGE_MAPPING;
-        goto close;
-    }
-    uint32_t aligned = (a + PAGE - 1u) & ~(PAGE - 1u);
-    if (!contiguous(aligned, reserve)) {
-        rc = CX_STAGE_MAPPING;
-        goto close;
-    }
-    s->data = (uint8_t*)s->allocation + (aligned - a);
     for (uint32_t offset = 0; offset < bytes;) {
         unsigned n = bytes - offset;
         if (n > (128u << 10))

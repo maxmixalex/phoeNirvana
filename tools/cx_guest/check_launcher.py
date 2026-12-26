@@ -1,6 +1,6 @@
 """Exercise the private launcher body on a prepared stock GUI snapshot.
 
-See tools/test_cx_stage.py --output to prepare the model's two adjacent files.
+See tools/test_cx_stage.py --output to prepare the model's volume and selection record.
 Only the model's public Ndless API adapter differs from the linked Zehn image.
 """
 
@@ -14,8 +14,8 @@ from pathlib import Path
 from test_cx_stock import instance_option
 
 APP = 0x13C00000
-RETURN = APP + 0xFFF0
-ARGV = APP + 0x10000
+RETURN = APP + 0x3FFF0
+ARGV = APP + 0x40000
 ENTRY = 0x10000000
 
 
@@ -60,9 +60,9 @@ def check(
         "14",
         hex(RETURN),
         "--max-instructions",
-        "3500000000",
+        "6000000000",
         "--max-guest-us",
-        "30000000",
+        "50000000",
         "--stop-pc",
         hex(stop),
         "--summary",

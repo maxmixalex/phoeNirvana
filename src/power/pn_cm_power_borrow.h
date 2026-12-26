@@ -3,7 +3,26 @@
 #define PN_CM_POWER_BORROW_H
 #include <stdint.h>
 #include <stddef.h>
+/* The non-CAS Nucleus save table and the resume callback belong to
+ * its own guest. ARM system RAM and the temporary SRAM interval are
+ * checked independently of the ASIC shared by all original color units. */
+#ifdef PN_POWER_CX
+#define PN_CM_SAVE_GLOBAL 0x1138da4cu
+#define PN_POWER_CALLBACK 0x101070b8u
+#define PN_POWER_PRODUCT 0x100u
+#define PN_POWER_RAM 0x04000000u
+#define PN_POWER_DMA_STATE 0x11366e30u /* synchronous guest transport */
+#define PN_POWER_UNWIND 0x101073c8u
+#define PN_POWER_CALLER 0x10105c70u
+#else
 #define PN_CM_SAVE_GLOBAL 0x113f724cu
+#define PN_POWER_CALLBACK 0x101072e4u
+#define PN_POWER_PRODUCT 0x110u
+#define PN_POWER_RAM 0x02000000u
+#define PN_POWER_DMA_STATE 0xbc00001cu
+#define PN_POWER_UNWIND 0x101075f4u
+#define PN_POWER_CALLER 0x10105e9cu
+#endif
 #define PN_CM_POWER_WINDOW 0xa4001000u
 #define PN_CM_POWER_WINDOW_BYTES 0x9f4u
 #define PN_CM_POWER_ENTRY 0xa4001014u
@@ -16,7 +35,7 @@ struct pn_cm_power_memory {
 };
 struct pn_cm_power_preconditions {
     /* ASIC 0x101 is shared with CX. The caller must independently establish
-     * the qualified CM-CAS product and physical RAM size from its platform
+     * the qualified board product and physical RAM size from its platform
      * contract; the ASIC value alone never supplies those identities. */
     uint32_t asic,cpsr,ttbr,dma_enabled,lcd_control,product,ram_bytes;
 };

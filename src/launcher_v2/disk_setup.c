@@ -2,8 +2,8 @@
  * Original-OS file operations only. An existing disk is never a write target.
  * The setup dictionary is outside the PNCZ stream and never enters guest RAM.
  */
-#include "../nest/pn_nest_maintenance.h"
 #include "../boot_storage/pn_instance.h"
+#include "../nest/pn_nest_maintenance.h"
 #include "disk_family.h"
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
@@ -33,6 +33,15 @@ extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 #define WORK "/documents/phoe-DiskSetup"
 #define PART WORK "/partial.tns"
 #define CHUNK 32768u
+
+/* Keep one menu, writer and copy-on-grow path. Only the immutable metadata
+ * and the offset of the sector dictionary depend on the host. */
+#ifdef PN_CX_BYTES
+#define FAMILY(ui, name) ((ui)->cx ? pn_cx_##name : pn_##name)
+#else
+#define FAMILY(ui, name) pn_##name
+#endif
+
 static int stop(struct pn_disk_progress* ui, const char* msg) {
     ui->can_back = 0;
     const char* items[1];
@@ -109,22 +118,61 @@ static int at_end(PN_FILE* f) {
     uint8_t extra;
     return !pn_fread(&extra, 1, 1, f) && !pn_ferror(f);
 }
-int pn_disk_tail(PN_FILE* f, unsigned base) {
+static int exact_length(PN_FILE* f, unsigned bytes) {
     uint8_t last;
-    return !pn_fseek(f, base + (PN_SETUP_BYTES - PN_BASE_BYTES) - 1, 0) && read_all(f, &last, 1) &&
-           at_end(f);
+    return !pn_fseek(f, bytes - 1, 0) && read_all(f, &last, 1) && at_end(f);
+}
+#ifdef PN_CX_BYTES
+_Static_assert(PN_CM_BYTES + PN_CX_BYTES == PN_BASE_BYTES &&
+                   PN_BASE_BYTES + PN_CM_PAGES + PN_CX_PAGES == PN_SETUP_BYTES,
+               "payload layout");
+/* CM PNCZ, CX PNL4, optional CM pages then CX pages. Return the host's page
+ * offset, or zero on failure. The CM boot path may skip both dictionaries,
+ * but creation on either platform requires a complete payload. */
+static unsigned page_offset(PN_FILE* f, unsigned base, int cx, int allow_slim) {
+    uint8_t marker[8];
+    if (pn_fseek(f, base, 0) || !read_all(f, marker, sizeof(marker)))
+        return 0;
+    /* A legacy CM setup places its first PNSC header directly after PNCZ.
+     * Never mistake a PNL4 stream truncated to the old size for that file. */
+    if (!cx && equal(marker, (const uint8_t*)"PNSTX03", 8))
+        return exact_length(f, base + PN_CM_PAGES) ? base : 0;
+    const uint8_t pnl4[8] = {'P', 'N', 'L', '4', 0, 0, 0x70, 1};
+    if (base != PN_CM_BYTES || !equal(marker, pnl4, sizeof(marker)))
+        return 0;
+    if (allow_slim) {
+        uint8_t last;
+        if (pn_fseek(f, PN_BASE_BYTES - 1, 0) || !read_all(f, &last, 1))
+            return 0;
+        if (at_end(f))
+            return PN_BASE_BYTES;
+        if (pn_ferror(f))
+            return 0;
+    }
+    if (!exact_length(f, PN_SETUP_BYTES))
+        return 0;
+    return PN_BASE_BYTES + (cx ? PN_CM_PAGES : 0);
+}
+#endif
+int pn_disk_tail(PN_FILE* f, unsigned base) {
+#ifdef PN_CX_BYTES
+    if (base != PN_BASE_BYTES)
+        return page_offset(f, base, 0, 1) != 0;
+#endif
+    return exact_length(f, base + (PN_SETUP_BYTES - PN_BASE_BYTES));
 }
 static int expand(PN_FILE* input, PN_FILE* output, unsigned base, int slot, uint8_t* buf,
                   struct pn_disk_progress* ui) {
     /* Dictionary runs are often only one sector. Pack them into the existing
      * buffer and reuse a full constant block until another run changes it. */
     unsigned written = 0, used = 0, next = 0, solid = 2;
-    for (unsigned run = pn_first[slot]; run < pn_first[slot + 1]; run++) {
-        unsigned index = pn_runs[run].index, left = pn_runs[run].count * 2048u;
+    const uint16_t* first = FAMILY(ui, first);
+    for (unsigned run = first[slot]; run < first[slot + 1]; run++) {
+        unsigned index = FAMILY(ui, runs)[run].index, left = FAMILY(ui, runs)[run].count * 2048u;
         if (index >= 2) {
             if (next != index && pn_fseek(input, base + 2048u * (index - 2), 0))
                 return 0;
-            next = index + pn_runs[run].count;
+            next = index + FAMILY(ui, runs)[run].count;
         }
         while (left) {
             unsigned n = left > CHUNK - used ? CHUNK - used : left;
@@ -138,7 +186,7 @@ static int expand(PN_FILE* input, PN_FILE* output, unsigned base, int slot, uint
             }
             left -= n;
             used += n;
-            if (used == CHUNK || (!left && run + 1 == pn_first[slot + 1])) {
+            if (used == CHUNK || (!left && run + 1 == first[slot + 1])) {
                 if (pn_fwrite(buf, 1, used, output) != used || pn_ferror(output))
                     return 0;
                 written += used;
@@ -170,7 +218,7 @@ static int ready(int slot, uint8_t* buf, uint32_t bytes, struct pn_disk_progress
     if (pn_fclose(f) || !ok)
         return 0;
     Sha256_Final(&state, hash);
-    return equal(hash, pn_disk_hash[slot], 32);
+    return equal(hash, FAMILY(ui, disk_hash)[slot], 32);
 }
 static PN_FILE* current(const char* path, int* missing) {
     volatile int* err = pn_errno_addr();
@@ -185,7 +233,11 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
     /* A standalone page dictionary has no PNCZ prefix. Both forms use the
      * same full-file length and closed-disk digest checks. */
     int ok = input != 0;
+#ifdef PN_CX_BYTES
+    unsigned base = PN_CM_BYTES;
+#else
     unsigned base = PN_BASE_BYTES;
+#endif
 #if PN_BASE_BYTES
     ok = ok && read_all(input, buf, 128);
     if (ok && !equal(buf, pn_expected_header, 128)) {
@@ -197,7 +249,12 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
             ok = 0;
     }
 #endif
-    if (!ok || !pn_disk_tail(input, base)) {
+#ifdef PN_CX_BYTES
+    ok = ok && (base = page_offset(input, base, ui->cx, 0)) != 0;
+#else
+    ok = ok && pn_disk_tail(input, base);
+#endif
+    if (!ok) {
         if (input)
             pn_fclose(input);
 #if PN_BASE_BYTES
@@ -249,9 +306,10 @@ static int absent(const char* path) {
         pn_fclose(f);
     return missing;
 }
-static int identify(const char* path, uint8_t* buf, int full) {
+static int identify(const struct pn_disk_progress* ui, uint8_t* buf, int full) {
+    const uint8_t (*ids)[32] = FAMILY(ui, disk_id);
     int missing;
-    PN_FILE* f = current(path, &missing);
+    PN_FILE* f = current(ui->live, &missing);
     if (!f)
         return missing ? -1 : -2;
     int slot = -2;
@@ -259,15 +317,15 @@ static int identify(const char* path, uint8_t* buf, int full) {
      * in the same read, before offering Start system or Grow disk. */
     if (read_all(f, buf, full ? 2048 : 48)) {
         for (int i = 0; i < (int)PN_DISK_COUNT; i++) {
-            if (!equal(buf + 20, pn_disk_id[i] + 16, 4))
+            if (!equal(buf + 20, ids[i] + 16, 4))
                 continue;
-            if (!equal(buf + 32, pn_disk_id[i], 16)) {
+            if (!equal(buf + 32, ids[i], 16)) {
                 slot = -3;
                 break;
             }
             if (full) {
                 struct pnst_identity id;
-                if (pnst_validate_header(buf, 2048, disk_bytes(i), pn_disk_id[i], capacity(i) * 512,
+                if (pnst_validate_header(buf, 2048, disk_bytes(i), ids[i], capacity(i) * 512,
                                          &id) ||
                     pn_fseek(f, disk_bytes(i) - 1, 0) || !read_all(f, buf, 1) || !at_end(f))
                     break;
@@ -343,8 +401,8 @@ static int resize_disk(int src, int dst, const char* backup, const char* live,
     t.in = pn_fopen(ui->live, "rb");
     if (t.in)
         t.out = pn_fopen(PART, "wb");
-    int ok =
-        t.out && pn_grow(&io, buf, pn_disk_id[src], pn_disk_id[dst]) && t.bytes == disk_bytes(dst);
+    const uint8_t (*ids)[32] = FAMILY(ui, disk_id);
+    int ok = t.out && pn_grow(&io, buf, ids[src], ids[dst]) && t.bytes == disk_bytes(dst);
     if (t.out && pn_fclose(t.out))
         ok = 0;
     if (t.in && pn_fclose(t.in))
@@ -366,10 +424,34 @@ static int resize_disk(int src, int dst, const char* backup, const char* live,
     pn_rmdir(WORK);
     return 0;
 }
+#ifdef PN_UNIFIED
+#include "pn_unified.h"
+extern __attribute__((visibility("hidden"))) int cx_pnnest_rel31_scan(const char*,
+                                                                      pnnest_rel31_visit, void*);
+extern int cx_pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
+#endif
+static int disk_space(const struct pn_disk_progress* ui, const struct pnnest_handoff* host,
+                      uint32_t bytes) {
+#ifdef PN_UNIFIED
+    if (ui->cx)
+        return cx_pnnest_disk_space31(host, bytes);
+#endif
+    (void)ui;
+    return pnnest_disk_space31(host, bytes);
+}
 static int native_scan(const char* path, pnnest_rel31_visit visit, void* owner) {
     return pnnest_rel31_scan(path, visit, owner);
 }
 
+typedef int (*scan_fn)(const char*, pnnest_rel31_visit, void*);
+static scan_fn scanner(const struct pn_disk_progress* ui) {
+#ifdef PN_UNIFIED
+    if (ui->cx)
+        return cx_pnnest_rel31_scan;
+#endif
+    (void)ui;
+    return native_scan;
+}
 #define PREFS "boot.pnmi.tns"
 #define BACKUP "backup.pnsc.tns"
 #define HISTORY 8u
@@ -565,7 +647,7 @@ static int pick(struct browser* b, char* out, int disk) {
     struct pn_disk_progress* ui = b->ui;
     for (;;) {
         page->count = 0;
-        if (native_scan(b->native, visit, page))
+        if (scanner(b->ui)(b->native, visit, page))
             return notice(ui, "Could not list this folder.");
         if (page->count <= page->skip)
             return notice(ui,
@@ -609,7 +691,7 @@ static int selected(struct browser* b, const struct pairing* p) {
     if (!beside(ui->live, b->directory, p->disk) || !beside(ui->payload, b->directory, p->payload))
         return -2;
     put(ui->disk_name, p->disk);
-    return identify(ui->live, b->scratch, 0);
+    return identify(ui, b->scratch, 0);
 }
 static int available(const char* path) {
     PN_FILE* f = pn_fopen(path, "rb");
@@ -651,7 +733,7 @@ static int create_disk(struct browser* b, struct pairing* selected_pair, int* sl
                 return -1;
             if (dst < 0)
                 continue;
-            if (pnnest_disk_space31(b->host, disk_bytes(dst)))
+            if (disk_space(b->ui, b->host, disk_bytes(dst)))
                 return notice(ui, "Check free space or choose a smaller disk.");
             uint8_t* buf = pn_malloc(CHUNK);
             if (!buf)
@@ -681,14 +763,14 @@ static int grow_disk(struct browser* b, int slot) {
     char backup[128];
     if (!beside(backup, b->directory, BACKUP) || !absent(backup))
         return notice(ui, "Move backup.pnsc.tns aside first.");
-    if (identify(ui->live, b->scratch, 1) != slot)
+    if (identify(ui, b->scratch, 1) != slot)
         return notice(ui, "Check disk file.");
-    if (pnnest_disk_space31(b->host, disk_bytes(dst)))
+    if (disk_space(b->ui, b->host, disk_bytes(dst)))
         return notice(ui, "Both disks will not fit. Use the PC tool.");
     struct pnnm_work* w = pn_malloc(sizeof(*w));
     if (!w)
         return notice(ui, "Close documents and retry.");
-    int rc = pnnm_check(w, pn_disk_id[slot], native_scan);
+    int rc = pnnm_check(w, FAMILY(ui, disk_id)[slot], scanner(ui));
     pn_free(w);
     if (rc)
         return notice(ui, "Check pending Nest transfers before continuing.");

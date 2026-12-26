@@ -1,8 +1,17 @@
 /* SPDX-License-Identifier: MIT
- * Ordinary Zehn entry. The only files read are two siblings of argv[0].
- * The stock GUI retains the volume until all files are closed.
+ * First-generation CX backend for the common launcher. Only the selected
+ * image is expanded, directly into the aligned transition buffer.
  */
-#include <stdint.h>
+#include "cx_capture_power.h"
+#include "disk_family.h"
+#include "pn_block.h"
+#include "pn_cx_nest.h"
+#include "pn_unified.h"
+#include <string.h>
+extern void* open_file(const char*, const char*);
+extern unsigned read_file(void*, unsigned, unsigned, void*);
+extern int seek_file(void*, long, int), close_file(void*);
+extern long tell_file(void*);
 #include "cx_disk_link.h"
 #include "cx_guest_adc.h"
 #include "cx_stage.h"
@@ -11,6 +20,7 @@
 #include "pn_cx_record.h"
 #include "pn_cx_storage.h"
 #include "transfer.h"
+#include <stdint.h>
 
 extern void* stage_alloc(unsigned);
 extern void stage_free(void*);
@@ -67,7 +77,8 @@ static int in_stock_ram(const void* start, unsigned n) {
     return !(a & 3) && a >= CX_RAM && n && n <= IDENTITY_END - CX_RAM && a <= IDENTITY_END - n;
 }
 
-static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, uint32_t* nand_id) {
+static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, uint32_t* nand_id,
+                   struct pn_disk_progress* ui, struct pnnest_handoff* roots) {
     struct pnl_live_context live;
     uint8_t* base = image->data;
     struct pn_compressed_handoff h = {
@@ -77,17 +88,20 @@ static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, 
         !in_stock_ram(_start, (uint32_t)(__image_end - _start)) ||
         !in_stock_ram(pn_sram_blob, SRAM_BYTES) || pn_cx_layout.bytes > 0x16c0000u - CX_RESIDENT)
         return -50;
-    if (pncp_crc32(base, image->size) != PAYLOAD_CRC)
-        return -51;
+
     uint32_t* disk = (uint32_t*)(base + DISK_COUNT_AT);
     uint32_t* gate = (uint32_t*)(base + GATE_COUNT_AT);
     if (*disk != GATE_SECTORS || *gate != GATE_SECTORS)
         return -53;
+    (void)cx_capture_power((void*)(base + CX_POWER_ID_OFFSET), work);
+    if (pnnest_cx_queues(roots, ui->disk_name) || pnnest_cx_capture(base, roots))
+        return -59;
+    (void)pn_disk_remember(ui);
     if (pn_cx_record((uint8_t*)h.boot_context, base))
         return -52;
     uint32_t sectors = 0;
     int rc = pnl_cx_detach(&live, base + CX_RESIDENT, pn_cx_layout.bytes, &pn_cx_layout, launcher,
-                           VOLUME_NAME, work, &sectors);
+                           ui->disk_name, work, &sectors);
     if (rc)
         return rc;
     /* Interrupts are masked. Snapshot calibration and brightness on this unit
@@ -124,13 +138,14 @@ static int handoff(struct cx_stage* image, uint8_t* work, const char* launcher, 
 static const char* failure(int rc) {
     switch (rc) {
     case CX_STAGE_OPEN:
-        return "Put guest.tns next to launcher.tns.";
+        return "Put payload.pncz.tns next to launcher.tns.";
     case CX_STAGE_ALLOC:
         return "No free 23 MiB block. Save, restart and try again.";
     case CX_STAGE_LENGTH:
     case CX_STAGE_READ:
     case -51:
-        return "Replace guest.tns with the copy supplied with this launcher.";
+        return "Replace payload.pncz.tns with the copy supplied with this "
+               "launcher.";
     case CX_STAGE_MAPPING:
     case -50:
         return "Cannot reserve launch memory. Save and restart.";
@@ -147,7 +162,9 @@ static const char* failure(int rc) {
     case -100 - PN_QREASON_LCD_PREFLIGHT:
         return "Cannot keep the stock display active. Report this code.";
     case PNL_CX_DISK:
-        return "Check " VOLUME_NAME " next to launcher.tns.";
+        return "Check the selected disk next to launcher.tns.";
+    case -59:
+        return "Cannot open Nest for this disk. Check its folder and free space.";
     case PNL_LIVE_HANDLES:
     case PNL_LIVE_LOCK:
     case PNL_LIVE_LOGGER:
@@ -159,7 +176,7 @@ static const char* failure(int rc) {
 
 /* Report the four READID bytes only after remount and release. This is
  * the flash part ID, not a unit serial or an additional NAND transaction. */
-static __attribute__((noinline)) int finish(int rc, uint32_t nand_id) {
+int pn_cx_status(int rc, uint32_t nand_id) {
     if (rc == -100 - PN_QREASON_NAND_ID) {
         char message[] = "Unsupported NAND ID 00000000. Report this code.";
         unsigned start = sizeof("Unsupported NAND ID ") - 1;
@@ -170,33 +187,74 @@ static __attribute__((noinline)) int finish(int rc, uint32_t nand_id) {
     return report(rc, failure(rc));
 }
 
-int pn_main(int argc, char** argv) {
-    if (argc < 1 || !argv || !argv[0] || !available(14) || !available(30))
-        return 1;
+int pn_cx_host(uint32_t signature) {
+    if (signature != PNL_STOCK_SELECTION)
+        return 0;
+    if (!available(14) || !available(30))
+        return -1;
     uint32_t mode;
     __asm__ volatile("mrs %0,cpsr" : "=r"(mode));
     if ((mode & 0x3fu) != 0x13u || !hwtype() || subtype() != 0 ||
-        *(volatile const uint32_t*)0x10000020u != PNL_STOCK_SELECTION ||
         (*(volatile const uint32_t*)0x900a0000u & 0xffffffu) != 0x101u)
-        return report(-40, "Use the matching first-generation CX non-CAS host.");
-    static const uint8_t ids[] = {0, 1, 3, 5, 6, 33, 89};
+        return report(-40, "Use a supported first-generation CX non-CAS host.");
+    static const uint8_t ids[] = {0, 1, 2, 3, 5, 6, 15, 16, 19, 20, 33, 61, 74, 89};
     for (unsigned i = 0; i < sizeof ids; i++)
         if (!available(ids[i]))
             return report(-41, "Missing Ndless file or memory service.");
-    char path[128];
-    if (!native_path(path, argv[0]))
-        return report(-42, "Move the files to a shorter folder name.");
-    uint32_t mask = pnl_live_interrupts(0);
+    return 1;
+}
+int pn_cx_roots(const char* argv0, char path[128], struct pnnest_handoff* roots) {
+    if (argv0[0] == '/' && argv0[1] == '/')
+        argv0++;
+    if (!native_path(path, argv0))
+        return -42;
+    return pnnest_cx_setup(roots, path, "A:\\documents");
+}
+enum { BLOCK = 65536, LIMIT = BLOCK + BLOCK / 255 + 16 };
+static int expand(struct cx_stage* image, struct pn_disk_progress* ui, void* file, uint8_t* buf) {
+    if (seek_file(file, 0, 2))
+        return CX_STAGE_LENGTH;
+    long bytes = tell_file(file);
+    if ((bytes != PN_SETUP_BYTES && bytes != PN_BASE_BYTES) || seek_file(file, PN_CM_BYTES, 0))
+        return CX_STAGE_LENGTH;
+    uint32_t header[2];
+    if (read_file(header, 1, 8, file) != 8 || header[0] != 0x344c4e50 || header[1] != CX_LENGTH)
+        return CX_STAGE_LENGTH;
+    int rc = cx_stage_reserve(image, CX_LENGTH);
+    if (rc)
+        return rc;
+    pn_image_begin(ui, image->data, image->size);
+    uint32_t remain = PN_CX_BYTES - 8, crc = 0;
+    for (unsigned done = 0; done < CX_LENGTH; done += BLOCK) {
+        if (!ui->force_menu && (*(volatile uint16_t*)0x900e0014u & 256))
+            return PN_BACK_TO_MENU;
+        uint32_t n;
+        if (remain < 4 || read_file(&n, 1, 4, file) != 4 || !n || n > LIMIT || n > remain - 4 ||
+            read_file(buf, 1, n, file) != n || !pn_block_decode(image->data + done, BLOCK, buf, n))
+            return CX_STAGE_READ;
+        crc = pncp_crc32_extend(crc, image->data + done, BLOCK);
+        remain -= 4 + n;
+        pn_image_progress(ui, done + BLOCK, CX_LENGTH);
+    }
+    return !remain && crc == PAYLOAD_CRC ? 0 : -51;
+}
+int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
+                 struct pnnest_handoff* roots, uint32_t* nand_id) {
     struct cx_stage image = {0};
-    uint32_t nand_id = 0;
-    int rc = cx_stage_load(&image, argv[0], "guest.tns", CX_LENGTH);
-    if (!rc) {
-        uint8_t* work = stage_alloc(SCRATCH);
-        rc = work ? handoff(&image, work, path, &nand_id) : CX_STAGE_ALLOC;
-        if (work)
-            stage_free(work);
+    uint32_t mask = pnl_live_interrupts(0);
+    void* file = open_file(ui->payload, "rb");
+    int rc = CX_STAGE_OPEN;
+    if (file) {
+        uint8_t* block = stage_alloc(LIMIT);
+        rc = block ? expand(&image, ui, file, block) : CX_STAGE_ALLOC;
+        if (block)
+            stage_free(block);
+        if (close_file(file) && rc >= 0)
+            rc = CX_STAGE_CLOSE;
+        if (!rc)
+            rc = handoff(&image, work, path, nand_id, ui, roots);
         cx_stage_release(&image);
     }
     pnl_live_interrupts(mask);
-    return finish(rc, nand_id);
+    return rc;
 }

@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 .syntax unified
 .arm
+#ifdef PN_SPLIT_GATE
+.section .pn_irq_text,"ax",%progbits
+#else
 .text
+#endif
 .align 2
-#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI34_NATIVE_WINDOWS)
+#if (defined(PN_CM31_GUARD_MARKER) || defined(PN_SPLIT_GATE)) && defined(PN_SI34_NATIVE_WINDOWS)
 #define PN_WINDOW_RX
 /* ARM926 VIVT: keep both caches off while replacing the translation.
  * All intervening instructions and literal loads live in the shared,

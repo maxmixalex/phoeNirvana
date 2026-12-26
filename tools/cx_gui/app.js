@@ -5,7 +5,8 @@ const family = n => n === 1 ? "CAS" : "非 CAS";
 const modes = {
     create:{
         title:"将更新包"+(casTable ? "或完整 payload " : "")+"拖到这里",
-        hint:casTable ? "CX II 非 CAS .tco2 或 CM-C CAS .pncz.tns" : "CX II 非 CAS 6.4.0.74 的 .tco2",
+        hint:casTable?.cx ? "CM-C CAS 和一代 CX 非 CAS 通用 .pncz.tns，或 .tco2 更新包"
+            : casTable ? "CX II 非 CAS .tco2 或 CM-C CAS .pncz.tns" : "CX II 非 CAS 6.4.0.74 的 .tco2",
         action:"创建并下载", note:"仅生成虚拟盘，启动还需匹配的系统 payload。",
         accept:casTable ? ".tco2,.pncz,.tns" : ".tco2"
     },
@@ -23,6 +24,7 @@ const modes = {
 let mode, current, busy = false, target = 16;
 const nav = document.querySelectorAll("nav button");
 $("cmHelp").hidden = !casTable;
+if (casTable?.cx) $("cmHelp").textContent = "通用完整 payload 可以为两种机型建盘。建盘时选择实际机型，两种磁盘不能互换。";
 $("liteHelp").hidden = !casTable?.setups;
 function report(message = "", error = false) {
     $("message").hidden = !message;
@@ -37,11 +39,16 @@ function render() {
     const view = mode === "view", min = current?.size || 0;
     $("pick").disabled = $("name").disabled = busy;
     $("slim").hidden = busy || !current?.lite;
-    if (current?.lite) $("saving").textContent = "已有 CM 磁盘？精简后可省 "+format(casTable.length)+"。";
+    if (current?.lite) $("saving").textContent = "已有磁盘？精简后可省 "+format(current.saving)+"。";
+    $("hosts").hidden = !current?.unified;
+    for (const button of $("models").children) {
+        button.disabled = busy;
+        button.setAttribute("aria-pressed", String(current?.host === button.value));
+    }
     $("browse").textContent = current ? "重新选择" : "选择文件";
     $("settings").hidden = $("save").hidden = view || min === 80;
     $("action").textContent = busy ? "处理中…" : modes[mode].action;
-    $("save").disabled = busy || !current;
+    $("save").disabled = busy || !current || (current.unified && !current.host);
     for (const item of $("sizes").children) {
         item.setAttribute("aria-pressed",String(Number(item.value) === target));
         item.disabled = busy || Number(item.value) <= min;
@@ -92,8 +99,9 @@ function inspectResult(items) {
             if (type === "pnsc") {
                 row(table,name,family(info.family)+" · "+info.size+" MiB · 剩余 "+format(info.free));
             } else {
-                row(table,name,info.ram/MiB+" MiB RAM · 展开 "+format(info.raw)
-                    +(info.pages ? " · 带建盘数据" : ""));
+                const summary = info.cx ? "通用 · CM-C CAS / 一代 CX 非 CAS"
+                    : info.ram/MiB+" MiB RAM · 展开 "+format(info.raw);
+                row(table,name,summary+(info.pages ? " · 带建盘数据" : " · 仅供启动"));
             }
         }
         if (!profiles) details("p",area,"同时选择 boot.pnmi.tns 即可查看默认磁盘和已保存的配对。");
@@ -144,7 +152,7 @@ async function select(files) {
             }
             inspectResult(items);
             $("source").textContent = "已读取 "+files.length+" 个文件";
-            current = {type:"view",lite};
+            current = {type:"view",lite,saving:lite ? files[0].size-lite.length : 0};
         } else {
             const {src,type,name} = await readFile(files[0]);
             let hint;
@@ -160,17 +168,21 @@ async function select(files) {
             } else if (type === "tco2") {
                 const {data,declared} = await DiskTool.loadUpdate(src);
                 hint = "CX II 非 CAS · 6.4.0.74 · 系统映像展开后 "+format(declared);
-                $("note").textContent = "虚拟盘只包含系统资源。测试用盘请命名为 cxcheck。";
+                $("note").textContent = "适用于一代 CX 非 CAS。虚拟盘只包含系统资源。";
                 current = {type,data};
             } else if (type === "pncz" && casTable) {
                 const payload = DiskTool.inspectPayload(src);
-                if (payload.model !== 2 || payload.pages !== casTable.length)
-                    throw new Error("请使用带建盘数据的原配 CM 完整 payload。查看文件信息可选「查看配对」。");
-                hint = "CM-C CAS · 完整 payload · "+format(payload.ram)+" RAM";
+                const unified = payload.cx;
+                if (payload.model !== 2 || (unified && !casTable.cx) ||
+                    payload.pages !== casTable.length + (unified ? casTable.cx.length : 0))
+                    throw new Error("请选择原配完整 payload。精简版不含建盘数据。");
+                hint = unified ? "通用完整包 · 可为两种机型建盘"
+                    : "CM-C CAS · 完整 payload · "+format(payload.ram)+" RAM";
                 const lite = await DiskTool.compactCM(src,payload,casTable);
                 if (casTable.setups && !lite)
-                    throw new Error("所选文件与原配 CM 完整 payload 不符。请检查文件是否完整。");
-                current = {type,src,lite};
+                    throw new Error("所选文件与原配完整 payload 不符。请检查文件是否完整。");
+                if (unified) $("note").textContent = "请选择实际机型。两种磁盘不能互换。";
+                current = {type,src,lite,unified,saving:payload.pages};
             } else throw new Error("请选用"+modes.create.hint+"。");
             $("source").textContent = name;
             $("hint").textContent = hint;
@@ -197,7 +209,7 @@ $("compact").onclick = () => {
     report("已生成 payload-lite.pncz.tns。在计算器上替换时沿用原 payload 文件名，保留电脑上的完整包。");
 };
 async function download() {
-    if (busy || !current || mode === "view") return;
+    if (busy || !current || mode === "view" || $("save").disabled) return;
     busy = true;
     report();
     render();
@@ -208,7 +220,7 @@ async function download() {
         $("name").value = filename.slice(0,-9);
         const disk = mode === "grow" ? DiskTool.grow(current.src,target)
             : current.type === "tco2" ? DiskTool.freshCX(current.data,target)
-            : await DiskTool.freshCM(current.src,target,casTable);
+            : await DiskTool.freshPayload(current.src,target,casTable,current.host === "cx");
         saveBlob(disk,filename);
         report("已生成 "+filename+"（"+target+" MiB）。请在浏览器下载列表中查看。");
     } catch (error) {
@@ -218,6 +230,12 @@ async function download() {
         render();
     }
 }
+for (const button of $("models").children) button.onclick = () => {
+    if (busy || !current?.unified) return;
+    current.host = button.value;
+    report();
+    render();
+};
 for (const size of sizes) {
     const button = document.createElement("button");
     button.value = size;

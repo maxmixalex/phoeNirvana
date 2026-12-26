@@ -1,29 +1,29 @@
 /* SPDX-License-Identifier: MIT */
-#include "pn_guest_64.h"
+#include "pn_guest_lifecycle64.h"
 #include "cm24_temp_owner.h"
 #include "cm24_namespace_queue.h"
 #define FN(t,a) ((t)(uintptr_t)(a))
-#define MOUNT 0x114cc7d8u
-#define VFS_RECORDS 0x114ccc3cu
-#define POSIX_MAP 0x114cb29cu
-#define POSIX_RECORDS 0x114c46ccu
+#define MOUNT PNGL_MOUNT
+#define VFS_RECORDS PNG_VFS_RECORDS
+#define POSIX_MAP PNG_POSIX_MAP
+#define POSIX_RECORDS PNG_POSIX_RECORDS
 volatile struct pnft_cm24_state pnft_cm24;
 static uint32_t word(uint32_t a){return *(volatile uint32_t *)(uintptr_t)a;}
 static uint16_t half(uint32_t a){return *(volatile uint16_t *)(uintptr_t)a;}
-static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=0x12000000u-n;}
+static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=PN_GUEST_RAM_END-n;}
 static uint32_t cpsr(void){uint32_t x;__asm__ volatile("mrs %0,cpsr":"=r"(x));return x;}
 static uint32_t current(void){return FN(uint32_t (*)(void),PNG_CURRENT_TASK)();}
 static int normal(void){uint32_t s=cpsr();return ((s&31u)==0x13u||(s&31u)==0x1fu)&&!(s&0xc0u);}
 static uint32_t length(const char *s){uint32_t n=0;while(n<256u&&s[n])n++;return n;}
 static int same(const char *a,const char *b){
     if(length(a)>=256u||length(b)>=256u)return 0;
-    return FN(int (*)(const char *,const char *),0x104e58e4u)(a,b)==0;
+    return FN(int (*)(const char *,const char *),PNG_REL_COMPARE)(a,b)==0;
 }
 static int lease(struct pnns_cm24_lease *l){
     return l&&l->active&&!l->release_fault&&l->owner_entered&&l->drive_acquired&&l->list_acquired&&
-        l->task==current()&&word(0x1149a068u)==l->task&&ram(l->drive,0x224)&&
+        l->task==current()&&word(PNGL_EXECUTE)==l->task&&ram(l->drive,0x224)&&
         word(l->drive+0x14)==l->task&&word(l->drive+0x18)==1u&&
-        l->mount==MOUNT&&word(MOUNT)==0x114cc29cu&&word(MOUNT+12)==1u&&
+        l->mount==MOUNT&&word(MOUNT)==PNGL_A_OPS&&word(MOUNT+12)==1u&&
         word(MOUNT+16)==1u&&half(MOUNT+22)==l->handle&&
         pnq_cm24.active&&pnq_cm24.owner==l->task&&pnq_cm24.lease==(uint32_t)(uintptr_t)l&&
         pnq_cm24.vfs_mask==255u&&pnq_cm24.list_depth==1u;
@@ -34,7 +34,7 @@ static int describe(uint32_t table,uint32_t handle,uint32_t owner,int32_t fd,str
     if(n>=10u||word(p)!=(uint32_t)fd)return PNFT_IDENTITY;
     uint32_t v=VFS_RECORDS+16u*n,m=word(v+4),slot=word(v),capacity=half(table+8),entries=word(table+4);
     if(m!=MOUNT||!(word(v+8)&1u)||word(v+12)!=word(m+0x1c)||
-       word(m)!=0x114cc29cu||word(m+12)!=1u||half(m+22)!=handle||
+       word(m)!=PNGL_A_OPS||word(m+12)!=1u||half(m+22)!=handle||
        !capacity||capacity>128u||slot>=capacity||!ram(entries,capacity*0x368u))return PNFT_IDENTITY;
     uint32_t e=entries+slot*0x368u;
     if(word(e+0x35c)!=1u||word(e+0x354)!=table||half(e+0x358)!=handle||
@@ -59,7 +59,7 @@ static int bound(void){
 int pnft_cm24_arm(struct pnns_cm24_lease *l,const char *path){
     if(!normal()||!lease(l)||pnft_cm24.active||!path||length(path)>=256u)return PNFT_CONTEXT;
     char name[256];
-    int rc=FN(int (*)(const char *,uint32_t,char *),0x104cf76cu)(path,1,name);
+    int rc=FN(int (*)(const char *,uint32_t,char *),PNG_REL_CANONICAL)(path,1,name);
     if(rc||name[0]!='\\'||!name[1]||length(name)>=256u)return PNFT_PATH;
     for(uint32_t i=0;i<sizeof(pnft_cm24)/4;i++)((volatile uint32_t *)&pnft_cm24)[i]=0;
     pnft_cm24.owner=l->task;pnft_cm24.drive=l->drive;pnft_cm24.table=l->table;
@@ -93,7 +93,7 @@ int pnft_cm24_entry(struct pnns_cm24_lease *l,uint32_t entry,uint32_t slot){
 int pnft_cm24_archive_ready(const char *path){
     if(!normal()||current()!=pnft_cm24.owner||!bound()||!path)return 0;
     char name[256];
-    if(FN(int (*)(const char *,uint32_t,char *),0x104cf76cu)(path,1,name))return 0;
+    if(FN(int (*)(const char *,uint32_t,char *),PNG_REL_CANONICAL)(path,1,name))return 0;
     return same(name,(const char *)pnft_cm24.canonical);
 }
 int pnft_cm24_drop_descriptor(struct pnns_cm24_lease *l){
@@ -120,7 +120,7 @@ static int covers(const char *path,uint32_t ancestors){
     return same(path,prefix);
 }
 static int canonical(const char *path,uint32_t strip,char *out,uint32_t site,uint32_t offset,uint32_t ancestors){
-    int rc=FN(int (*)(const char *,uint32_t,char *),0x104cf76cu)(path,strip,out);
+    int rc=FN(int (*)(const char *,uint32_t,char *),PNG_REL_CANONICAL)(path,strip,out);
     if(rc||!pnft_cm24.active)return rc;
     ++pnft_cm24.canonical_calls;
     /* These are the final original normalized buffers of the held REL drive;
@@ -142,7 +142,7 @@ static int canonical(const char *path,uint32_t strip,char *out,uint32_t site,uin
      * their native drive-release/error path. Never wait while holding drive. */
     return -3023;
 }
-int pnft_cm24_canonical_open(const char *p,uint32_t f,char *o){return canonical(p,f,o,0x104cd86cu,0x1cu,0);}
-int pnft_cm24_canonical_delete(const char *p,uint32_t f,char *o){return canonical(p,f,o,0x104cd6d8u,0x1cu,0);}
-int pnft_cm24_canonical_rename_source(const char *p,uint32_t f,char *o){return canonical(p,f,o,0x104cdd94u,0x1cu,1);}
-int pnft_cm24_canonical_rename_target(const char *p,uint32_t f,char *o){return canonical(p,f,o,0x104cdf04u,0x11cu,1);}
+int pnft_cm24_canonical_open(const char *p,uint32_t f,char *o){return canonical(p,f,o,PNG_REL_OPEN_SITE,0x1cu,0);}
+int pnft_cm24_canonical_delete(const char *p,uint32_t f,char *o){return canonical(p,f,o,PNG_REL_DELETE_SITE,0x1cu,0);}
+int pnft_cm24_canonical_rename_source(const char *p,uint32_t f,char *o){return canonical(p,f,o,PNG_REL_RENAME_SOURCE_SITE,0x1cu,1);}
+int pnft_cm24_canonical_rename_target(const char *p,uint32_t f,char *o){return canonical(p,f,o,PNG_REL_RENAME_TARGET_SITE,0x11cu,1);}

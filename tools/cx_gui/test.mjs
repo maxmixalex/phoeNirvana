@@ -8,7 +8,7 @@ import { join } from "node:path";
 const source = ["disk","package","factory","profiles"]
     .map(k => readFileSync(new URL("./"+k+".js",import.meta.url),"utf8")).join("\n");
 const api = Function('"use strict";\n'+source+
-    "\nreturn {MiB,sizes,bytes,put,crc,diskName,inspectProfiles,inspectDisk,freshCX,grow,resources,compactCM,imageLayout};")();
+    "\nreturn {MiB,sizes,bytes,put,crc,checksum,diskName,inspectProfiles,inspectDisk,inspectPayload,freshCX,freshPayload,grow,resources,compactCM,imageLayout};")();
 const hash = data => createHash("sha256").update(data).digest("hex");
 const {MiB,bytes,put,crc} = api;
 
@@ -69,7 +69,46 @@ for (const src of [packA, packB]) {
     src[src.length-1] ^= 1;
     assert.equal(await api.compactCM(src,info,setup),null);
 }
-console.log("Synthetic disk, copy growth, compact exports and launcher preferences passed.");
+// A combined file keeps both startup streams on export and selects exactly
+// one of two dictionaries for disk creation. Only the framing is inspected.
+const cmBytes = 256, blocks = 368, blockBytes = 270;
+const prefix = cmBytes + 8 + (4+blockBytes)*blocks;
+const both = new Uint8Array(prefix+4096);
+both.set(bytes("PNCZ"));
+put(both,4,0x00800001);
+put(both,12,cmBytes-128);
+put(both,16,20*MiB);
+put(both,36,crc(both.subarray(128,cmBytes)));
+put(both,108,2);
+put(both,120,32*MiB);
+api.checksum(both.subarray(0,128),104);
+both.set(bytes("PNL4"),cmBytes);
+put(both,cmBytes+4,23*MiB);
+for (let pos=cmBytes+8; pos<prefix; pos+=blockBytes+4) put(both,pos,blockBytes);
+function dictionary(family) {
+    const image = new Uint8Array(16*MiB+22528);
+    both[prefix+(family-1)*2048+46] = image[46] = family;
+    return {length:2048, hashes:[hash(image)], runs:[[[2,1],[0,8202]]]};
+}
+const combined = {...dictionary(1), cx:dictionary(2), setups:{[hash(both)]:prefix}};
+const bothInfo = api.inspectPayload(both);
+assert.equal(bothInfo.base,prefix);
+assert.equal(bothInfo.pages,4096);
+const shorter = await api.compactCM(both,bothInfo,combined);
+assert.deepEqual(shorter,both.subarray(0,prefix));
+assert.equal(api.inspectPayload(shorter).pages,0);
+assert.equal(api.inspectPayload(shorter).cx,true);
+for (const cx of [false,true]) {
+    assert.equal((await api.freshPayload(both,16,combined,cx))[46],cx ? 2 : 1);
+    await assert.rejects(api.freshPayload(shorter,16,combined,cx));
+}
+assert.throws(() => api.inspectPayload(shorter.subarray(0,-1)));
+both[prefix-1] ^= 1;
+assert.equal(await api.compactCM(both,bothInfo,combined),null);
+await assert.rejects(api.freshPayload(both,16,combined,true));
+put(both,cmBytes+8,0);
+assert.throws(() => api.inspectPayload(both));
+console.log("Synthetic disk, copy growth, compact exports, combined files and preferences passed.");
 
 if (process.argv.length > 2) {
     const [update,folder] = process.argv.slice(2);

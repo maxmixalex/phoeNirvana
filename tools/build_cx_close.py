@@ -14,6 +14,9 @@ from build_cx_gate import LIMIT, PACKED, SHARED, TABLE
 from build_cx_resident import ARM, PAGE, ROOT
 
 BASE = 0x116D0000
+RETAINED = 0x116D3DC0
+NEST_ENTRY = 0x116D4000
+SETTINGS_PAGE = 0x116FA000
 LIFE = ROOT / "src/lifecycle/cx64"
 
 
@@ -114,7 +117,9 @@ def bind(gate: Path) -> dict[str, int]:
     return result
 
 
-def build(gate: Path, output: Path, *, menu: bool = False, restart: bool = False) -> None:
+def build(
+    gate: Path, output: Path, *, menu: bool = False, restart: bool = False, nest: bool = False
+) -> None:
     if restart and not menu:
         raise ValueError("a stock return requires explicit Settings confirmation")
     values = bind(gate)
@@ -144,6 +149,14 @@ def build(gate: Path, output: Path, *, menu: bool = False, restart: bool = False
         if menu
         else []
     )
+    if nest:
+        if not menu:
+            raise ValueError("Nest return requires the paired Settings menu")
+        menu_flags += [
+            f"-DPN_CX_NEST_ENTRY={NEST_ENTRY:#x}u",
+            f"-DPN_CX_UI_PAGE={SETTINGS_PAGE:#x}u",
+            "-Wl,--undefined=pnlog_cx64_resume,--undefined=pnns_cx64_release",
+        ]
     subprocess.run(
         [
             *ARM,
@@ -184,6 +197,8 @@ def build(gate: Path, output: Path, *, menu: bool = False, restart: bool = False
     end = max(
         address + size for address, size in names.values() if BASE <= address < BASE + 0x10000
     )
+    if nest and max(BASE + binary.stat().st_size, end) > RETAINED:
+        raise ValueError("CX close overlaps the Nest handoff")
     binary.write_bytes(binary.read_bytes().ljust(end - BASE, b"\0"))
     (output / "close.json").write_text(
         json.dumps({"base": BASE, "exports": exported, "bindings": values}, indent=2) + "\n"

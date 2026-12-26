@@ -104,8 +104,19 @@ int main(int argc, char** argv) {
     root = argv[1];
     fault = argv[2];
     buttons = argv[3];
+#ifdef PN_CX_BYTES
+    if (!strcmp(fault, "tail")) {
+        FILE* file = pn_fopen("/documents/payload.pncz.tns", "rb");
+        if (!file)
+            abort();
+        unsigned base = !strcmp(buttons, "cm") ? PN_CM_BYTES : PN_BASE_BYTES;
+        printf("%d\n", pn_disk_tail(file, base));
+        return pn_fclose(file);
+    }
+#endif
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
+    ui.cx = !strcmp(fault, "cx");
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
     const char* source = PN_BASE_BYTES ? NULL : "/disk.pages";
     ui.force_menu = *buttons != 0;

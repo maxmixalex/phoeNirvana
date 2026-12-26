@@ -149,9 +149,25 @@ function inspectPayload(src) {
     requireOK(magic(head,"PNCZ") && u32(head,4) === 0x800001 && src.length >= 146, bad);
     checksum(head,104,true);
     const packed = u32(head,12), raw = u32(head,16), model = u32(head,108);
-    const ram = u32(head,120), base = packed+128, pages = src.length-base;
+    const ram = u32(head,120), cm = packed+128;
     requireOK([1,2].includes(model) && ram === (model === 1 ? 64 : 32)*MiB
         && raw > 0 && raw < (model === 1 ? 40 : 24)*MiB && packed >= 18
-        && pages >= 0 && pages % B === 0 && crc(src.subarray(128,base)) === u32(head,36), bad);
-    return {model, packed, raw, ram, base, pages};
+        && cm <= src.length && crc(src.subarray(128,cm)) === u32(head,36), bad);
+    // A combined file adds a length-prefixed LZ4 stream. Walk its frame
+    // boundaries without decompressing or executing either system image.
+    const cx = magic(src,"PNL4",cm);
+    let base = cm;
+    if (cx) {
+        const expanded = u32(src,cm+4), block = 65536;
+        requireOK(model === 2 && expanded === 23*MiB,bad);
+        base += 8;
+        for (let done=0; done<expanded; done+=block) {
+            const length = u32(src,base);
+            base += 4+length;
+            requireOK(length && length <= block+Math.floor(block/255)+16 && base <= src.length,bad);
+        }
+    }
+    const pages = src.length-base;
+    requireOK(pages % B === 0,bad);
+    return {model, packed, raw, ram, base, pages, cx};
 }

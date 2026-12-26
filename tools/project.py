@@ -9,6 +9,15 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOT = "legacy/CM24/source/boot"
 CODEC = f"{BOOT}/compressed"
 PYTHON = (
+    "tools/cx_guest/blocks.py",
+    "tools/cx_guest/model_api.py",
+    "tools/cx_guest/product_ui.py",
+    "tools/cx_guest/splash.py",
+    "tools/pn_ui_text.py",
+    "tests/model/cx_product_ui.py",
+    "tools/cx_guest/nest.pyi",
+    "tools/cx_guest/power.pyi",
+    "tools/cx_guest/critical.pyi",
     "tools/cx_guest/check_launcher.py",
     "tools/cx_guest/check_stack.py",
     "tools/cx_guest/launcher.py",
@@ -114,6 +123,7 @@ PLATFORM = ("host/phoeplatform/board.py", "host/phoeplatform/guest64_services.py
 IDENTITY = (f"{BOOT}/src/platform_identity.c", "tests/model/platform_identity.c")
 C = (
     *IDENTITY,
+    "src/launcher_v2/pn_block.c",
     "src/boot_storage/pn_cx_disk.c",
     "src/cx_power/monitor.c",
     "src/cx_check/guest.c",
@@ -128,6 +138,10 @@ C = (
     "src/launcher_v2/disk_grow.c",
 )
 FORMAT_ONLY = (
+    "tests/model/blocks.c",
+    "src/launcher_v2/pn_block.h",
+    "src/launcher_v2/pn_cx_nest.c",
+    "src/boot_display/pn_cx_splash.c",
     "src/launcher_v2/pn_cx_flat.c",
     "src/launcher_v2/pn_cx_flat.h",
     "src/launcher_v2/pn_cx_launcher.c",
@@ -266,6 +280,16 @@ def check(task: str) -> None:
     elif task == "identity":
         with TemporaryDirectory() as folder:
             exe = str(Path(folder) / "identity")
+            run(
+                "cc",
+                *FLAGS,
+                "-Isrc/launcher_v2",
+                "src/launcher_v2/pn_block.c",
+                "tests/model/blocks.c",
+                "-o",
+                exe,
+            )
+            run(exe)
             run("cc", *FLAGS, *IDENTITY, "-o", exe)
             run(exe)
             for test in ("test_launcher_animation", "test_boot_animation"):

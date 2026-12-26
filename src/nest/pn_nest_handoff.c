@@ -39,7 +39,7 @@ static int trailing_zero(const char *s,uint32_t n) {
     return 1;
 }
 int pnnest_handoff_valid(const struct pnnest_handoff *r,uint32_t bytes,uint32_t signature) {
-    if(!r||bytes!=PNNEST_BOOT_CONTEXT_BYTES||signature!=0x102dc6b0u||
+    if(!r||bytes!=PNNEST_BOOT_CONTEXT_BYTES||signature!=PNNEST_STOCK_SIGNATURE||
        r->magic!=PNNEST_HANDOFF_MAGIC||r->version!=PNNEST_HANDOFF_VERSION||r->bytes!=sizeof(*r)||
        r->context_bytes!=bytes||r->stock_signature!=signature||r->reserved>1||
        r->commit!=(PNNEST_HANDOFF_MAGIC^r->crc32)||r->crc32!=crc(r))return 0;
@@ -126,4 +126,30 @@ int pnnest_handoff_install_authority(const struct pnnest_handoff *r,uint32_t con
     uint8_t *p=target;for(uint32_t i=0;i<target_bytes;i++)if(p[i])return -6101;
     uint32_t *header=target;header[0]=0x414e4e50u;header[1]=PNNEST_HANDOFF_VERSION;header[2]=epoch;header[3]=528;
     copy(p+16,r->launcher_queue,256);copy(p+272,r->host_documents,256);return 0;
+}
+
+
+int pnnest_handoff_native_paths(struct pnnest_handoff *dst,const char *program,const char *docs) {
+    uint32_t n=length(program),d=length(docs);
+    if(!dst||n<4||n>=256||d<3||d>=255)return -6101;
+    while(n&&program[n-1]!='\\')--n;
+    if(n<3||n+sizeof("nest\\")>256)return -6101;
+    struct pnnest_handoff value={0};
+    value.magic=PNNEST_HANDOFF_MAGIC;value.version=PNNEST_HANDOFF_VERSION;
+    value.bytes=sizeof(value);value.context_bytes=PNNEST_BOOT_CONTEXT_BYTES;
+    value.stock_signature=PNNEST_STOCK_SIGNATURE;value.reserved=1;
+    copy(value.launcher_queue,program,n);
+    copy(value.launcher_queue+n,"nest\\",sizeof("nest\\"));
+    copy(value.host_documents,docs,d);
+    if(docs[d-1]!='\\')value.host_documents[d++]='\\';
+    if(n<d)return -6101;
+    for(uint32_t i=0;i<d;i++){
+        uint8_t a=value.launcher_queue[i],b=value.host_documents[i];
+        if(a>='A'&&a<='Z')a+=32;
+        if(b>='A'&&b<='Z')b+=32;
+        if(a!=b)return -6101;
+    }
+    value.crc32=crc(&value);value.commit=value.magic^value.crc32;
+    if(!pnnest_handoff_valid(&value,PNNEST_BOOT_CONTEXT_BYTES,PNNEST_STOCK_SIGNATURE))return -6101;
+    copy(dst,&value,sizeof(value));return 0;
 }

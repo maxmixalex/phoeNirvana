@@ -62,7 +62,7 @@ def table(rows: list[dict[str, Any]], *, test_guest: bool = False) -> bytes:
     return bytes(data)
 
 
-def link(cap: Path, work: Path, disk: Path) -> None:
+def link(cap: Path, work: Path, disk: Path, *, animation: bool = False) -> None:
     meta = json.loads((cap / "capsule.json").read_bytes())
     if meta["shared"] != {"lo": SHARED, "hi": SHARED + 0x4000}:
         raise ValueError("resident and gateway addresses differ")
@@ -74,12 +74,17 @@ def link(cap: Path, work: Path, disk: Path) -> None:
             "-DPN_GUEST_CAS=0",
             "-DPN_GUEST_RAM_MIB=64",
             "-DPN_SI3_RESIDENT",
+            "-DPN_NEST_RUNTIME",
+            "-DPN_SI34_NATIVE_WINDOWS=1",
+            "-DPN_SPLIT_GATE=1",
+            *(["-DPN_SI3_BOOT_PROGRESS", "-Wl,--defsym=pnna_tick=0x116c9000"] if animation else []),
             "-fdata-sections",
             f"-Wl,-T,{SI3 / 'cx_gate.ld'},-z,max-page-size=4096",
             ROOT / "src/si2_runtime/model_boot_disk.c",
             ROOT / "src/virtual_disk/pnvb_block.c",
             SI3 / "gateway.c",
-            SI3 / "gateway.S",
+            SI3 / "native_window.S",
+            SI3 / "native_window.c",
             "-o",
             elf,
         ],
@@ -96,11 +101,30 @@ def link(cap: Path, work: Path, disk: Path) -> None:
     if len(data) != 0x4000 or struct.unpack_from("<I", data, cfg)[0] != 0x33475350:
         raise ValueError("unexpected gateway layout")
     struct.pack_into(
-        "<5I", data, cfg + 4, TABLE, meta["stack_top"], meta["entry"], meta["epoch"], sectors
+        "<5I",
+        data,
+        cfg + 4,
+        TABLE,
+        meta["stack_top"],
+        meta["entry"],
+        meta["epoch"],
+        sectors,
     )
     struct.pack_into("<I", data, symbols["pnsi_sectors"] - SHARED, sectors)
     binary.write_bytes(data)
-    pages = (cap / "pages.bin").read_bytes()
+    pages = bytearray((cap / "pages.bin").read_bytes())
+    entry = symbols["pnsg_window_yield"]
+    va = meta["window"]
+    row = next(item for item in meta["pages"] if item["va"] == va & -PAGE)
+    base = row["offset"] + va % PAGE
+    if (
+        not SHARED <= entry < SHARED + 0x4000
+        or entry & 3
+        or va % PAGE > PAGE - 16
+        or struct.unpack_from("<4I", pages, base) != (0x57474E50, 1, 0, 0)
+    ):
+        raise ValueError("resident/native IRQ handoff mismatch")
+    struct.pack_into("<I", pages, base + 8, entry)
     if len(pages) != len(meta["pages"]) * PAGE:
         raise ValueError("invalid page packing")
     tables = table(meta["pages"])
@@ -112,11 +136,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cold_ram", "live_ram", "disk", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--animation", action="store_true")
     instance_option(parser)
     args = parser.parse_args()
     launcher, name = args.instance
     native_path = launcher.rpartition("\\")[0] + "\\" + name
     args.output.mkdir(mode=0o700)
     capsule = args.output / "cap"
-    build(args.cold_ram, args.live_ram, capsule, args.disk, native_path, True, shared=SHARED)
-    link(capsule, args.output, args.disk)
+    build(
+        args.cold_ram,
+        args.live_ram,
+        capsule,
+        args.disk,
+        native_path,
+        True,
+        shared=SHARED,
+    )
+    link(capsule, args.output, args.disk, animation=args.animation)

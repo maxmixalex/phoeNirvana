@@ -3,6 +3,16 @@
 #define PHOE_NEST_HANDOFF_H
 #include <stdint.h>
 #include <stddef.h>
+#ifndef PNNEST_STOCK_SIGNATURE
+#ifdef PNNS_REL_PROFILE
+#define PNNEST_STOCK_SIGNATURE PNNS_REL_PROFILE
+#else
+#define PNNEST_STOCK_SIGNATURE 0x102dc6b0u
+#endif
+#endif
+/* Stock launcher adapter; the paths already come from the selected native mount. */
+struct pnnest_handoff;
+int pnnest_handoff_native_paths(struct pnnest_handoff *,const char *,const char *);
 #define PNNEST_HANDOFF_MAGIC 0x524e4e50u
 #define PNNEST_HANDOFF_VERSION 2u
 #define PNNEST_HANDOFF_OFFSET 0x4e0u
@@ -30,7 +40,7 @@ int pnnest_handoff_capture_native(struct pnnest_handoff *,uint32_t,const char *,
  * span maps to the matched capsule's private authority symbol. Requires a
  * zero528-byte target, non-overlap and native-root capture; does not execute
  * native OS APIs. Version2 additionally authorizes only the fixed read-only
- * launcher-parent/ndless/ndless_resources.tns resource, never its directory
+ * launcher-parent/pn-<stem>/ndless/ndless_resources.tns resource, never its directory
  * or an arbitrary sibling. This is never a gateway root-setting operation. */
 int pnnest_handoff_install_authority(const struct pnnest_handoff *,uint32_t,
     uint32_t,void *,uint32_t,uint32_t);
