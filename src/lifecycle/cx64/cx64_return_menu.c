@@ -3,6 +3,7 @@
  * UI engine. No restart is admitted until a complete native shutdown backend
  * is qualified; the initial module deliberately leaves that backend absent.
  */
+#include "../../save_service/pn_guest_64.h"
 #include <stdint.h>
 #include "native_return.h"
 #include "cx64_fs_sync.h"
@@ -80,7 +81,7 @@ int32_t pnret_cx64_close_documents(void *unused) {
 static void unavailable(void *parent) {
     const uint32_t config[2]={(uint32_t)(uintptr_t)dialog_id,0};
     int zh=chinese();
-    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648)
+    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),PNG_SHOW_DIALOG_BOX2)
         (parent,zh?title_zh:title_en,zh?unavailable_zh:unavailable_en,config);
 }
 
@@ -122,7 +123,7 @@ void pnret_cx64_activate(void *parent,uint32_t command,uint32_t event) {
 void *pnret_cx64_settings(void) {
     void *menu=pnret_original_settings();
     if(!menu) return menu;
-    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),0x1025ead8)
+    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNG_TI_DM_POPUPMENU_ADD)
         (chinese()?label_zh:label_en,PNRET_COMMAND,(void *)pnret_cx64_activate,0);
     if(item) {
         FN(void (*)(void *,uint32_t),0x1025ea14)(item,1);

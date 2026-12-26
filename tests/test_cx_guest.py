@@ -32,6 +32,16 @@ class Guest(unittest.TestCase):
         )
         self.files = {
             "manifest.txt": b"# TI-Nspire.tco2\r\n6.40.74\r\n",
+            "TI-Nspire.hdr": (
+                b"\x00\x11\x01\x80\x12"
+                b"1D"
+                b"\x80\xe1\x00"
+                b"\x80\x2e\x00\x07"
+                b"6.40.74"
+                b"\x80\x88\x10\x00\x00\x00\x00\x00\x00\x18\x00"
+            ),
+            "TI-Nspire.dat": b"1024 \r\n",
+            "TI-Nspire.img": b"stub",
             "samples.zip": self.samples,
             "resources.zip": nested({"x": b"live"}),
             "embedresources.zip": nested({"font": b"test"}),
@@ -52,6 +62,20 @@ class Guest(unittest.TestCase):
     def test_wrong_class_or_truncation(self) -> None:
         for data in [b"# TI-Nspire.tcc2\n6.40.74", b"", b"# TI-Nspire.tco2\n6.20.333"]:
             self.path.write_bytes(nested({**self.files, "manifest.txt": data}))
+            with self.assertRaises(ValueError):
+                Package(self.path)
+
+    def test_edition_from_image(self) -> None:
+        img = Package(self.path).image
+        self.assertEqual((img.product, img.end, img.flags), ("1D", 0x10000400, 24))
+        header = self.files["TI-Nspire.hdr"]
+        for bad in (
+            header.replace(b"1D", b"1C").replace(b"\xe1\x00", b"\xe1\x01"),
+            header.replace(b"6.40", b"6.20"),
+            header[:-3] + b"\0",
+            header[:3] + b"\x80\x1f\0",
+        ):
+            self.path.write_bytes(nested({**self.files, "TI-Nspire.hdr": bad}))
             with self.assertRaises(ValueError):
                 Package(self.path)
 

@@ -1,4 +1,4 @@
-// Only the three resource archives and the small sample list are read.
+// Read the small update descriptors and the three resource archives.
 // No OS executable is extracted or evaluated. See tools/cx_guest/package.py.
 function zip(data) {
     const bad = "资源包损坏或格式不符。请使用 CX II 非 CAS 的原始 .tco2。";
@@ -88,12 +88,54 @@ function resourceZip(items) {
     return out;
 }
 
-async function resources(src) {
-    const pkg = zip(src);
+// Read the short, uncompressed OS descriptor before allocating disk data.
+// A renamed CAS update must not be paired with a non-CAS disk.
+function imageLayout(h, n) {
+    const bad = "无法识别系统文件头。请使用原始 CX II 非 CAS 更新包。";
+    const fields = new Map();
+    requireOK(h.length > 4 && h[0] === 0 && h[1] === 17 && h[2] === 1 && !h[h.length-1],bad);
+    const view = new DataView(h.buffer,h.byteOffset,h.byteLength);
+    for (let p=3; p<h.length-1;) {
+        requireOK(p+2 < h.length,bad);
+        const code = view.getUint16(p), tag = code & 0xfff0;
+        p += 2;
+        let length = code & 15;
+        if (length >= 13) {
+            const count = 1 << (length-13);
+            requireOK(p+count < h.length,bad);
+            length = 0;
+            for (let i=0; i<count; i++) length = length*256 + h[p++];
+        }
+        requireOK(p+length < h.length,bad);
+        if ([0x8010,0x80e0,0x8020,0x8080].includes(tag)) {
+            const value = h.subarray(p,p+length);
+            requireOK(!fields.has(tag) || (tag === 0x8020 && equal(value,fields.get(tag))),bad);
+            fields.set(tag,value);
+        }
+        p += length;
+    }
+    const layout = fields.get(0x8080);
+    requireOK(utf8.decode(fields.get(0x8010)) === "1D" &&
+        fields.get(0x80e0)?.length === 1 && fields.get(0x80e0)[0] === 0,
+        "这不是 CX II 非 CAS 系统，不能给一代 CX 非 CAS 建盘。");
+    requireOK(utf8.decode(fields.get(0x8020)) === "6.40.74" && layout?.length === 8 &&
+        new DataView(layout.buffer,layout.byteOffset,8).getUint32(0) === 0x10000000,bad);
+    const size = utf8.decode(n).trim();
+    requireOK(/^\d+$/.test(size) && +size > 0 && +size <= 64*MiB,bad);
+    return +size;
+}
+
+async function updateInfo(pkg) {
     const bad = "请选用 CX II 非 CAS 6.4.0.74 的 .tco2 更新文件。";
-    requireOK(pkg.entries.keys().next().value === "manifest.txt",bad);
+    requireOK(pkg.entries.keys().next().value === "manifest.txt" && pkg.entries.has("TI-Nspire.img"),bad);
     const header = utf8.decode(await pkg.read("manifest.txt",16384)).split(/\r?\n/);
     requireOK(/^#\s*TI-Nspire\.tco2\s*$/.test(header[0]) && header[1]?.trim() === "6.40.74",bad);
+    return imageLayout(await pkg.read("TI-Nspire.hdr",4096),await pkg.read("TI-Nspire.dat",32));
+}
+
+async function loadUpdate(src) {
+    const pkg = zip(src);
+    const declared = await updateInfo(pkg);
     const items = [];
     for (const key of ["samples.zip","resources.zip","embedresources.zip"]) {
         const data = await pkg.read(key,8*MiB), nested = zip(data);
@@ -105,5 +147,9 @@ async function resources(src) {
         }
         items.push([key,data]);
     }
-    return [resourceZip(items),items[2][1]];
+    return {declared, data:[resourceZip(items),items[2][1]]};
+}
+
+async function resources(src) {
+    return (await loadUpdate(src)).data;
 }

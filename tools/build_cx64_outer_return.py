@@ -117,7 +117,9 @@ def load_outer(path):
 
 
 def build(runtime,inner,compiler,out,restart=False):
-    bound=bindings(runtime,inner);out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir();sources=[]
+    bound=bindings(runtime,inner);out.mkdir(parents=True,exist_ok=False);saved=out/'source/lifecycle/cx64';saved.mkdir(parents=True);sources=[]
+    abi=out/'source/save_service/pn_guest_64.h';abi.parent.mkdir()
+    shutil.copyfile(ROOT/'src/save_service/pn_guest_64.h',abi);sources.append(pin(abi))
     names=('cx64_outer_return.c','cx64_outer_return.h','cx64_outer_return.ld','cx64_inner_return.h','cx64_namespace.h','cx64_log_pause.h','cx64_fs_sync.h')
     for name in names:
         target=saved/name;shutil.copyfile(ROOT/'src/lifecycle/cx64'/name,target);sources.append(pin(target))

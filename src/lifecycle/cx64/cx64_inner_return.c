@@ -85,12 +85,12 @@ static int32_t driver_unmount(struct pnret_cx64_inner_receipt *r,uint32_t ops,ui
     if(ops==ZIP_OPS)FN(void (*)(uint32_t),0x100fd99c)(word(object+0x1c));
     uint32_t offset=ops==ZIP_OPS?0x24:0xc;
     if(word(object+offset)){
-        result=FN(int32_t (*)(uint32_t),0x103a8eec)(word(object+offset));
+        result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(word(object+offset));
         if(result)return call_result(r,result);
         put(object+offset,0);
     }
     put(object,0);*(volatile uint16_t *)(uintptr_t)(object+4)=0;
-    result=FN(int32_t (*)(uint32_t),0x103a8eec)(object);
+    result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(object);
     if(result)return call_result(r,result);
     return call_result(r,FN(int32_t (*)(uint16_t,uint32_t),0x1049607c)(h,0));
 }
@@ -113,7 +113,7 @@ static int32_t clear_users(struct pnret_cx64_inner_receipt *r,uint16_t h,uint32_
         if(result)return call_result(r,result);
         put(array+4*i,0);
     }
-    result=FN(int32_t (*)(uint32_t),0x103a8eec)(array);if(result)return call_result(r,result);
+    result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(array);if(result)return call_result(r,result);
     result=lock(r,5);if(result)return result;
     put(d+8,0);return unlock(r,5);
 }
@@ -158,10 +158,10 @@ static int32_t device_close(struct pnret_cx64_inner_receipt *r,uint32_t d,uint16
         if(result)return call_result(r,result);
     }
     if(close==0x100812f8u&&word(object+0x424)){
-        result=FN(int32_t (*)(uint32_t),0x103a8eec)(word(object+0x424));
+        result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(word(object+0x424));
         if(result)return call_result(r,result);
     }
-    return call_result(r,FN(int32_t (*)(uint32_t),0x103a8eec)(object));
+    return call_result(r,FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(object));
 }
 
 static int32_t remove_device(struct pnret_cx64_inner_receipt *r,const char *name,uint32_t expected_close,uint32_t bit){

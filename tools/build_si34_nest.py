@@ -51,7 +51,7 @@ SOURCES=['src/nest/'+n for n in ('pn_nest_path.c','pn_nest.h','pn_nest_sha256.h'
  'pn_nest_capacity.c','pn_nest_capacity.h',
  'pn_nest_native_cm24.c','pn_nest_ui_cm24.c','pn_nest_native_cm24.h','pn_nest_native_cm24.ld',
  'pn_nest_rel31.h','pn_nest_stock31_protocol.h')]+[
- 'src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
+ 'src/save_service/pn_guest_64.h','src/save_service/cm24_file_io.h','src/save_service/pn_save_replace.h',
  'src/save_service/cm24_namespace.h','src/lifecycle/cm24_fs_sync.h','src/lifecycle/cm24_log_pause.h',
  'src/si3_runtime/gateway.h','legacy/CM24/source/boot/compressed/memory.c']
 SOURCES+=['src/native_app/'+n for n in ('pn_native_app_cm24.c','pn_ndless_resource.h',

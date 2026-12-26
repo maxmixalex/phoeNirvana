@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Bounded native browser action for CM32. The original whole-file clipboard
  * keeps its memory protection. This action only queues a same-volume move. */
+#include "../save_service/pn_guest_64.h"
 #include "pn_nest_native_cm24.h"
 #include "pn_nest.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
@@ -54,7 +55,7 @@ static void status(void *parent,int result) {
     else body=zh?u"请先关闭文档，再选择文件或文件夹。":
         pnnest_cm24_english(english,"Close the document first, then select a file or folder.");
     static const char id[]="DLG PHOE - Nest queue action";const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
-    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
+    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),PNG_SHOW_DIALOG_BOX2)
         (parent,zh?u"移到 Nest":u"Move to Nest",body,config);
 }
 __attribute__((noinline)) static void move_activate(void *parent,uint32_t command,uint32_t event) {
@@ -74,7 +75,7 @@ NATIVE_ARM void pnnest_cm24_move_activate(void *parent,uint32_t command,uint32_t
 NATIVE_ARM void pnnest_cm24_context_menu(void *context,void *menu) {
     FN(void (*)(void *,void *),0x105fc460u)(context,menu);
     if(!menu||!browser())return;
-    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),0x1025ead8u)
+    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNG_TI_DM_POPUPMENU_ADD)
         (chinese()?u"移到 Nest":u"Move to Nest",MOVE_COMMAND,(void *)pnnest_cm24_move_activate,0);
     if(!item)return;
     FN(void (*)(void *,uint32_t),0x1025ea14u)(item,1);

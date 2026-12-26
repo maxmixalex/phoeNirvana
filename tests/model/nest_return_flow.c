@@ -3,6 +3,7 @@
  * from the product source by test_nest.py. No native address is executed and
  * the transfer boundary does not model files, NAND or durable recovery. */
 #include "pn_nest_native_cm24.h"
+#include "pn_guest_64.h"
 #include "pn_nest_cm24.h"
 #include "../../src/lifecycle/cm24_log_pause.h"
 #include <assert.h>
@@ -104,7 +105,7 @@ static void (*native_callback(uint32_t address))(void) {
     case 0x1004b704u:return (void (*)(void))current_document;
     case 0x10061c3cu:return (void (*)(void))language;
     case 0x10041044u:return (void (*)(void))dialog;
-    case 0x10041648u:return (void (*)(void))notice;
+    case PNG_SHOW_DIALOG_BOX2:return (void (*)(void))notice;
     default:assert(0);return 0;
     }
 }

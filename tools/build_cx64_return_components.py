@@ -86,12 +86,15 @@ def build(runtime_path, compiler, output, teardown_menu=False, outer_close=False
         f.seek(close-BASE); check(f.read(len(code)) == code, 'actual CX gateway code differs')
     output.mkdir(parents=True, exist_ok=False); manifests = {}; modules = {}
     for kind in ('menu', 'inner'):
-        out = output/kind; out.mkdir(); saved = out/'source'; saved.mkdir()
+        out = output/kind; out.mkdir(); saved = out/'source/lifecycle/cx64'; saved.mkdir(parents=True)
         names = ['cx64_return_menu.c', 'cx64_return_menu.S', 'cx64_return_menu.ld', 'cx64_fs_sync.c', 'cx64_fs_sync.h',
                  'cx64_log_pause.c', 'cx64_log_pause.h'] if kind == 'menu' else [
                  'cx64_inner_return.c', 'cx64_inner_return.h', 'cx64_inner_return.ld', 'cx64_namespace.c',
                  'cx64_namespace.h', 'cx64_log_pause.h', 'cx64_fs_sync.h']
-        sources = []
+        abi = out/'source/save_service/pn_guest_64.h'
+        abi.parent.mkdir()
+        shutil.copyfile(ROOT/'src/save_service/pn_guest_64.h', abi)
+        sources = [pin(abi)]
         for name in names:
             dst = saved/name; shutil.copyfile(ROOT/'src/lifecycle/cx64'/name, dst); sources.append(pin(dst))
         if kind == 'menu':

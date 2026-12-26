@@ -3,6 +3,7 @@
  * has concrete ownership but does not yet qualify every foreign FS client;
  * the bound module manifest must retain that limitation until gate closure.
  */
+#include "pn_guest_64.h"
 #include "cm24_save_publish.h"
 #ifdef PNFT_TEMP_OWNER
 #include "cm24_temp_owner.h"
@@ -66,20 +67,20 @@ int pnsp_resolve_paths(struct pnsp_paths *p,const char *docs,const char *cwd,con
 static int32_t current_drive(void){return FN(int32_t (*)(void),0x104952e4u)();}
 static int cwd_stable(void){
     char cwd[256];char normalized[256];
-    if(current_drive()!=0||FN(char *(*)(char *,uint32_t),0x10492718u)(cwd,sizeof(cwd))!=cwd||
+    if(current_drive()!=0||FN(char *(*)(char *,uint32_t),PNG_GETCWD)(cwd,sizeof(cwd))!=cwd||
        !directory(normalized,cwd))return 0;
     uint32_t n=len(normalized);return n==len(pnsp_cm24.paths.cwd)&&equal(normalized,pnsp_cm24.paths.cwd,n);
 }
 static int sync_owner(void *unused){(void)unused;return pnfs_cm24_sync(&pnsp_cm24.sync);}
 void pn34_save_note_error(uint32_t reason,int32_t status){
     if(pnsp_cm24.busy&&pnsp_cm24.stage==4&&pnsp_cm24.serialization_called&&
-       FN(uint32_t (*)(void),0x10429b58u)()==pnsp_cm24.task){
+       FN(uint32_t (*)(void),PNG_CURRENT_TASK)()==pnsp_cm24.task){
         pnsp_cm24.native_error_bits|=reason;pnsp_cm24.native_last_status=status;
     }
 }
 void pn34_save_note_source(uint32_t source){
     if(pnsp_cm24.busy&&pnsp_cm24.stage==4&&pnsp_cm24.serialization_called&&
-       FN(uint32_t (*)(void),0x10429b58u)()==pnsp_cm24.task)
+       FN(uint32_t (*)(void),PNG_CURRENT_TASK)()==pnsp_cm24.task)
         pnsp_serializer.failure_sources|=source;
 }
 __attribute__((noinline,noreturn)) void pnsp_cm24_terminal(void){
@@ -181,12 +182,12 @@ int pn34_save_guard(void *document,const char *filename){
     if(!document||!filename)return failed(PNSP_CONTEXT,0);
     pnsp_cm24.document=(uint32_t)(uintptr_t)document;
     pnsp_cm24.previous_modified=((volatile uint32_t *)document)[4];
-    pnsp_cm24.task=FN(uint32_t (*)(void),0x10429b58u)();pnsp_cm24.busy=1;pnsp_cm24.stage=1;
+    pnsp_cm24.task=FN(uint32_t (*)(void),PNG_CURRENT_TASK)();pnsp_cm24.busy=1;pnsp_cm24.stage=1;
     uint32_t status;__asm__ volatile("mrs %0,cpsr":"=r"(status));
     if(!pnsp_cm24.task||((status&31u)!=0x13u&&(status&31u)!=0x1fu)||(status&0xc0u))
         return failed(PNSP_CONTEXT,0);
-    char cwd[256];const char *docs=FN(const char *(*)(void),0x100219c0u)();
-    if(current_drive()!=0||FN(char *(*)(char *,uint32_t),0x10492718u)(cwd,sizeof(cwd))!=cwd||
+    char cwd[256];const char *docs=FN(const char *(*)(void),PNG_GET_DOCUMENTS_DIR)();
+    if(current_drive()!=0||FN(char *(*)(char *,uint32_t),PNG_GETCWD)(cwd,sizeof(cwd))!=cwd||
        pnsp_resolve_paths(&pnsp_cm24.paths,docs,cwd,filename))return failed(PNSP_PATH,0);
     uint32_t publication=0;
 acquire:

@@ -50,8 +50,19 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("update", "output"):
         p.add_argument(name, type=Path)
+    p.add_argument(
+        "--cx-check",
+        action="store_true",
+        help="write only a fresh 16 MiB test disk in a new directory",
+    )
     a = p.parse_args()
-    create(Package(a.update), a.output)
+    package = Package(a.update)
+    if a.cx_check:
+        disk = container(blank(package.resources()))
+        a.output.mkdir()
+        (a.output / "cxcheck.pnsc.tns").write_bytes(disk)
+    else:
+        create(package, a.output)
 
 
 if __name__ == "__main__":

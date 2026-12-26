@@ -7,6 +7,8 @@ import re
 import zipfile
 from pathlib import Path
 
+from .image import inspect
+
 RESOURCES = ("samples.zip", "resources.zip", "embedresources.zip")
 
 
@@ -24,6 +26,9 @@ class Package:
             if len(header) < 2 or not re.fullmatch(rb"#\s*TI-Nspire\.tco2\s*", header[0]):
                 raise ValueError("expected a CX II non-CAS update")
             self.version = header[1].strip().decode("ascii")
+            self.image = inspect(z)
+            if self.image.cas or self.image.version != self.version:
+                raise ValueError("the OS descriptor does not match the non-CAS manifest")
             if self.version != "6.40.74":
                 raise ValueError("resource layout is defined for OS 6.4.0.74")
 

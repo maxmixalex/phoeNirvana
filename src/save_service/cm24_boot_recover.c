@@ -3,6 +3,7 @@
  * Failure deliberately stops before ordinary file users. Native error UI and
  * full crash/foreign-client qualification remain separate integration gates.
  */
+#include "pn_guest_64.h"
 #include "cm24_boot_recover.h"
 #ifdef PN_BROWSER_RUNTIME
 extern void pnbc_cm24_directory_event(uint32_t,int32_t);
@@ -25,7 +26,7 @@ struct pnbr_cm24_receipt pnbr_cm24;
 const uint32_t pnbr_pending_save_mode=1;
 static void zero(void *v,uint32_t n){uint8_t *p=v;while(n--)*p++=0;}
 static uint32_t word(uint32_t a){return *(volatile uint32_t *)(uintptr_t)a;}
-static uint32_t task(void){return FN(uint32_t (*)(void),0x10429b58u)();}
+static uint32_t task(void){return FN(uint32_t (*)(void),PNG_CURRENT_TASK)();}
 /* Read the native ARM service context, independently of the portable helper's
  * Thumb execution bit. The mode and interrupt masks remain unmodified. */
 NATIVE_ARM __attribute__((noinline)) static uint32_t native_status(void){
@@ -72,9 +73,9 @@ static int32_t boot_unlink(const char *name){
 }
 static const struct cm24_file_api boot_file_api={
     boot_stat,boot_open,boot_read,
-    (int32_t (*)(int32_t,const void *,uint32_t))0x10494b54u,
-    (int32_t (*)(int32_t))0x10491ca8u,
-    boot_rename,boot_unlink,(int32_t *(*)(void))0x1048e0e0u
+    (int32_t (*)(int32_t,const void *,uint32_t))PNG_WRITE,
+    (int32_t (*)(int32_t))PNG_CLOSE,
+    boot_rename,boot_unlink,(int32_t *(*)(void))PNG_ERRNO_ADDR
 };
 
 static void lower_result(uint32_t kind,int32_t status){
@@ -145,7 +146,7 @@ static int first(void *unused,const char *path,struct pnbr_entry *e){
     zero(pnbr_cm24.dstat,sizeof(pnbr_cm24.dstat));
     pnbr_cm24.expected_lower=1;pnbr_cm24.lower_expected_sequence=pnbr_cm24.lower_calls;
     pnbr_cm24.cursor_first_calls++;
-    int32_t rc=FN(int32_t (*)(void *,const char *),0x1049691cu)(pnbr_cm24.dstat,p);
+    int32_t rc=FN(int32_t (*)(void *,const char *),PNG_NU_GET_FIRST)(pnbr_cm24.dstat,p);
     return checked_status(rc,1,e);
 }
 static int next(void *unused,struct pnbr_entry *e){
@@ -153,13 +154,13 @@ static int next(void *unused,struct pnbr_entry *e){
     feed_watchdog();
     pnbr_cm24.expected_lower=2;pnbr_cm24.lower_expected_sequence=pnbr_cm24.lower_calls;
     pnbr_cm24.cursor_next_calls++;
-    int32_t rc=FN(int32_t (*)(void *),0x104968bcu)(pnbr_cm24.dstat);
+    int32_t rc=FN(int32_t (*)(void *),PNG_NU_GET_NEXT)(pnbr_cm24.dstat);
     return checked_status(rc,0,e);
 }
 static int close_cursor(void *unused){
     (void)unused;if(!pnbr_cm24.native_cursor_active||!cursor_identity())return PNBR_CONTEXT;
     pnbr_cm24.cursor_close_calls++;
-    int32_t rc=FN(int32_t (*)(void *),0x10496850u)(pnbr_cm24.dstat);pnbr_cm24.last_nu_status=rc;
+    int32_t rc=FN(int32_t (*)(void *),PNG_NU_DONE)(pnbr_cm24.dstat);pnbr_cm24.last_nu_status=rc;
     if(rc||pnbr_cm24.dstat[0x124/4]||pnbr_cm24.dstat[0x128/4])return PNBR_DIRECTORY;
     pnbr_cm24.native_cursor_active=0;return PNBR_OK;
 }
@@ -251,7 +252,7 @@ __attribute__((noinline)) static void pending_notice(void){
     int zh=language&&language[0]=='z'&&language[1]=='h';
     static const char id[]="DLG PHOE - Save";
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
-    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
+    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),PNG_SHOW_DIALOG_BOX2)
         (0,zh?u"保存尚未完成":u"Unfinished save",
          zh?u"未完成的 .pn34tmp.tns 已保留。请打开并用新名称另存为；无法打开时保留副本。":
             u"Unfinished .pn34tmp.tns kept. Open and Save As a new name. Keep unreadable copies.",config);

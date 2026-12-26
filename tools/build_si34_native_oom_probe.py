@@ -173,6 +173,10 @@ def build(compiler,out,save_manifest,font_plan,raw,trigger_attempt=1,final_press
         if q.suffix!='.h' or q.name=='cm24_oom_probe.h':continue
         target=saved/q.name;check(not target.exists(),'duplicate dependency header')
         shutil.copyfile(q,target);sources.append(pin(target))
+    # Older save-module archives predate the shared guest ABI header.
+    abi=saved/'pn_guest_64.h'
+    if not abi.exists():
+        shutil.copyfile(ROOT/'src/save_service'/abi.name,abi);sources.append(pin(abi))
     helper=saved/Path(__file__).name;shutil.copyfile(__file__,helper);sources.append(pin(helper))
     compiler=Path(shutil.which(str(compiler)) or compiler).resolve(strict=True);elf=out/'native-oom-probe.elf'
     command=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin',

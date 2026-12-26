@@ -19,7 +19,7 @@ BASE,START,END=0x10000000,0x116d2000,0x116d4000
 IMPORTS=('pnns_cm24_acquire','pnns_cm24_release','pnfs_cm24_sync',
          'cm24_file_owner_init','cm24_native_file_api','cm24_file_io','pnsv_recover')
 SOURCES=['src/save_service/'+x for x in ('pn_boot_recover.c','pn_boot_recover.h',
- 'cm24_boot_recover.c','cm24_boot_recover.h','cm24_boot_recover.ld',
+ 'cm24_boot_recover.c','cm24_boot_recover.h','pn_guest_64.h','cm24_boot_recover.ld',
  'pn_save_replace.h','cm24_file_io.h','cm24_namespace.h')]+['src/lifecycle/cm24_fs_sync.h']
 GUARDS=((0x1002f474,0x1002f7ec),(0x10496850,0x10496998),
         (0x104cc4e0,0x104cca6c),(0x104d3110,0x104d347c),

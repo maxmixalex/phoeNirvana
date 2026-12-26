@@ -22,6 +22,7 @@ PYTHON = (
     "tools/prepare_cx2.py",
     "tools/cx_guest/__init__.py",
     "tools/cx_guest/package.py",
+    "tools/cx_guest/image.py",
     "tools/cx_guest/factory.py",
     "tools/cx_guest/check_abi.py",
     "tools/build_cx_disks.py",
@@ -33,6 +34,7 @@ PYTHON = (
     "tools/cx64_raster_handoff.py",
     "tools/cx64_raster_model.py",
     "tests/test_cx_guest.py",
+    "tests/test_cx_abi.py",
     "tests/test_manuf.py",
     "tests/test_cx_power.py",
     "tests/test_nand_inspect.py",
@@ -49,6 +51,7 @@ CX_TESTS = (
     "tools/cx_guest/volume.py",
     "tools/cx_guest/rel.py",
     "src/cx_power",
+    "src/cx_check",
 )
 NAND_TESTS = (
     "tools/nand/device/check_capture.py",
@@ -69,6 +72,8 @@ C = (
     *IDENTITY,
     "src/boot_storage/pn_cx_disk.c",
     "src/cx_power/monitor.c",
+    "src/cx_check/guest.c",
+    "src/cx_check/check.c",
     "src/cx_power/handoff.c",
     "src/cx_power/charge_events.c",
     "src/board_info/capture.c",
@@ -108,6 +113,7 @@ FORMAT_ONLY = (
     "tests/model/grow.c",
 )
 FLAGS = (
+    "-Isrc/boot_storage",
     "-std=c11",
     "-Wall",
     "-Wextra",

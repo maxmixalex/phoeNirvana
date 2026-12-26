@@ -3,6 +3,7 @@
  * replacement filesystem. Root/build integration must map/link this module,
  * both resident Nest ops and the matched versioned launcher context together.
  * No real-device qualification or strong lower barrier is asserted here. */
+#include "../save_service/pn_guest_64.h"
 #include "pn_nest_native_cm24.h"
 #include "pn_nest_cm24.h"
 #include "pn_nest_handoff.h"
@@ -89,7 +90,7 @@ static int held(void *unused) {
     (void)unused;struct pnns_cm24_lease *l=active_lease;
     if(!l||!l->active||l->release_fault||l->teardown_transferred||!l->task||
        l->task!=word(0x1149a060u)||l->task!=word(0x1149a068u)||
-       l->task!=FN(uint32_t (*)(void),0x10429b58u)()||
+       l->task!=FN(uint32_t (*)(void),PNG_CURRENT_TASK)()||
        !l->mount||!l->drive||!l->table)return PNNEST_BUSY;
     return 0;
 }
@@ -294,14 +295,14 @@ static int guest_next(uint32_t index,uint32_t *size,uint32_t *kind) {
     int rc=held(0);if(rc)return rc;
     uint32_t before=pnnest_native_cm24.lower_calls;
     zero(guest_cursor,sizeof(guest_cursor));pnnest_native_cm24.lower_expected=1;
-    int32_t native=FN(int32_t (*)(void *,const char *),0x1049691cu)(guest_cursor,guest_pattern);
+    int32_t native=FN(int32_t (*)(void *,const char *),PNG_NU_GET_FIRST)(guest_cursor,guest_pattern);
     int opened=native==0;rc=held(0);if(rc)return rc;
     rc=scan_status(native,before);
     for(uint32_t i=0;!rc&&i<index;i++) {
         if((rc=held(0)))break;
         FN(void (*)(void),0x10338ee4u)();
         before=pnnest_native_cm24.lower_calls;pnnest_native_cm24.lower_expected=2;
-        native=FN(int32_t (*)(void *),0x104968bcu)(guest_cursor);
+        native=FN(int32_t (*)(void *),PNG_NU_GET_NEXT)(guest_cursor);
         rc=held(0);if(rc)break;
         rc=scan_status(native,before);
     }
@@ -316,7 +317,7 @@ static int guest_next(uint32_t index,uint32_t *size,uint32_t *kind) {
     if(opened) {
         int lease=held(0);if(lease)return lease;
         if(!cursor_valid())return PNNEST_IO;
-        native=FN(int32_t (*)(void *),0x10496850u)(guest_cursor);
+        native=FN(int32_t (*)(void *),PNG_NU_DONE)(guest_cursor);
         lease=held(0);if(lease)return lease;
         if(native)rc=PNNEST_IO;
     }
@@ -1027,7 +1028,7 @@ static void show_status(void *parent) {
      * otherwise a nested menu rebuild can show the same notice again. */
     pnnest_native_cm24.notice_pending=0;
     status_visible=1;
-    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041648u)
+    FN(void (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),PNG_SHOW_DIALOG_BOX2)
         (parent,u"Nest",body,config);
     status_visible=0;
 }
@@ -1046,8 +1047,13 @@ NATIVE_ARM void pnnest_cm24_log_levels(uint32_t levels) {
  * disconnect name changes from ERROR to INFO. Unexpected disconnects while
  * running, other errors and all arguments/cleanup retain the original path.
  * The tail call restores the incoming stack, r12, lr and CPSR exactly. */
+#define NEST_ASM_LITERAL_(x) #x
+#define NEST_ASM_LITERAL(x) NEST_ASM_LITERAL_(x)
 __attribute__((naked,noinline,target("arm"))) void pnnest_cm24_stream_log(void) {
     __asm__ volatile(
+#if !defined(PN_GUEST_CAS) || PN_GUEST_CAS
+        /* Only the CAS build has a mapped disconnect string. On non-CAS,
+         * keep every original log argument and forward directly. */
         "push {r12, lr}\n"
         "mrs lr, cpsr\n"
         "push {lr}\n"
@@ -1063,8 +1069,11 @@ __attribute__((naked,noinline,target("arm"))) void pnnest_cm24_stream_log(void) 
         "1: pop {lr}\n"
         "msr cpsr_fsxc, lr\n"
         "pop {r12, lr}\n"
-        "ldr pc, =0x100cf68c\n");
+#endif
+        "ldr pc, =" NEST_ASM_LITERAL(PNG_LOG_SYSTEM_VAARG) "\n");
 }
+#undef NEST_ASM_LITERAL
+#undef NEST_ASM_LITERAL_
 /* Exact original main-loop first-UI callback.  The original initializer must
  * finish its document/Home selection and redraw before the pending startup
  * notice enters the modal dispatcher.  This is not called from the storage

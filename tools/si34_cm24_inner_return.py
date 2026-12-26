@@ -92,7 +92,7 @@ def main():
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
     rm,_,rs=load_module(a.return_module);check(rm.get('logger_pause_probe')and rm.get('inner_detach_probe'),'inner menu required')
     source_paths=[ROOT/'src/lifecycle'/n for n in ('cm24_inner_return.c','cm24_inner_return.h','cm24_inner_return.ld','cm24_log_pause.h','cm24_fs_sync.h')]
-    source_paths += [ROOT/'src/save_service'/n for n in ('cm24_namespace.c','cm24_namespace.h')]
+    source_paths += [ROOT/'src/save_service'/n for n in ('cm24_namespace.c','cm24_namespace.h','pn_guest_64.h')]
     if a.nest_module:source_paths += [ROOT/'src/nest'/n for n in ('pn_nest.h','pn_nest_native_cm24.h')]
     source_paths.append(Path(__file__));sources=[]
     for source in source_paths:

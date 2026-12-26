@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "pn_guest_64.h"
 #include "cm24_namespace.h"
 #ifdef PNNS_RECURSIVE_QUEUE
 #include "cm24_namespace_queue.h"
@@ -50,7 +51,7 @@ static int identity(struct pnns_cm24_lease *l){
         ram(l->table,12)&&word(l->table)==l->table_mutex;
 }
 static int readonly_source(struct pnns_cm24_lease *l,uint32_t entry,uint32_t slot){
-    static const char name[]="\\phoe-os.tcc2";
+    static const char name[]=PNG_RESOURCE;
     if(half(entry+0x244)||half(entry+0x360)!=slot||word(entry+0x364)!=l->task||
        word(entry+0x354)!=l->table||word(entry+0x35c)!=1u)return 0;
     for(uint32_t i=0;i<sizeof(name);i++)if(byte(entry+0x254+i)!=(uint8_t)name[i])return 0;
@@ -155,7 +156,7 @@ int32_t pnns_cm24_acquire(struct pnns_cm24_lease *l){
     for(uint32_t i=0;i<sizeof(*l)/4;i++)((uint32_t *)l)[i]=0;
     uint32_t status=cpsr();l->old_if=status&0xc0u;
     if(((status&31u)!=0x13u&&(status&31u)!=0x1fu)||l->old_if)return l->result=PNNS_CONTEXT;
-    l->task=FN(uint32_t (*)(void),0x10429b58u)();
+    l->task=FN(uint32_t (*)(void),PNG_CURRENT_TASK)();
     if(!ordinary_task(l->task)||word(PROTECT)||word(PROTECT+4))return l->result=PNNS_CONTEXT;
     l->old_preemption=byte(l->task+0x1b)?10u:8u;
     int32_t old=FN(int32_t (*)(uint32_t),0x103a84a0u)(8);

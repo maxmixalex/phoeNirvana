@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "../save_service/pn_guest_64.h"
 #include "pn_nest_cm24.h"
 #include "pn_nest_sha256.h"
 #include <stddef.h>
@@ -20,7 +21,7 @@ static int directory(const char *s,uint32_t *out) {
     *out=n;return 1;
 }
 const char *pnnest_cm24_documents(void) {
-    return ((const char *(*)(void))(uintptr_t)0x100219c0u)();
+    return ((const char *(*)(void))(uintptr_t)PNG_GET_DOCUMENTS_DIR)();
 }
 static int directory_kind(const struct pnnest_cm24_source *guard,
     int (*read_kind)(void *,const char *,uint32_t *),void *owner,const char *path) {

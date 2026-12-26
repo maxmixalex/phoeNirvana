@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "pn_guest_64.h"
 #include "cm24_oom_probe.h"
 #include "cm24_save_publish.h"
 #include "cm24_temp_owner.h"
@@ -15,9 +16,9 @@ void *memset(void *p,int value,uint32_t bytes){
 static uint32_t word(uint32_t a){return *(volatile uint32_t *)(uintptr_t)a;}
 static int ram(uint32_t a,uint32_t n){return !(a&3u)&&n<=0x2000000u&&a>=0x10000000u&&a<=0x12000000u-n;}
 static uint32_t cpsr(void){uint32_t v;__asm__ volatile("mrs %0,cpsr":"=r"(v));return v;}
-static uint32_t current(void){return FN(uint32_t (*)(void),0x10429b58u)();}
+static uint32_t current(void){return FN(uint32_t (*)(void),PNG_CURRENT_TASK)();}
 static int normal(void){uint32_t s=cpsr();return ((s&31u)==0x13u||(s&31u)==0x1fu)&&!(s&0xc0u);}
-static uint32_t errno_value(void){int32_t *p=FN(int32_t *(*)(void),0x1048e0e0u)();return p?(uint32_t)*p:0;}
+static uint32_t errno_value(void){int32_t *p=FN(int32_t *(*)(void),PNG_ERRNO_ADDR)();return p?(uint32_t)*p:0;}
 static uint32_t final_wrapper(void){
     uint32_t v=(uint32_t)(uintptr_t)__pnmp_final_pressure_wrapper;
     /* This linker value may be zero; do not assume a C object's address is nonzero. */
@@ -100,7 +101,7 @@ static void release(struct pnmp_record *r){
     if(!normal()||current()!=pnmp_cm24.task||!describe(r->pointer,r->requested,&now)||
        now.kind!=r->kind||now.owner!=r->owner||now.extent!=r->extent)fault(6);
     r->free_called=1;
-    FN(void (*)(void *),0x104210e8u)((void *)(uintptr_t)r->pointer);
+    FN(void (*)(void *),PNG_FREE)((void *)(uintptr_t)r->pointer);
     r->free_returned=1;
     if(!freed(r))fault(7);
     r->free_verified=1;
@@ -113,7 +114,7 @@ __attribute__((noinline)) void pnmp_after_ledger_release(void){__asm__ volatile(
 __attribute__((noinline)) void *pnmp_pressure_allocate(uint32_t phase,uint32_t request){
     if(phase==5u&&final_wrapper())
         return FN(void *(*)(uint32_t),0x103292e0u)(request);
-    return FN(void *(*)(uint32_t),0x10421120u)(request);
+    return FN(void *(*)(uint32_t),PNG_MALLOC)(request);
 }
 __attribute__((section(".text.entry"))) void *pnmp_archive_allocate(uint32_t request){
     uint32_t lr=(uint32_t)(uintptr_t)__builtin_return_address(0);
@@ -138,7 +139,7 @@ __attribute__((section(".text.entry"))) void *pnmp_archive_allocate(uint32_t req
     pnmp_cm24.pool_count_before=word(0x11486a5cu);
     if(pnmp_cm24.default_pool!=PSMEM)fault(3);
     if(final_wrapper()&&word(0x11406e3cu)!=0x10068288u)fault(10);
-    struct pnmp_record *records=FN(void *(*)(uint32_t),0x10421120u)(PNMP_LEDGER_BYTES);
+    struct pnmp_record *records=FN(void *(*)(uint32_t),PNG_MALLOC)(PNMP_LEDGER_BYTES);
     pnmp_cm24.ledger=(uint32_t)(uintptr_t)records;
     if(!records)fault(4);
     struct pnmp_record ledger={0};ledger.pointer=pnmp_cm24.ledger;ledger.requested=PNMP_LEDGER_BYTES;

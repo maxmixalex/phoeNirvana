@@ -8,11 +8,22 @@ import { join } from "node:path";
 const source = ["disk","package","factory","profiles"]
     .map(k => readFileSync(new URL("./"+k+".js",import.meta.url),"utf8")).join("\n");
 const api = Function('"use strict";\n'+source+
-    "\nreturn {MiB,sizes,bytes,put,crc,diskName,inspectProfiles,inspectDisk,freshCX,grow,resources,compactCM};")();
+    "\nreturn {MiB,sizes,bytes,put,crc,diskName,inspectProfiles,inspectDisk,freshCX,grow,resources,compactCM,imageLayout};")();
 const hash = data => createHash("sha256").update(data).digest("hex");
 const {MiB,bytes,put,crc} = api;
 
 // Reference digests from cx_guest.factory.container(blank(...)) and grow_disk.grow.
+const descriptor = new Uint8Array([
+    0,17,1, 0x80,0x12,49,68, 0x80,0xe1,0, 0x80,0x2e,0,7,...bytes("6.40.74"),
+    0x80,0x88,16,0,0,0,0,0,0,24,0
+]);
+assert.equal(api.imageLayout(descriptor,bytes("1024 \r\n")),1024);
+assert.throws(() => api.imageLayout(descriptor.subarray(0,-2),bytes("1024")));
+assert.throws(() => api.imageLayout(descriptor,bytes("-1")));
+const other = descriptor.slice();
+other[6] = 67;
+other[9] = 1;
+assert.throws(() => api.imageLayout(other,bytes("1024")));
 const initial = api.freshCX([new Uint8Array(MiB).fill(0xad),new Uint8Array(MiB).fill(0xed)],16);
 const expected = "7b204bab692b23d8b27a6bd31e4bff9c612a8d060966819cd5ec906f06f253ed";
 assert.equal(hash(initial),expected);

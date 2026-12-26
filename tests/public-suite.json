@@ -4,6 +4,7 @@
     "test_board",
     "test_prepare_cx",
     "test_cx_guest",
+    "test_cx_abi",
     "test_manuf",
     "test_cx_power",
     "test_nand_inspect",

@@ -3,6 +3,7 @@
  * outer operation. The optional restart uses the original watchdog service;
  * no host Reset and no replacement watchdog programming is supplied here.
  */
+#include "../../save_service/pn_guest_64.h"
 #include "cx64_outer_return.h"
 #include "cx64_inner_return.h"
 #include "outer_bindings.h"
@@ -117,7 +118,7 @@ int32_t pnret_cx64_watchdog_terminate(uint32_t task){
     if(r->stage==4&&(task!=WD+0x60u||r->cleanup_mask||WORD(task+12)!=0x5441534bu||BYTE(task+0x18)!=2)){
         failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();
     }
-    int32_t result=FN(int32_t (*)(uint32_t),0x1042a624)(task);
+    int32_t result=FN(int32_t (*)(uint32_t),PNG_TERMINATE_TASK)(task);
     if(r->stage==4){
         r->terminate_status=result;
         if(result||task!=WD+0x60u||BYTE(task+0x18)!=12){failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();}
@@ -143,7 +144,7 @@ int32_t pnret_cx64_watchdog_free(uint32_t allocation){
     if(r->stage==4&&(allocation!=r->watchdog_stack||r->cleanup_mask!=3)){
         failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();
     }
-    int32_t result=FN(int32_t (*)(uint32_t),0x103a8eec)(allocation);
+    int32_t result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(allocation);
     if(r->stage==4){
         r->free_status=result;
         if(result||allocation!=r->watchdog_stack||r->cleanup_mask!=3){failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();}
@@ -159,7 +160,7 @@ __attribute__((noinline,noreturn)) void pnret_cx64_native_restart(void){
        WORD(WD+0xbc)!=0x10338f14u||!ram(stack,2048)||WORD(WD+0x84)!=stack||
        WORD(WD+0x88)!=stack+2040){failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();}
     r->watchdog_stack=stack;r->restart_requested=1;r->stage=4;
-    FN(uint32_t (*)(int32_t),0x1042bd70)(-1);
+    FN(uint32_t (*)(int32_t),PNG_TCT_LOCAL_CONTROL_INTERRUPTS)(-1);
     /* Original high-level restart's direct branch at100fbe7c targets this
      * service. The class15/event route is uninitialized in this CX64 profile. */
     FN(void (*)(void),0x10339074)();

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "pn_guest_64.h"
 #include "cm24_temp_owner.h"
 #include "cm24_namespace_queue.h"
 #define FN(t,a) ((t)(uintptr_t)(a))
@@ -11,7 +12,7 @@ static uint32_t word(uint32_t a){return *(volatile uint32_t *)(uintptr_t)a;}
 static uint16_t half(uint32_t a){return *(volatile uint16_t *)(uintptr_t)a;}
 static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=0x12000000u-n;}
 static uint32_t cpsr(void){uint32_t x;__asm__ volatile("mrs %0,cpsr":"=r"(x));return x;}
-static uint32_t current(void){return FN(uint32_t (*)(void),0x10429b58u)();}
+static uint32_t current(void){return FN(uint32_t (*)(void),PNG_CURRENT_TASK)();}
 static int normal(void){uint32_t s=cpsr();return ((s&31u)==0x13u||(s&31u)==0x1fu)&&!(s&0xc0u);}
 static uint32_t length(const char *s){uint32_t n=0;while(n<256u&&s[n])n++;return n;}
 static int same(const char *a,const char *b){
@@ -98,7 +99,7 @@ int pnft_cm24_archive_ready(const char *path){
 int pnft_cm24_drop_descriptor(struct pnns_cm24_lease *l){
     if(!normal()||!lease(l)||pnft_cm24.owner!=l->task||!bound())return PNFT_IDENTITY;
     pnft_cm24.phase=PNFT_CLOSING;++pnft_cm24.close_calls;
-    int rc=FN(int (*)(int32_t),0x10491ca8u)(pnft_cm24.descriptor);pnft_cm24.close_status=rc;
+    int rc=FN(int (*)(int32_t),PNG_CLOSE)(pnft_cm24.descriptor);pnft_cm24.close_status=rc;
     if(rc||word(POSIX_MAP+4u*(uint32_t)pnft_cm24.descriptor)!=0xffffffffu||
        (word(pnft_cm24.identity.vfs_record+8)&1u)||word(pnft_cm24.identity.entry+0x35c))
         return pnft_cm24.result=PNFT_CLOSE;

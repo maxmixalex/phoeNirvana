@@ -1,6 +1,14 @@
 # 一代 CX 非 CAS
 
-适用于 CX 非 CAS 原厂 4.5.0.1180，已装 Ndless。已有 board.tns 和 Boot1、Boot2 的话，这次只需导出 RAW。无需升级系统或重装 Ndless。
+## 在原厂系统测试虚拟盘
+
+W34 的 cxcheck 只测试存储，运行后仍在原厂 4.5.0.1180。需要已安装 Ndless 的一代 CX 非 CAS 和约 17 MiB 可用空间。
+
+1. 在“我的文档”新建一个空文件夹，把 cxcheck.tns 和 cxcheck.pnsc.tns 放进去。传完拔线。
+2. 打开小文件 cxcheck。程序只读随包的新盘，另建临时目录测试 8 KiB 文件的写入、刷新和重新打开。结束后自动清理临时文件。
+3. 看到 “16 MiB resources OK. 8 KiB write, flush and read OK.” 就完成了。记下弹窗后可以删除这次新建的文件夹。
+
+“No matching disk found” 表示只测了临时文件。检查两个文件是否同目录、同名前缀。若提示 pn-cx-test 已存在，换个空文件夹。其他错误请保留提示，不要格式化或重装系统。曾用过的盘可能已经改变目录结构，请使用随包新盘。
 
 ## 已经导出完了
 

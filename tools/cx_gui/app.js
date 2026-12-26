@@ -158,8 +158,9 @@ async function select(files) {
                 if (!target) report("这块盘已达到 80 MiB，无需扩容。");
                 current = {src,type,size,name};
             } else if (type === "tco2") {
-                const data = await DiskTool.resources(src);
-                hint = "CX II 非 CAS · 6.4.0.74";
+                const {data,declared} = await DiskTool.loadUpdate(src);
+                hint = "CX II 非 CAS · 6.4.0.74 · 系统映像展开后 "+format(declared);
+                $("note").textContent = "虚拟盘只包含系统资源。测试用盘请命名为 cxcheck。";
                 current = {type,data};
             } else if (type === "pncz" && casTable) {
                 const payload = DiskTool.inspectPayload(src);
