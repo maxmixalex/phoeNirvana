@@ -19,6 +19,7 @@
 #if defined(PN_GUEST_CAS) && PN_GUEST_CAS == 0
 /* Guest service entries. */
 #define PNGL_RAW_CLOSE 0x1153c500u
+#define PNGL_BOOT_RECEIPT 0x116e8a80u
 #define PNGL_LOG_BACKING 0x1153cff0u
 #define PNGL_LOG_PREPARED 0x1153cff4u
 #define PNGL_DEVICE_LOG_CLOSE 0x100816b4u
@@ -93,6 +94,7 @@
 #else
 /* Guest service entries. */
 #define PNGL_RAW_CLOSE 0x114f9f90u
+#define PNGL_BOOT_RECEIPT 0x116d3000u
 #define PNGL_LOG_BACKING 0x114fb63cu
 #define PNGL_LOG_PREPARED 0x114fb640u
 #define PNGL_DEVICE_LOG_CLOSE 0x100812f8u

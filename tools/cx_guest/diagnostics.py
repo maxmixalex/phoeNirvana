@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 from cx_guest.boot import BASE, BUILD, ROOT, branch
-from cx_guest.mount_progress import build_mount_progress, install_mount_progress
+from cx_guest.mount_progress import install_gateway
 from cx_guest.splash import LIMIT, lookup
 
 # Tail of the guest's boot animation reservation, including its private stack.
@@ -25,7 +25,7 @@ SITES = {
 
 def install(image: bytearray, out: Path) -> None:
     """The input is an assembled guest overlay, never a PNOS file."""
-    install_mount_progress(image, build_mount_progress(SOURCE / "cx_mount_progress.S", out))
+    install_gateway(image, out)
     elf = out / "trace.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(

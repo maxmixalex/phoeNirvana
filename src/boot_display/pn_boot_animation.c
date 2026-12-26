@@ -258,6 +258,20 @@ static void stop_text(struct pnba_state *s,const char *text,unsigned x,unsigned 
         letter(s,glyph,x,y,1u,0xe73cu);
     }
 }
+#ifdef PN_CX_RETAINED
+void pnba_mount_line(struct pnba_state *s, uint32_t count, uint32_t renewals) {
+    for (unsigned y=154; y<161; ++y)
+        for (unsigned x=130; x<190; ++x)
+            s->pixels[pnba_index(s->stride,x,y)]=0;
+    if (!count) return;
+    stop_text(s,"S",130,154);
+    letter(s,6,136,154,1,0xe73c);
+    letter(s,2,142,154,1,0xe73c);
+    for (unsigned i=0; i<4; i++)
+        letter(s,(count>>(12-i*4))&15,154+i*6,154,1,0xe73c);
+    letter(s,renewals&15,184,154,1,0xe73c);
+}
+#endif
 int pnba_error(struct pnba_state *s, uint32_t owner, uint32_t error) {
     if (!s || !s->active || s->owner!=owner || !error) return 0;
     s->error=error;

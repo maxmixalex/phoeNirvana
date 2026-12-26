@@ -90,10 +90,16 @@ pn_cx_tick:
     bne .Lsample
     cmp r4, #1
     bne .Lresume
-    /* Keep one sample in each group of 128 cooperative mount windows. */
+    /* Show a slow mount even if a reset loses Fastboot RAM. */
+    ldr ip, =0x1153b5fc
+    ldr ip, [ip]
+    ldr r5, .Lrenewals
+    cmp ip, r5
+    strne ip, .Lrenewals
+    bne .Lsample
     ldr ip, =0x1153b5f8
     ldr ip, [ip]
-    and ip, ip, #127
+    and ip, ip, #31
     cmp ip, #1
     bne .Lresume
 .Lsample:
@@ -102,6 +108,8 @@ pn_cx_tick:
 .Lresume:
     ldr pc, =0x116c9004
 .Lprevious:
+    .word 0
+.Lrenewals:
     .word 0
 .ltorg
 .section .note.GNU-stack,"",%progbits

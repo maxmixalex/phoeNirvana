@@ -32,8 +32,8 @@ static int active(uint32_t fb, uint32_t ctl, uint32_t stride) {
            fb <= 0x14000000u - PNBA_WIDTH * PNBA_HEIGHT * 2u;
 }
 
-/* Called with interrupts masked from a terminal filesystem failure. */
-void pn_cx_stop_screen(uint32_t error) {
+/* Only touch an already active guest display with interrupts masked. */
+static void status_line(uint32_t error, uint32_t count, uint32_t polls) {
     const volatile uint32_t* lcd = (const volatile uint32_t*)0xc0000000u;
     uint32_t fb = lcd[4], ctl = lcd[6], stride = pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
     if (!active(fb, ctl, stride))
@@ -45,9 +45,28 @@ void pn_cx_stop_screen(uint32_t error) {
     plate.format = ctl & 256u ? PNBA_RGB565 : PNBA_BGR565;
     plate.active = 1;
     plate.updates = 0;
+#ifdef PN_CX_RETAINED
+    if (polls) {
+        pnba_mount_line(&plate, count, polls);
+        publish(fb, stride, 154, 161);
+        return;
+    }
+#else
+    (void)count;
+    (void)polls;
+#endif
     if (pnba_error(&plate, PNBA_OWNER_RUNTIME, error))
         publish(fb, stride, PNBA_BAR_Y, 170u);
 }
+
+void pn_cx_stop_screen(uint32_t error) {
+    status_line(error, 0, 0);
+}
+#ifdef PN_CX_RETAINED
+void pn_cx_mount_line(uint32_t count, uint32_t polls) {
+    status_line(0, count, polls);
+}
+#endif
 
 __attribute__((section(".start"))) void pnna_tick(void) {
     if (progress.stage == PNBA_STAGE_HOME || pnbr_cm24[0] != 0x52424e50u)

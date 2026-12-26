@@ -677,7 +677,12 @@ __attribute__((weak)) int pn_last_boot_words(unsigned int words[14]) {
 static int last_boot(struct browser* b) {
 #ifdef PN_UNIFIED
     unsigned int w[14];
-    if (pn_last_boot_words(w) == 1) {
+    int status = pn_last_boot_words(w);
+    if (status == -1)
+        return alert(b, "Last Boot", "Diagnostic memory is unavailable.");
+    if (status == -2)
+        return alert(b, "Last Boot", "Incomplete boot record.");
+    if (status == 1) {
         /* Keep the reader's D/T/A/B order. Their meanings vary by stage. */
         static const uint8_t indexes[][2] = {{11, 12}, {4, 5}, {8, 9}, {10, 13}, {2, 3}};
         char values[6][18];
@@ -703,7 +708,7 @@ static int last_boot(struct browser* b) {
         return information(b, "Last Boot", "Only the stage number is decimal.", rows, 12);
     }
 #endif
-    return alert(b, "Last Boot", "No saved boot diagnostics.");
+    return alert(b, "Last Boot", "No boot record in memory.");
 }
 static int properties(struct browser* b, const struct instance* d) {
     char size[7] = "00 MiB", id[9], path[128], root[128];

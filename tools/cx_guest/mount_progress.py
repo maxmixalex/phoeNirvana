@@ -1,32 +1,43 @@
-"""Bind the CX active guest window to the bounded first-mount progress callback."""
+"""Relink the complete storage gateway, including the common CM mount callback."""
 
 import struct
-import subprocess
 from pathlib import Path
 
-HOOK = 0x1153B404
-MOUNT = 0x1153B500
-SIZE = 256
+from build_cx_gate import SHARED, compile_gate
+
+MOUNT = 0x1153B540
+COUNTS = 0x1153B5F8
 
 
-def build_mount_progress(source: Path, output: Path) -> bytes:
-    obj = output / "cx_mount_progress.o"
-    raw = obj.with_suffix(".bin")
-    subprocess.run(["arm-none-eabi-as", "-mcpu=arm926ej-s", "-o", obj, source], check=True)
-    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", obj, raw], check=True)
-    return raw.read_bytes()
-
-
-def install_mount_progress(image: bytearray, code: bytes) -> None:
-    """Apply after assembling the guest overlay and before boot_layers.runtime."""
-    site = HOOK - 0x10000000
-    offset = MOUNT - 0x10000000
+def install_gateway(image: bytearray, output: Path) -> None:
+    """Retain only the data bindings from the imported, already paired module."""
+    data, symbols = compile_gate(output, animation=True)
+    # The close, Nest, resident, and launcher modules were linked separately.
+    exports = {
+        "pnsi_mount_resources": 0x115381C0,
+        "pnsi_register_disk": 0x115381DC,
+        "pnsi_resident_transfer": 0x11538910,
+        "pnsg_shutdown": 0x11538B48,
+        "pnsg_nest_exchange": 0x11538C40,
+        "pnsi_sectors": 0x11538F2C,
+        "pnsg_config": 0x11538F30,
+        "pnsg_window_yield": 0x1153B19C,
+        "mount_progress": MOUNT,
+        "init": COUNTS,
+    }
     if (
-        len(code) != SIZE
-        or len(image) < offset + SIZE
-        or struct.unpack_from("<3I", image, site - 4) != (0x1AFFFFED, 0xE594001C, 0xEBFFF674)
-        or any(image[offset : offset + SIZE])
+        len(data) != 0x4000
+        or "pnsg_cm31_ram_enable" not in symbols
+        or any(symbols.get(name) != address for name, address in exports.items())
     ):
-        raise ValueError("CX native window or progress slot changed")
-    image[offset : offset + SIZE] = code
-    struct.pack_into("<I", image, site, 0xEB000000 | ((MOUNT - HOOK - 8) // 4))
+        raise ValueError("storage gateway link layout changed")
+    start = SHARED - 0x10000000
+    binding = symbols["pnsi_sectors"] - SHARED
+    old = image[start : start + len(data)]
+    if len(old) != len(data) or struct.unpack_from("<II", old, binding + 4) != (
+        0x33475350,
+        0x116B0000,
+    ):
+        raise ValueError("missing original CX gateway data")
+    data[binding : binding + 28] = old[binding : binding + 28]
+    image[start : start + len(data)] = data

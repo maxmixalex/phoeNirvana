@@ -11,7 +11,8 @@ from boot_layers import apply
 from unicorn import arm_const as arm
 
 from cx_guest.diagnostics import install
-from cx_guest.mount_progress import MOUNT
+from cx_guest.mount_progress import COUNTS, MOUNT
+from cx_guest.splash import lookup
 
 BASE = 0x10000000
 NATIVE = 0xA4004000
@@ -26,7 +27,7 @@ STACK = 0x1170F000
 TASK = 0x11702000
 
 
-def verify(image: bytes) -> None:
+def verify(image: bytes, symbols: dict[str, int]) -> None:
     cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
     cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
     cpu.mem_map(BASE, 0x1800000)
@@ -95,15 +96,15 @@ def verify(image: bytes) -> None:
         put(WD, 390000000, left, control, 0, expired)
         for _ in range(8):
             run()
-    assert ticks == [TICK] * 4 and not writes
+    assert ticks == [TICK] * 32 and not writes
     assert word(0x116CA310) == 12
     ticks.clear()
-    put(MOUNT + 248, 0, 0)
+    put(COUNTS, 0, 0)
     put(WD, 390000000, 194999999, 3, 0, 0)
     for _ in range(623):
         run()
-    assert ticks.count(TICK) == 78 and ticks.count(POLL) == 4
-    assert word(MOUNT + 248) == 623 and word(MOUNT + 252) == 4
+    assert ticks.count(TICK) == 623 and ticks.count(POLL) == 4
+    assert word(COUNTS) == 623 and word(COUNTS + 4) == 4
     assert writes == [(WD + 0xC00, 4, 0x1ACCE551), (WD, 4, 390000000), (WD + 0xC00, 4, 0)] * 4
     assert word(WINDOW + 36) == 663
 
@@ -117,7 +118,7 @@ def verify(image: bytes) -> None:
             1,
             1,
             0x1D064074,
-            0x4358002A,
+            0x4358002B,
             stage,
             *([0] * 7),
         )
@@ -139,18 +140,36 @@ def verify(image: bytes) -> None:
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
 
     assert bytes(cpu.mem_read(slot, 64)) == b"?" * 64
+
+    # Even with a corrupt/empty slot, a slow mount must have visible telemetry.
+    def line() -> bytes:
+        return b"".join(
+            bytes(cpu.mem_read(0x12800000 + 2 * (240 * x + 154), 14)) for x in range(130, 190)
+        )
+
+    assert any(line())
+    before = line()
+    put(COUNTS, 640, 4)
+    run()
+    assert any(line()) and line() != before
+    ticks.clear()
+    for phase in (2, 4, 5, 5, 5, 5, 5, 6, 8, 5):
+        put(0x116E8A84, phase)
+        execute(symbols["pnsg_document_progress"], STOP)
+    assert ticks == [POLL] * 4
+    put(0x116E8A84, 1)
     sample(59)
     values = (0x789A, 0xBAAC, 0x1267, 0x10492B34)
     for reg, value in enumerate(values):
         cpu.reg_write(arm.UC_ARM_REG_R0 + reg, value)
     put(0x116CA310, 0)
-    put(MOUNT + 248, 0, 0)
+    put(COUNTS, 0, 1)
     execute(0x116E0950, values[3])
     assert tuple(cpu.reg_read(arm.UC_ARM_REG_R0 + reg) for reg in range(4)) == values
     assert read()[6] == 60
     cpu.reg_write(arm.UC_ARM_REG_R0, 0xFFFFFFFF)
     execute(cpu.reg_read(arm.UC_ARM_REG_LR), 0x116E0954)
-    assert read()[6] == 63
+    assert read()[6] == 63 and not any(line())
     put(0x116E8A80 + 20, 0xFFFFFFFF, 0xFFFFE889)
     execute(0x116E08A4, 0x116E08A8)
     assert read()[6:8] == (57, 0x5501) and read()[11:13] == (0xFFFFFFFF, 0xFFFFE889)
@@ -192,5 +211,5 @@ if __name__ == "__main__":
             pass
         else:
             raise AssertionError("double installation")
-    verify(bytes(target))
+        verify(bytes(target), lookup(Path(folder) / "disk.elf"))
     print("CX mount arguments, bounded watchdog, W-panel error and retained diagnostics passed")

@@ -1,8 +1,8 @@
 # phoeNirvana on CM and CX
 
-**Updating from W39, W40 or W41?** Replace both `phoe/launcher.tns` and `phoe/runtime/guest.pnrt.tns` in Documents on the original OS. Keep all other files. Disconnect USB and boot the same record.
+**Updating from W39 through W42?** Replace `phoe/launcher.tns`, `phoe/runtime/host.pnrt.tns` and `phoe/runtime/guest.pnrt.tns` together in Documents on the original OS. Keep all other files. Disconnect USB and boot the same record.
 
-W42 has been tested in Firebird. CX hardware confirmation is pending. Both handhelds use the same package and require working Ndless on the original OS.
+W43 is a CX hardware test build. Both handhelds use the same package and require working Ndless on the original OS.
 
 | Handheld and original OS | Available guest |
 | --- | --- |
@@ -40,11 +40,13 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## After an unexpected restart
+## Slow startup or unexpected restart
 
-Reopen `launcher.tns` in the original OS and press **[Scratchpad] → [4] → [Enter]** before the countdown ends. Photograph the **Last Boot** screen and press [On] to exit. Starting the guest again may replace the record.
+If a line starting with `S62` appears below step 12 on CX, note the whole line or photograph it. Changing numbers indicate activity. If the system starts normally, skip Last Boot.
 
-Last Boot shows the most recent retained sample. The S number is independent of the 16 progress captions. If the page says `No saved boot diagnostics.`, report that message. If startup stops at `STARTUP STOPPED`, photograph the E code first.
+After an unexpected restart, reopen `launcher.tns` in the original OS and press **[Scratchpad] → [4] → [Enter]** before the countdown ends. Photograph the **Last Boot** screen and press [On] to exit. Starting the guest again may replace the record.
+
+If Last Boot has no record, report the message and any `S62` line you saw earlier. No need to retry. If the screen says `STARTUP STOPPED`, photograph the E code first.
 
 ## Recovery and removal
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from build_cx_resident import ARM, DEVICE, PAGE, ROOT, build, identity
+from resident_pages import small_page
 from test_cx_stock import instance_option
 
 SHARED = 0x11538000
@@ -37,7 +38,7 @@ def table(rows: list[dict[str, Any]], *, test_guest: bool = False) -> bytes:
         if l2 & 3 != 1 or (va | pa) & 4095:
             raise ValueError("invalid small page")
         pos = (l2 & -1024) - start + ((va >> 12) & 255) * 4
-        set_word(pos, pa | (0x552 if writable else 2))
+        set_word(pos, small_page(pa, writable, private=PACKED <= pa < TABLE))
 
     for va in range(SHARED, SHARED + 0x4000, PAGE):
         small(va, va, True)
@@ -62,11 +63,8 @@ def table(rows: list[dict[str, Any]], *, test_guest: bool = False) -> bytes:
     return bytes(data)
 
 
-def link(cap: Path, work: Path, disk: Path, *, animation: bool = False) -> None:
-    meta = json.loads((cap / "capsule.json").read_bytes())
-    if meta["shared"] != {"lo": SHARED, "hi": SHARED + 0x4000}:
-        raise ValueError("resident and gateway addresses differ")
-    _, sectors = identity(disk)
+def compile_gate(work: Path, *, animation: bool) -> tuple[bytearray, dict[str, int]]:
+    """Compile the shared gateway for both source and packaged builds."""
     elf = work / "disk.elf"
     subprocess.run(
         [
@@ -97,6 +95,16 @@ def link(cap: Path, work: Path, disk: Path, *, animation: bool = False) -> None:
     binary = work / "disk.bin"
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     data = bytearray(binary.read_bytes().ljust(0x4000, b"\0"))
+    return data, symbols
+
+
+def link(cap: Path, work: Path, disk: Path, *, animation: bool = False) -> None:
+    meta = json.loads((cap / "capsule.json").read_bytes())
+    if meta["shared"] != {"lo": SHARED, "hi": SHARED + 0x4000}:
+        raise ValueError("resident and gateway addresses differ")
+    _, sectors = identity(disk)
+    data, symbols = compile_gate(work, animation=animation)
+    binary = work / "disk.bin"
     cfg = symbols["pnsg_config"] - SHARED
     if len(data) != 0x4000 or struct.unpack_from("<I", data, cfg)[0] != 0x33475350:
         raise ValueError("unexpected gateway layout")

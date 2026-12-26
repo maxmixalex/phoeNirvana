@@ -71,6 +71,9 @@ int pnba_begin(struct pnba_state *, volatile uint16_t *, size_t pixel_count,
 int pnba_step(struct pnba_state *, uint32_t owner, uint32_t tick,
               uint32_t stage, uint32_t done, uint32_t total);
 int pnba_error(struct pnba_state *, uint32_t owner, uint32_t error);
+#ifdef PN_CX_RETAINED
+void pnba_mount_line(struct pnba_state *, uint32_t count, uint32_t renewals);
+#endif
 void pnba_release(struct pnba_state *, uint32_t owner);
 /* Advance a bounded animation clock by all elapsed whole frames and retain
  * its fractional ticks. The 16-bit down-counter must be sampled at intervals

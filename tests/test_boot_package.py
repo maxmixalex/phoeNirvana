@@ -8,12 +8,15 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import CM, apply, compress, digest, edits, record, recover, stream
 from boot_package import PROFILE, bundle, pnos
+from build_cx_gate import PACKED, TABLE, table
+from resident_pages import BASE, private_pages, small_page
+from vbf_regions import REGION_SLOTS, region_words
 
 if TYPE_CHECKING:
     from tests.model.disk_pages import compile_manager
@@ -22,6 +25,33 @@ else:
 
 
 class Package(unittest.TestCase):
+    def test_storage_builders_agree(self) -> None:
+        for writable, flags in [(False, 10), (True, 0x55E)]:
+            self.assertEqual(small_page(PACKED, writable, private=True), PACKED | flags)
+        self.assertEqual(small_page(0x11538000, True), 0x11538552)
+        self.assertEqual(REGION_SLOTS, 24)
+        self.assertIn((0x2E4, 0x65DC, 0x3240C), region_words(0))
+        rows: list[dict[str, Any]] = [
+            {"va": 0x10440000 + i * 4096, "offset": i * 4096, "permissions": perm}
+            for i, perm in enumerate(("rx", "rw"))
+        ]
+        fresh = table(rows)
+        image = bytearray(TABLE - BASE) + fresh
+        # A packaged legacy input lacks C and B. Only its private cells change.
+        for i, writable in enumerate((False, True)):
+            page = PACKED + i * 4096
+            site = image.index(
+                struct.pack("<I", small_page(page, writable, private=True)), TABLE - BASE
+            )
+            struct.pack_into("<I", image, site, small_page(page, writable))
+        self.assertEqual(
+            private_pages(image, True), {row["va"]: PACKED - BASE + row["offset"] for row in rows}
+        )
+        self.assertEqual(image[TABLE - BASE :], fresh)
+        struct.pack_into("<I", image, site, small_page(PACKED, True))
+        with self.assertRaises(ValueError):
+            private_pages(image, True)
+
     def test_font_roundtrip_and_patches(self) -> None:
         os = b"arm0" * 100
         original = os[:4] + b"text" + os[8:]

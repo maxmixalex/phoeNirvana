@@ -386,9 +386,9 @@ static int journal_mmio_mapping(uint32_t address, uint32_t ram) {
 #ifdef PN_UNIFIED
 int pn_last_boot_words(unsigned int words[14]) {
     struct pn_stage_record record;
-    if (!journal_mmio_mapping(PN_STAGE_RECORD_ADDRESS, PN_CX_RAM_BYTES)) return 0;
+    if (!journal_mmio_mapping(PN_STAGE_RECORD_ADDRESS, PN_CX_RAM_BYTES)) return -1;
     pn_stage_read(&record);
-    if (!pn_stage_record_valid(&record)) return 0;
+    if (!pn_stage_record_valid(&record)) return record.word[0] == PN_STAGE_MAGIC ? -2 : 0;
     for (unsigned i = 0; i < 14; ++i) words[i] = record.word[i];
     return 1;
 }

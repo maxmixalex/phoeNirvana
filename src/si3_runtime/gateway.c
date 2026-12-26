@@ -92,9 +92,12 @@ static int enter(uint32_t op, uint32_t lba, uint32_t count)
  * extends the IRQ/FIQ exclusion over every disk read and write. Use the
  * ARM926 multiple-register transfers on disjoint, aligned RAM. Preserve
  * the existing forward copy for unaligned or overlapping buffers. */
+#ifdef PN_SPLIT_GATE
+__attribute__((noinline, section(".pn_gate_aux")))
+#endif
 static void copy_sectors(unsigned char *dst, const unsigned char *src, uint32_t bytes)
 {
-#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI34_NATIVE_WINDOWS) && \
+#if defined(PN_SI34_NATIVE_WINDOWS) && \
         defined(__arm__) && !defined(__thumb__) && defined(__GNUC__)
     uintptr_t d = (uintptr_t)dst, s = (uintptr_t)src;
     if (!((d | s) & 3u) && (d > s ? d - s : s - d) >= bytes) {
@@ -110,6 +113,28 @@ static void copy_sectors(unsigned char *dst, const unsigned char *src, uint32_t 
 #endif
     for (uint32_t i = 0; i < bytes; ++i) dst[i] = src[i];
 }
+
+#ifdef PN_SI3_BOOT_PROGRESS
+#ifdef PN_SPLIT_GATE
+__attribute__((noinline, section(".pn_gate_aux")))
+#endif
+static void transfer_tick(void) {
+    /* The private call and bounce copy have completed, the original native
+     * TTBR/stack are restored, and the mailbox is no longer busy. Keep the
+     * caller's IRQ policy. The existing display owner rechecks phase, native
+     * context and panel identity; it does nothing after native UI takeover.
+     * Neither a failed request nor the status-only operation may draw. */
+
+    uint32_t control, table;
+    /* The display code itself is native-only. Reject a foreign mapping
+     * here in the shared gateway, before attempting that instruction
+     * fetch; the owner's own checks then decide whether it may draw. */
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0\n\tmrc p15,0,%1,c2,c0,0"
+             : "=r"(control), "=r"(table) : : "memory");
+    if ((control & 1u) && (table & 0xffffc000u) == 0xa4004000u)
+        pnna_tick();
+}
+#endif
 
 int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
                           void *buffer, uint32_t count)
@@ -148,7 +173,7 @@ int pnsi_resident_transfer(void *unused, uint32_t op, uint32_t lba,
         && rc != PNNEST_BUSY
 #endif
        ) pnsg_fault = 1;
-#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI3_BOOT_PROGRESS) && defined(PN_SI34_NATIVE_WINDOWS)
+#if (defined(PN_CM31_GUARD_MARKER) || defined(PN_SPLIT_GATE)) && defined(PN_SI3_BOOT_PROGRESS) && defined(PN_SI34_NATIVE_WINDOWS)
     if(!rc&&window_owned&&op<=3u){
         extern void pnsg_document_progress(void);
         pnsg_document_progress();
@@ -161,25 +186,14 @@ done:
     if(window_owned&&pnsg_window_end()) rc=-105;
 #endif
 #if defined(PN_SI3_BOOT_PROGRESS)
-    /* The private call and bounce copy have completed, the original native
-     * TTBR/stack are restored, and the mailbox is no longer busy. Keep the
-     * caller's IRQ policy. The existing display owner rechecks phase, native
-     * context and panel identity; it does nothing after native UI takeover.
-     * Neither a failed request nor the status-only operation may draw. */
-    if (!rc && op <= 3u) {
-        uint32_t control, table;
-        /* The display code itself is native-only. Reject a foreign mapping
-         * here in the shared gateway, before attempting that instruction
-         * fetch; the owner's own checks then decide whether it may draw. */
-        __asm__ volatile("mrc p15,0,%0,c1,c0,0\n\tmrc p15,0,%1,c2,c0,0"
-                         : "=r"(control), "=r"(table) : : "memory");
-        if ((control & 1u) && (table & 0xffffc000u) == 0xa4004000u)
-            pnna_tick();
-    }
+    if (!rc && op <= 3u) transfer_tick();
 #endif
     return rc;
 }
 
+#ifdef PN_SPLIT_GATE
+__attribute__((section(".pn_tail")))
+#endif
 int pnsg_shutdown(void)
 {
     uint32_t saved;
@@ -211,6 +225,9 @@ done:
     return rc;
 }
 
+#ifdef PN_SPLIT_GATE
+__attribute__((section(".pn_tail")))
+#endif
 int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
 {
 #if defined(PN_NEST_RUNTIME)

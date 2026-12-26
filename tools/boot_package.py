@@ -12,6 +12,8 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
+from resident_pages import private_pages
+from vbf_regions import install_regions
 
 ROOT = Path(__file__).resolve().parents[1]
 OS = struct.Struct("<8s8I32s52xI")
@@ -104,9 +106,15 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         if len(target) != start or len(welcome) != (0x5000 if cx else 0x4000):
             raise ValueError("unexpected Welcome slot geometry")
         target.extend(welcome)
+        pages = private_pages(target, bool(cx))
+        install_regions(target, pages, bool(cx))
         if cx:
             from cx_guest.diagnostics import install
+            from cx_nand_wait import build_nand_wait, install_nand_wait
 
+            install_nand_wait(
+                target, pages, build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out)
+            )
             install(target, out)
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)

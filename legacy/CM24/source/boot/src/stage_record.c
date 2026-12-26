@@ -68,15 +68,8 @@ int pn_stage_begin(void) {
     struct pn_stage_record old, r;
     pn_stage_read(&old);
     int known = pn_stage_record_valid(&old);
-#ifdef PN_CX_RETAINED
-    /* Fastboot belongs to the original OS. Never claim unknown contents,
-     * even when the marker resembles ours but its checksum is damaged. */
-    if (!known) {
-        if (old.word[0] != 0 && old.word[0] != ~0u) return 0;
-        for (unsigned i = 1; i < PN_STAGE_WORDS; i++)
-            if (old.word[i] != old.word[0]) return 0;
-    }
-#endif
+    /* Unknown power-on contents and interrupted writes both start a fresh
+     * attempt in the dedicated slot. Never adopt an invalid sequence. */
     uint32_t attempt = known ? old.word[2] + 1u : 1u;
     if (!attempt) attempt = 1;
     for (unsigned n = 0; n != PN_STAGE_WORDS; ++n) r.word[n] = 0;

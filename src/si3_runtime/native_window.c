@@ -8,8 +8,10 @@
 
 #ifdef PN_SPLIT_GATE
 #define WINDOW_CODE __attribute__((section(".pn_irq_text")))
+#define HELPER __attribute__((section(".pn_gate_aux")))
 #else
 #define WINDOW_CODE
+#define HELPER
 #endif
 #define FN(type,a) ((type)(uintptr_t)(a))
 extern volatile uint32_t pnsg_busy, pnsg_fault;
@@ -24,18 +26,18 @@ static uint32_t table(void) {
     uint32_t v; __asm__ volatile("mrc p15,0,%0,c2,c0,0":"=r"(v));
     return v&0xffffc000u;
 }
-static void masks(uint32_t bits) {
+static HELPER void masks(uint32_t bits) {
     uint32_t v=(status()&~0xc0u)|(bits&0xc0u);
     __asm__ volatile("msr cpsr_c,%0"::"r"(v):"memory","cc");
 }
-static int ordinary(uint32_t task) {
+static HELPER int ordinary(uint32_t task) {
     return table()==0xa4004000u && task>=0x10000000u && task<=PN_GUEST_RAM_END-128u &&
         !(task&3u) && word(PNGL_CURRENT)==task && word(PNGL_EXECUTE)==task &&
         word(task+12u)==0x5441534bu && !byte(task+0x5au) &&
         !word(task+0x38u) && !word(PNGL_PROTECT-0xb8u) &&
         !word(PNGL_PROTECT) && !word(PNGL_PROTECT+4u);
 }
-static void uncertain(void) {
+static HELPER void uncertain(void) {
     pnsg_window.context_failures++;
     pnsg_fault=1;
 }
@@ -92,17 +94,28 @@ WINDOW_CODE uint32_t pnsg_window_begin(void) {
     return 1;
 }
 
-#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI3_BOOT_PROGRESS)
-/* The native Watch task cannot run during the first private mount.
- * This runs only in the restored ordinary caller, at completed cooperative
- * boundaries (never inside a device wait). Bound renewals even if a stock
- * lock loop keeps yielding. Never acknowledge an expired watchdog or
- * change its control, reset policy or normal reload period. */
+#if defined(PN_SI3_BOOT_PROGRESS) && (defined(PN_CM31_GUARD_MARKER) || defined(PN_SPLIT_GATE))
+#define PN_MOUNT_PROGRESS
 extern void pnna_tick(void);
-/* During startup the native filesystem task may retain the CPU across a
- * burst of REL operations. The validated native window owns a nonpreemptible
- * context. Sample only there, never from a device wait or failed I/O.
- * Keep the watchdog's load, interrupt policy and reset policy OS-owned. */
+
+/* The Watch task cannot run while the file service owns the CPU. Only
+ * poll from a completed cooperative boundary or a successful transfer,
+ * never inside a device wait. Preserve the OS reload and reset policy. */
+static inline __attribute__((always_inline)) int renew_watch(uint32_t *used, uint32_t left) {
+    const uint32_t wd = 0x90060000u;
+    if (*used >= 4u || !left || !(word(wd+8u)&1u) ||
+        left >= (word(wd)>>1) || word(wd+16u)) return 0;
+    ++*used;
+    FN(void (*)(void),PNGL_WATCHDOG_POLL)();
+    return 1;
+}
+
+#ifdef PN_SPLIT_GATE
+/* Keep state outside the resident IRQ and payload ABI. CX stage samples
+ * are emitted by the guest display hook, which also sees phase changes. */
+static uint32_t doc_renewals __attribute__((section(".pn_doc_data")));
+static uint32_t doc_mark __attribute__((section(".pn_doc_data")));
+#else
 static uint32_t doc_ops, doc_renewals, doc_mark, doc_minimum;
 
 static uint32_t record_crc(const uint32_t *words) {
@@ -132,41 +145,44 @@ static void __attribute__((noinline)) doc_note(unsigned phase,unsigned remaining
     for(unsigned i=3;i<15;i++)slot[i]=r[i];
     slot[15]=(~r[14])|1u;
 }
-void pnsg_document_progress(void){
-    if(doc_mark==8u||word(0x116d3000u)!=0x52424e50u)return;
-    unsigned phase=word(0x116d3004u);
-    if(phase!=5u&&phase!=6u&&phase!=8u)return;
-    const uint32_t wd=0x90060000u;
-    uint32_t remaining=word(wd+4u);
-    unsigned note=phase!=doc_mark;
-    if(phase==5u){
+#endif
+
+HELPER void pnsg_document_progress(void) {
+    if (doc_mark == 8u || word(PNGL_BOOT_RECEIPT) != 0x52424e50u) return;
+    unsigned phase = word(PNGL_BOOT_RECEIPT+4u);
+    if (phase != 5u && phase != 6u && phase != 8u) return;
+    uint32_t remaining = word(0x90060004u);
+    int renewed = phase == 5u && renew_watch(&doc_renewals, remaining);
+#ifdef PN_SPLIT_GATE
+    (void)renewed;
+#else
+    unsigned note = phase != doc_mark || renewed;
+    if (phase == 5u) {
         ++doc_ops;
-        if(doc_ops==1||remaining<doc_minimum)doc_minimum=remaining;
-        if((doc_ops&127u)==0)note=1;
-        /* Renew at most four times, only after a successful transfer.
-         * No renewal after expiry, on errors, or once Nest takes over. */
-        if(doc_renewals<4u && remaining && (word(wd+8u)&1u) &&
-           remaining<(word(wd)>>1) && !word(wd+16u)){
-            FN(void (*)(void),0x10338ee4u)();
-            ++doc_renewals;
-            note=1;
-        }
+        if (doc_ops == 1 || remaining < doc_minimum) doc_minimum = remaining;
+        if (!(doc_ops & 127u)) note = 1;
     }
-    doc_mark=phase;
-    if(note)doc_note(phase,remaining);
+    if (note) doc_note(phase, remaining);
+#endif
+    doc_mark = phase;
 }
 
+#ifdef PN_SPLIT_GATE
+/* Two words read by the boot display and the crash recorder. */
+static struct { uint32_t yields, renewals; } init __attribute__((section(".pn_counts")));
+#define init_yields init.yields
+#define init_renewals init.renewals
+__attribute__((noinline, section(".pn_mount")))
+#else
 static uint32_t init_yields, init_renewals;
+#endif
 static void mount_progress(void) {
-    if (pnsg_request.op != 5u) return;
-    if ((++init_yields & 7u) != 1u) return;
+    if (pnsg_request.op != 5u || table() != 0xa4004000u) return;
+    /* The display already limits frames by elapsed time. Only throttle
+     * the watchdog checks, so long reads do not skip seven frames. */
+    if ((++init_yields & 7u) == 1u && init_renewals < 4u)
+        renew_watch(&init_renewals, word(0x90060004u));
     pnna_tick();
-    const uint32_t wd = 0x90060000u;
-    if (init_renewals < 4u && (word(wd+8u)&1u) &&
-        word(wd+4u) < (word(wd)>>1) && !word(wd+16u)) {
-        FN(void (*)(void),0x10338ee4u)();
-        ++init_renewals;
-    }
 }
 #endif
 
@@ -182,7 +198,7 @@ WINDOW_CODE void pnsg_window_native(void) {
 #ifdef PN_CM31_GUARD_MARKER
     if (pnsg_guard_power()) return;
 #endif
-#if defined(PN_CM31_GUARD_MARKER) && defined(PN_SI3_BOOT_PROGRESS)
+#ifdef PN_MOUNT_PROGRESS
     mount_progress();
 #endif
     masks(pnsg_window.old_if);

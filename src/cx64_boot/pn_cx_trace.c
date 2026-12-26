@@ -8,6 +8,8 @@
 
 extern void pn_cx_stop_screen(uint32_t error);
 
+extern void pn_cx_mount_line(uint32_t count, uint32_t renewals);
+
 static void record(unsigned stage, const uint32_t* saved, uint32_t spsr) {
     uint32_t argument = saved[1];
     struct pn_stage_record r;
@@ -79,6 +81,11 @@ static void record(unsigned stage, const uint32_t* saved, uint32_t spsr) {
 }
 
 void pn_cx_observe(unsigned stage, const uint32_t* saved, uint32_t spsr) {
+    if (stage == PN_STAGE_GUEST_WINDOW || stage == PN_STAGE_GUEST_MOUNT_RETURN) {
+        uint32_t polls = WORD(0x1153b5fcu);
+        if (polls && (stage == PN_STAGE_GUEST_MOUNT_RETURN || RECEIPT(1) == 1))
+            pn_cx_mount_line(stage == PN_STAGE_GUEST_WINDOW ? WORD(0x1153b5f8u) : 0, polls);
+    }
     record(stage, saved, spsr);
     if (stage == PN_STAGE_RUNTIME_FS_FAILURE) {
         /* The terminal path will not return, even if no slot was available. */
