@@ -103,4 +103,16 @@ sample 0x100, 1, 28, 0x10321138, 1
 sample 0x140, 0, 28, 0x103211e8, 1
 sample 0x180, 0, 24, 0x10320fd0, 0
 sample 0x1c0, 0, 0, 0x10321344, 0
+/* Cradle trace arguments take ip, even when its controller is powered off.
+ * Share the OTGSC sampler with event delivery. Never turn on USB for a log. */
+.org 0x200
+    push {r0-r4,lr}
+    mrs r4,cpsr
+    orr r1,r4,#0xc0
+    msr cpsr_c,r1
+    mov r0,#1
+    bl .Lstatus
+    mov ip,r0
+    msr cpsr_cxsf,r4
+    pop {r0-r4,pc}
 .section .note.GNU-stack,"",%progbits

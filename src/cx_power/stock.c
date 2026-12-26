@@ -90,3 +90,24 @@ unsigned cx_read_stock(uint32_t signature, struct cx_power* power, struct cx_pan
     }
     return 0;
 }
+
+/* The instantaneous PWM duty may be temporarily dimmed or off. Copy the
+ * selected level from the stock screen owner, relative to its midpoint. */
+int cx_capture_backlight(struct cx_panel* panel) {
+    uint32_t signature = word(0x10000020);
+    for (unsigned i = 0; panel && i < sizeof layouts / sizeof layouts[0]; ++i) {
+        const struct layout* l = layouts + i;
+        if (signature != l->signature || !display(l, panel) || panel->kind >= 2)
+            continue;
+        const uint16_t* v = panel->parameters[panel->kind];
+        int32_t step = (int16_t)v[3];
+        uint32_t lo = v[0] < v[1] ? v[0] : v[1], hi = v[0] > v[1] ? v[0] : v[1];
+        panel->duty = panel->midpoint + word(l->panel + 0x70);
+        if (lo <= 0x100 || hi > 0x1ff || lo == hi || panel->duty < lo || panel->duty > hi ||
+            v[2] != panel->midpoint || v[2] < lo || v[2] > hi || v[3] != panel->step || !step ||
+            (step > 0) != (v[1] > v[0]))
+            return -1;
+        return 0;
+    }
+    return -1;
+}

@@ -28,7 +28,20 @@ def usb(work: Path, out: Path) -> list[str]:
         0x10321340: (0x05930080, branch(0x10321340, OTG + 0x1C0) & 0x0FFFFFFF),
         0x10321348: (0x01A00AA0, 0x01A00420),
     }
-    code = assemble(out, SOURCE / "pn_cx_otg.S", OTG, 0x200, "pn_cx_otg_busy")
+    # Four cradle power log messages sample controller 1. In each case
+    # the next instruction loads LR with the format string, so BL is safe.
+    for site, load in (
+        (0x1061C32C, 0xE59FE05C),
+        (0x1061C364, 0xE59FE030),
+        (0x1061C3B4, 0xE59FE064),
+        (0x1061C3F4, 0xE59FE030),
+    ):
+        with (work / "entry.bin").open("rb") as f:
+            f.seek(site - BASE + 4)
+            if f.read(4) != struct.pack("<I", load):
+                raise ValueError(f"unexpected cradle message at {site:#x}")
+        changes[site] = (0xE596C080, branch(site, OTG + 0x200, True))
+    code = assemble(out, SOURCE / "pn_cx_otg.S", OTG, 0x240, "pn_cx_otg_busy")
     args = ["--load", hex(OTG), str(code)]
     with (work / "entry.bin").open("rb") as f:
         for site, (old, new) in changes.items():

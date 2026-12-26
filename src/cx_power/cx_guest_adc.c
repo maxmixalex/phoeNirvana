@@ -35,7 +35,10 @@ static int32_t once(unsigned channel) {
     pmu[8] = pg2 & ~16u;
     pmu[6] = pg & ~16u;
     uint32_t shift = 4u * channel, mask = 15u << shift;
-    if (!(ctrl[1] & mask)) {
+    /* Stock leaves bit 1 latched after a single sample. It is not a
+     * pending conversion (bit 0). Preserve inherited flags on W1C. */
+    uint32_t pending = ctrl[1] & mask;
+    if (!(pending & ~(2u << shift))) {
         uint32_t enable = ctrl[2], cfg = ch[1], count = ch[2], address = ch[3];
         ctrl[2] = enable & ~mask;
         ch[1] = ~0u;
@@ -49,7 +52,7 @@ static int32_t once(unsigned channel) {
                     value = (int32_t)raw;
                 break;
             }
-        ctrl[1] = mask;
+        ctrl[1] = (3u << shift) & ~pending;
         ch[3] = address;
         ch[2] = count;
         ch[1] = cfg;

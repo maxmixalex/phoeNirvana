@@ -8,6 +8,7 @@ from pathlib import Path
 import unicorn as un
 from unicorn import arm_const as arm
 
+from cx_guest.board_io import CLOSE, OPEN, board_io
 from cx_guest.boot import BASE
 from cx_guest.early import (
     CALLBACK_TABLE,
@@ -16,6 +17,7 @@ from cx_guest.early import (
     CURRENT,
     DIVIDE,
     GPIO_DISPATCH,
+    I2C,
     RTC_READ,
     SLOT,
     SLOT_READS,
@@ -23,6 +25,7 @@ from cx_guest.early import (
     providers,
 )
 from cx_guest.native import CREATE, TIMER, timers
+from cx_guest.otg import OTG, usb
 
 SP = 0x127FF000
 RETURN = 0x127FE000
@@ -38,6 +41,7 @@ def verify(work: Path, out: Path) -> None:
     cpu.mem_map(PMU & ~4095, 4096)
     cpu.mem_map(CALLBACK_TABLE & ~4095, 4096)
     cpu.mem_map(BASE, 0x41000)
+    cpu.mem_map(I2C & ~4095, 4096)
     cpu.mem_map(SLOT & ~4095, 4096)
     cpu.mem_map(CURRENT & ~4095, 4096)
     cpu.mem_map(0x90090000, 4096)
@@ -72,6 +76,101 @@ def verify(work: Path, out: Path) -> None:
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == SP
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 0xFF == 0x13
         return int(cpu.reg_read(arm.UC_ARM_REG_R0))
+
+    # Exercise the actual guest I2C init, FIFO reader and stop dispatcher.
+    # Stand in for external GPIO clients, the APB timer and the sensor.
+    for page in (0x90050000, 0x900A0000, 0x900D0000):
+        cpu.mem_map(page, 4096)
+
+    def put(address: int, value: int) -> None:
+        cpu.mem_write(address, struct.pack("<I", value))
+
+    def get(address: int) -> int:
+        return int.from_bytes(cpu.mem_read(address, 4), "little")
+
+    def tick(cpu: un.Uc, access: int, addr: int, size: int, value: int, ctx: object) -> None:
+        put(addr, (get(addr) - 64) & 0xFFFF)
+
+    def gpio(cpu: un.Uc, pc: int, size: int, ctx: object) -> None:
+        assert cpu.reg_read(arm.UC_ARM_REG_R0) in (25, 26)
+        cpu.reg_write(arm.UC_ARM_REG_R0, 0)
+        cpu.reg_write(arm.UC_ARM_REG_PC, cpu.reg_read(arm.UC_ARM_REG_LR))
+
+    cpu.hook_add(un.UC_HOOK_MEM_READ, tick, begin=0x900D0024, end=0x900D0024)
+    for entry in (0x10009070, 0x10008F54):
+        cpu.hook_add(un.UC_HOOK_CODE, gpio, begin=entry, end=entry)
+    gate, mux, enable, setup, status = 0x900B0018, 0x900A0004, 0x9005006C, 0x9005007C, 0x90050070
+    put(gate, 0xFFFFFFFF)
+    put(mux, 0xA5A52B4B)
+    put(setup, 0x1234)
+    put(RAM, RAM + 32)
+    cpu.mem_write(RAM + 32, struct.pack("<5I", 0x45, 0x20, 59, 43, 0))
+    assert call(0x1000A148, RAM) == 0
+    assert (get(gate), get(mux), get(enable), get(setup)) == (0xFBFFFFFF, 0xA5B52B4B, 1, 0)
+    # Time out across a timer wrap. The error must also reach request.status.
+    put(0x900D0024, 128)
+    put(status, 1)
+    put(RAM + 0x1C, RAM + 64)
+    put(RAM + 64 + 0x4C, RAM)
+    put(RAM + 256, 1002)
+    failure = 0xFFFFFFCE
+    assert call(0x1000A700, RAM, RAM + 256) == get(RAM + 264) == failure
+    assert (get(gate), get(mux), get(enable)) == (0xFBFFFFFF, 0xA5B52B4B, 1)
+
+    rx: list[int] = []
+
+    def sensor(cpu: un.Uc, access: int, addr: int, size: int, value: int, ctx: object) -> None:
+        if addr == status:
+            put(addr, 4 | (8 if rx else 0))
+        elif addr == 0x90050010 and size == 1:
+            put(addr, rx.pop(0))
+
+    def request(cpu: un.Uc, access: int, addr: int, size: int, value: int, ctx: object) -> None:
+        if value & 0x100 and len(rx) < available:
+            rx.append(value & 0xFF)
+
+    cpu.hook_add(un.UC_HOOK_MEM_READ, sensor, begin=0x90050010, end=status)
+    cpu.hook_add(un.UC_HOOK_MEM_WRITE, request, begin=0x90050010, end=0x90050010)
+    for available in (2, 4):
+        put(RAM, 0xFFFFFFFF)
+        assert call(0x1000A2D8, 0x10, 0x13, RAM) == (failure if available == 2 else 0)
+        assert get(RAM) == (0xFFFF1110 if available == 2 else 0x13121110)
+    for entry in (0x1000A2D8, 0x1000A410):
+        assert call(entry, 0, 255, RAM) == failure
+    assert call(0x1000A700, RAM, RAM + 256) == get(RAM + 264) == 0
+    assert (get(gate), get(mux), get(enable)) == (0xFFFFFFFF, 0xA5A52B4B, 0)
+
+    # The original loader leaves SSP gated. The two gate operations
+    # must leave unrelated controller bits and the IRQ mask unchanged.
+    for module in (board_io(work, out), usb(work, out)):
+        for i in range(0, len(module), 3):
+            flag, raw, what = module[i : i + 3]
+            addr = int(raw, 0)
+            if flag == "--load":
+                cpu.mem_write(addr, Path(what).read_bytes())
+            elif addr in (OPEN, CLOSE):
+                put(addr, int(what, 0))
+    gate, peripheral = 0x900B0018, 0x900A0004
+    put(gate, 0x8002A5D)
+    put(peripheral, 0x812)
+    call(OPEN)
+    assert get(gate) == 0x8002A5C and get(peripheral) == 0x12
+    call(CLOSE)
+    assert get(gate) == 0x8002A5D and get(peripheral) == 0x812
+
+    # No mapping at B4000000 during the gated reads. An accidental access
+    # would raise a Unicorn exception before any firmware log is emitted.
+    for mask, power, ready in ((64, 0, 8), (0, 8, 8), (0, 2048, 8), (0, 0, 0), (0, 0, 8)):
+        put(gate, mask)
+        put(0x900B0020, power)
+        put(0x900B0028, ready)
+        active = mask == power == 0 and ready == 8
+        if active:
+            cpu.mem_map(0xB4000000, 4096)
+            put(0xB40001A4, 0x12345678)
+        assert call(OTG + 0x200, 7) == 7
+        assert cpu.reg_read(arm.UC_ARM_REG_R12) == (0x12345678 if active else 0xFFFFFFFF)
+        assert get(gate) == mask and get(0x900B0020) == power
 
     # A new timer must reach the native constructor with the same stack.
     # Stand in only for the tail, which otherwise needs a running kernel.
@@ -170,5 +269,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         verify(args.work, Path(tmp))
     print(
-        "Live PMU clock decode, six rate queries, WLAN errors, timer ownership, RTC, copy and callback tests passed"
+        "Live PMU clock decode, six rate queries, WLAN errors, timer ownership, RTC, I2C, copy and callback tests passed"
     )

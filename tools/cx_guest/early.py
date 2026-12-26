@@ -12,7 +12,8 @@ DIVIDE = 0x104F70D8
 TRANSFER = 0x10040164
 CALLBACK_TABLE = 0x11366E30
 ENTRY = 0x13FE0000
-SLOT = 0x1153F200
+I2C = 0x1153EE00
+SLOT = 0x1153F240
 RTC_READ = 0x100174C8
 RTC_DRIVER = 0x1153F300
 CURRENT = 0x11430858
@@ -43,6 +44,44 @@ def assemble(out: Path, src: Path, address: int, size: int, entry: str, symbols:
     if not 0 < binary.stat().st_size <= size:
         raise ValueError(f"{src.name} exceeds its allocation")
     return binary
+
+
+def i2c(early: bytes, out: Path) -> list[str]:
+    """Use the first-generation pin mux and clock only for hardware I2C."""
+    if struct.unpack_from("<I", early, 0x1000A1AC - BASE)[0] != 0xE1C466BC:
+        raise ValueError("I2C start no longer follows IC_ENABLE=0")
+    # Both direct stop and request 1002 must report the native timeout.
+    sites = {
+        0x1000A224: (0xE59F3030, branch(0x1000A224, I2C + 0x80)),
+        0x1000A858: (0xE8BD4010, branch(0x1000A858, 0x1000A224, True)),
+        0x1000A85C: (branch(0x1000A85C, 0x1000A224), branch(0x1000A85C, 0x1000A768)),
+    }
+    # Hardware length is one byte. A request spanning all 256 registers
+    # wraps to zero and must report a transfer failure, not silent success.
+    for pc, target, fail in (
+        (0x1000A33C, 0x1000A3B0, 0x1000A2FC),
+        (0x1000A474, 0x1000A4CC, 0x1000A434),
+    ):
+        sites[pc] = (branch(pc, target) & 0x0FFFFFFF, branch(pc, fail) & 0x0FFFFFFF)
+    for old, offset, calls in (
+        (0x10001FC8, 0, (0x1000A134, 0x1000A158)),
+        (0x10001FC8, 0x20, (0x1000A1B0,)),
+        (
+            0x10002558,
+            0x60,
+            (0x1000A1A0, 0x1000A2EC, 0x1000A424, 0x1000A508, 0x1000A56C, 0x1000A638),
+        ),
+        (0x1000A2B0, 0xC0, (0x1000A3F8,)),
+    ):
+        for pc in calls:
+            sites[pc] = (branch(pc, old, True), branch(pc, I2C + offset, True))
+    board = assemble(out, SOURCE / "pn_cx_i2c.S", I2C, 512, "pn_cx_i2c_mux")
+    args = ["--load", hex(I2C), str(board)]
+    for pc, (expected, word) in sites.items():
+        if struct.unpack_from("<I", early, pc - BASE)[0] != expected:
+            raise ValueError(f"unexpected I2C service at {pc:#x}")
+        args += ["--set32", hex(pc), hex(word)]
+    return args
 
 
 def providers(work: Path, out: Path) -> list[str]:
@@ -95,7 +134,7 @@ def providers(work: Path, out: Path) -> list[str]:
         out,
         SOURCE / "pn_cx_accessory.S",
         SLOT,
-        512,
+        64,
         "pn_cx_accessory",
         f"pn_gpio_dispatch={GPIO_DISPATCH:#x}",
     )
@@ -118,6 +157,7 @@ def providers(work: Path, out: Path) -> list[str]:
         hex(RTC_READ),
         hex(branch(RTC_READ, RTC_DRIVER)),
     ]
+    args += i2c(early, out)
     # Preserve the display provider above the storage and log services.
     args += ["--set32", "0x10429e70", "0x11540000"]
     return args

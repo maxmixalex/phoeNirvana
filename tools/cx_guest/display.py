@@ -7,7 +7,7 @@ from pathlib import Path
 from cx_guest.boot import BASE, BUILD, ROOT, branch
 
 DISPLAY = 0x1153D000
-LIMIT = 0x1153F000
+LIMIT = 0x1153EE00
 # Only these three hardware classes use the panel provider. Keep the original
 # display supervisor, row buffer, VCOMP interrupt and completion callback.
 PROBES = (0x10BF0170, 0x10BEFD68, 0x10BEFFB8)

@@ -100,6 +100,15 @@ def test_driver(code: bytes) -> None:
     samples[:] = [930] * 10
     status, mv = issue(1002, 3)
     assert status == 0 and mv > 3400 and read(STATE + 8) == nominal
+    # The stock ADC acknowledges the conversion bit, leaving bit 1 set on
+    # each channel. A fresh conversion must still work and retain those flags.
+    pending = 0x02222222
+    for pin, ch in ((1, 0), (3, 2), (6, 5), (7, 6)):
+        samples[:] = [930] * 10
+        assert issue(1001, pin) == (0, 930)
+        assert pending == 0x02222222 and channels == [ch] * 10
+    samples[:] = [725] * 10
+    assert issue(1002, 1) == (0, values[1]) and pending == 0x02222222
     pending = 1
     assert issue(1002, 1) == (0xFFFFFFFA, 0xFFFFFFFF) and pending == 1 and not channels
     pending = 0

@@ -36,4 +36,5 @@ enum { CX_STOCK_POWER = 1, CX_STOCK_PANEL = 2 };
 
 /* Stock OS only. Return the set of fields actually read. */
 unsigned cx_read_stock(uint32_t signature, struct cx_power* power, struct cx_panel* panel);
+int cx_capture_backlight(struct cx_panel* panel);
 #endif

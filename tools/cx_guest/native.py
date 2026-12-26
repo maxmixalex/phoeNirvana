@@ -8,8 +8,13 @@ import subprocess
 from pathlib import Path
 
 from cx_guest.adc import adc
-from cx_guest.boot import BASE, HEADLESS, branch, capacity, modules
+from cx_guest.backlight import backlight
+from cx_guest.board_io import board_io
+from cx_guest.boot import BASE, HEADLESS, branch, calculate_keys, capacity, modules
+from cx_guest.close import storage_close
 from cx_guest.early import SOURCE, assemble, cx_command
+from cx_guest.irq_delay import irq_delay
+from cx_guest.log_request import log_request
 from cx_guest.otg import usb
 
 RECORD = 0xA4012EB0
@@ -85,21 +90,42 @@ def run(
     calculate: bool = False,
 ) -> int:
     out.mkdir(mode=0o700)
-    args, _ = modules(work, out, capacity(seed), gate=gate)
-    cmd = [
+    start = [
         *cx_command(work, out),
-        *args,
-        *usb(work, out),
-        *adc(work, out, live),
         *inherited(work, out, snapshot, live),
-        *timers(work, out),
         "--boot1",
         str(boot1),
+        "--flash",
+        str(flash),
+    ]
+    return run_model(work, gate, live, seed, out, start, calculate=calculate)
+
+
+def peripherals(work: Path, live: Path, gate: Path, out: Path) -> list[str]:
+    """Keep the same first-generation drivers for both storage transports."""
+    return [
+        *usb(work, out),
+        *adc(work, out, live),
+        *timers(work, out),
+        *log_request(work, out),
+        *irq_delay(work, out),
+        *backlight(work, out, live),
+        *board_io(work, out),
+        *storage_close(work, gate, out),
+    ]
+
+
+def run_model(
+    work: Path, gate: Path, live: Path, seed: Path, out: Path, start: list[str], *, calculate: bool
+) -> int:
+    args, _ = modules(work, out, capacity(seed), gate=gate)
+    cmd = [
+        *start,
+        *args,
+        *peripherals(work, live, gate, out),
         "--load",
         "0x11540000",
         str(gate / "resident.bin"),
-        "--flash",
-        str(flash),
         "--max-instructions",
         "30000000000",
         "--max-guest-us",
@@ -107,12 +133,11 @@ def run(
         "--max-wall-seconds",
         "1100",
     ]
-    for t in (12, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32, 40, 50, 55):
+    for t in (4, 7, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 40, 50, 55):
         cmd += ["--frame-at-us", str(t * 1000000)]
     if calculate:
-        for t, row, col in ((19, 0, 1), (21, 6, 4), (22, 6, 2), (23, 1, 3), (24, 0, 1)):
-            for dt, key in ((0, "1"), (180000, "0")):
-                cmd += ["--key-at-us", str(t * 1000000 + dt), str(row), str(col), key]
+        cmd += calculate_keys()
+    cmd += ["--dump", "0x1153ff00", "0x100", str(out / "adc-state.bin")]
     cmd += [
         "--dump",
         "0x11538000",

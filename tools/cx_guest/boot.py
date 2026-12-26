@@ -192,7 +192,7 @@ def branch(site: int, target: int, link: bool = False) -> int:
 
 
 def modules(
-    work: Path, out: Path, sectors: int, *, gate: Path | None = None
+    work: Path, out: Path, sectors: int, *, gate: Path | None = None, reserve_cx: bool = False
 ) -> tuple[list[str], int]:
     layout = gate if gate is not None else work
     text = subprocess.check_output(
@@ -212,7 +212,7 @@ def modules(
     changes = bindings((work / "entry.bin").read_bytes())
     changes.update(
         {
-            0x10429E70: 0x11700000 if gate is not None else LOG + 0x1000,
+            0x10429E70: 0x11700000 if gate is not None or reserve_cx else LOG + 0x1000,
             0x104A8560: 0xE51FF004,
             0x104A8564: symbols["pnsi_register_disk"],
             0x104DFD7C: branch(0x104DFD7C, symbols["pnvb_rel_flush_bridge"], True),
@@ -254,6 +254,15 @@ def capacity(seed: Path) -> int:
     ):
         raise ValueError("expected a non-CAS disk of the declared length")
     return sectors
+
+
+def calculate_keys() -> list[str]:
+    """Select Scratchpad and enter 2 + 3 on the ordinary keypad."""
+    keys = []
+    for t, row, col in ((19, 0, 1), (21, 6, 4), (22, 6, 2), (23, 1, 3), (24, 0, 1)):
+        for dt, state in ((0, "1"), (180000, "0")):
+            keys += ["--key-at-us", str(t * 1000000 + dt), str(row), str(col), state]
+    return keys
 
 
 def run(work: Path, out: Path, disk: Device, sectors: int, action: str, sample: Path) -> None:
