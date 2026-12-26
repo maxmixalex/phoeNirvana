@@ -34,7 +34,7 @@ struct pnns_cx64_lease {
  * No UI or filesystem callbacks are invoked by this component itself.
  *
  * Retained A handles are restricted to the uniquely identified, mode-0
- * (read-only) \\phoe-os.tcc2 source owned by the same native task and the fixed
+ * (read-only) guest resource archive owned by the same native task and the fixed
  * mode-2 \\phoe-log.bin block backend owned by the original dbg_log TASK.
  * The latter requires the original logger to be closed, its resume event
  * clear, and its TASK blocked in the original event wait. The coordinator

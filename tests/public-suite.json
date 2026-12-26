@@ -3,6 +3,7 @@
   "modules": [
     "test_board",
     "test_prepare_cx",
+    "test_cx_guest",
     "test_nand_web",
     "test_disk_family",
     "test_disk_growth",

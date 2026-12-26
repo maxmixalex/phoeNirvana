@@ -126,7 +126,7 @@ int32_t pnr_physical31_complete(void *unused)
     if(interface[0]!=PNR31_CONTROLLER || interface[1]!=PNR31_APERTURE ||
        (interface[2]&65535u)!=1u)return fail(31);
     pnr_physical31_last_controller=*(volatile const uint32_t *)PNR31_CONTROLLER;
-    if(!(pnr_physical31_last_controller&0x20u))return fail(32);
+    if(!PNR31_CONTROLLER_ACTIVE(pnr_physical31_last_controller))return fail(32);
     /* Original NTM writes call103898e8 for controller completion, then
      *10388a88 for ready+error+write-protect status. The latter's loop-free
      * single sample is10388ec4. Apply its exact success mask, without its
@@ -151,10 +151,10 @@ int32_t pnr_physical31_flush_file(int32_t fd)
      * our private arena and release via the original companion, as public
      * flush does. This inspection neither bypasses the public commit entry
      * nor writes the native policy. */
-    if((context&3u) || context<0x11000000u ||
-       context>0x110fb000u-0x224u) return fail(43);
+    if((context&3u) || context<PNR_PRIVATE_LO ||
+       context>PNR_PRIVATE_LIMIT-0x224u) return fail(43);
     f->context=context;f->flags=*(const uint16_t *)(uintptr_t)(context+12u);
-    if((file&3u) || file<0x11000000u || file>0x110fb000u-2u) {
+    if((file&3u) || file<PNR_PRIVATE_LO || file>PNR_PRIVATE_LIMIT-2u) {
         /* Successful resolution above acquired this valid context while the
          * runtime was healthy. An invalid file output must not abandon that
          * ownership. Pair it exactly once through the original companion;
@@ -182,7 +182,7 @@ int32_t pnr_physical31_sync(void *unused)
 static int private_extent(uint32_t address,uint32_t bytes)
 {
     return !(address&3u) && address>=PNR_PRIVATE_LO &&
-        address<=0x110fb000u && bytes<=0x110fb000u-address;
+        address<=PNR_PRIVATE_LIMIT && bytes<=PNR_PRIVATE_LIMIT-address;
 }
 int32_t pnr_physical31_release(void)
 {
@@ -233,7 +233,7 @@ int32_t pnr_physical31_release(void)
     if(interface[0]!=PNR31_CONTROLLER || interface[1]!=PNR31_APERTURE ||
        (interface[2]&65535u)!=1u) return fail(56);
     pnr_physical31_last_controller=*(volatile const uint32_t *)PNR31_CONTROLLER;
-    if(!(pnr_physical31_last_controller&0x20u)) return fail(57);
+    if(!PNR31_CONTROLLER_ACTIVE(pnr_physical31_last_controller)) return fail(57);
     uint32_t status=0;
     ((void(*)(const void*,uint32_t*))PNR31_NAND_SAMPLE)(interface,&status);
     pnr_physical31_last_nand=status;

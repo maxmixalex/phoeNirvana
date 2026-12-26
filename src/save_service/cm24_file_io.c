@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "pn_guest_64.h"
 #include "cm24_file_io.h"
 #include <stddef.h>
 
@@ -7,14 +8,14 @@ _Static_assert(offsetof(struct cm24_nuc_stat, bytes)==20, "native stat size fiel
 _Static_assert(offsetof(struct cm24_nuc_stat, mtime)==28, "native stat mtime");
 
 const struct cm24_file_api cm24_native_file_api = {
-    (int32_t (*)(const char *,struct cm24_nuc_stat *))0x104945f0u,
-    (int32_t (*)(const char *,uint32_t,uint32_t))0x10492c18u,
-    (int32_t (*)(int32_t,void *,uint32_t))0x10493df0u,
-    (int32_t (*)(int32_t,const void *,uint32_t))0x10494b54u,
-    (int32_t (*)(int32_t))0x10491ca8u,
-    (int32_t (*)(const char *,const char *))0x1049420cu,
-    (int32_t (*)(const char *))0x104948ccu,
-    (int32_t *(*)(void))0x1048e0e0u
+    (int32_t (*)(const char *,struct cm24_nuc_stat *))PNG_STAT,
+    (int32_t (*)(const char *,uint32_t,uint32_t))PNG_OPEN,
+    (int32_t (*)(int32_t,void *,uint32_t))PNG_READ,
+    (int32_t (*)(int32_t,const void *,uint32_t))PNG_WRITE,
+    (int32_t (*)(int32_t))PNG_CLOSE,
+    (int32_t (*)(const char *,const char *))PNG_RENAME,
+    (int32_t (*)(const char *))PNG_UNLINK,
+    (int32_t *(*)(void))PNG_ERRNO_ADDR
 };
 
 static void zero(void *v,uint32_t n) {uint8_t *p=v;while(n--)*p++=0;}

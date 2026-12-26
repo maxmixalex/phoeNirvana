@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from prepare_cx2 import model_header
+
 
 def panel_payload() -> bytes:
     writes = [
@@ -88,13 +90,44 @@ def exercise(harness: Path, work: Path) -> None:
     if cm["ram_mib"] != 32 or cm["cm_identity_profile"]["user_lo_900a0028"] != 2:
         raise ValueError("unexpected CM identity")
 
+    # Smoke-test CX II reset with an independent ARM fixture. No TI ROM is needed.
+    (work / "cx2.dat").write_bytes(model_header())
+    (work / "wrong.dat").write_bytes(model_header().replace(b"\x00\x1d", b"\x00\x1c"))
+    run("--create-flash", "wrong.img", "--manuf", "wrong.dat", model="cx2", expect=2)
+    if (work / "wrong.img").exists():
+        raise ValueError("accepted an incompatible product")
+    (work / "cx2.reset").write_bytes(
+        struct.pack("<4I", 0xE59F0004, 0xE5901000, 0xEAFFFFFE, 0x900A0000)
+    )
+    run("--create-flash", "cx2.img", "--manuf", "cx2.dat", model="cx2")
+    run(
+        "--boot1",
+        "cx2.reset",
+        "--flash",
+        "cx2.img",
+        "--max-instructions",
+        "8",
+        "--summary",
+        "cx2.json",
+        model="cx2",
+    )
+    ii = json.loads((work / "cx2.json").read_bytes())
+    if (
+        ii["product"],
+        ii["ram_mib"],
+        ii["sram_bytes"],
+        ii["registers"][1],
+        ii["unsupported_accesses"],
+    ) != (0x1D0, 64, 262144, 0x202, 0):
+        raise ValueError("wrong CX II reset or identity")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("harness", type=Path)
     with tempfile.TemporaryDirectory() as workspace:
         exercise(parser.parse_args().harness.resolve(), Path(workspace))
-    print("CX synthetic ARM, HW-W display, snapshot and CM isolation passed.")
+    print("CX HW-W, snapshot, CM isolation and CX II reset passed.")
 
 
 if __name__ == "__main__":

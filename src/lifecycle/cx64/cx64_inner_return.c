@@ -2,6 +2,7 @@
  * Exact CX64 inner filesystem teardown candidate. Ordinary-model observation
  * is required before enabling this as a complete return backend.
  */
+#include "../../save_service/pn_guest_64.h"
 #include "cx64_inner_return.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define VFS 0x114ccaf8u
@@ -153,7 +154,7 @@ static int32_t device_close(struct pnret_cx64_inner_receipt *r,uint32_t d,uint16
     if(result)return call_result(r,result);
     if(!ram(object,close==0x100821f8u?0x10c:0x428))return PNINNER_IDENTITY;
     if(close==0x100821f8u&&!byte(object)){
-        result=FN(int32_t (*)(uint32_t),0x1042403c)(word(object+0x108));
+        result=FN(int32_t (*)(uint32_t),PNG_FCLOSE)(word(object+0x108));
         if(result)return call_result(r,result);
     }
     if(close==0x100812f8u&&word(object+0x424)){

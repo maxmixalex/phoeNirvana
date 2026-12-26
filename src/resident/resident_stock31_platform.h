@@ -41,7 +41,7 @@
 #define PNR31_FIM_CALLBACK 0x10aaec34u
 #define PNR31_CONTROLLER 0x8fff1000u
 #define PNR31_APERTURE 0x81000000u
-#elif PNR_STOCK31_SELECTION != 0x102f0a10u
+#elif PNR_STOCK31_SELECTION != 0x102f0a10u && PNR_STOCK31_SELECTION != 0x103b1860u
 #error Unsupported_original_stock31_physical_selection
 #endif
 #ifndef PNR31_CAPACITY
@@ -148,6 +148,15 @@
 #endif
 #ifndef PNR31_CONTROLLER
 #error Incomplete_original_stock31_physical_selection
+#endif
+/* PL350 raw_int_status0 (bit 5) reports a new event. An AXI read can
+ * acknowledge it before the filesystem sees a completed transfer. Only
+ * check the controller power state here. The transfer result and NAND
+ * STATUS, at the relevant barrier, establish actual completion. */
+#if PNR_STOCK31_SELECTION == 0x102dc6b0u || PNR_STOCK31_SELECTION == 0x103b1860u
+#define PNR31_CONTROLLER_ACTIVE(value) (!((value) & 1u))
+#else
+#define PNR31_CONTROLLER_ACTIVE(value) (((value) & 0x20u) != 0)
 #endif
 #ifndef PNR31_APERTURE
 #error Incomplete_original_stock31_physical_selection

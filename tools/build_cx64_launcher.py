@@ -16,7 +16,7 @@ sys.path.insert(0,str(ROOT/'host'))
 from phoeplatform.storage import verify_binding
 
 
-def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,source_mapping=None):
+def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,source_mapping=None,live_display=False):
     out=Path(output).resolve();out.mkdir(parents=True,exist_ok=False);compiler=Path(compiler).resolve()
     runtime=json.loads(Path(runtime_path).read_text());cycle=json.loads(Path(cycle_path).read_text())
     require(runtime['schema']=='cx64-original-service-modern-runtime/1' and runtime['target']=='cx','explicit CX runtime required')
@@ -43,6 +43,8 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     require(loader.count(before)==1,'retained input-bound anchor differs')
     loader=loader.replace(before,'bytes >= PNCP_INPUT_END-PNCP_INPUT_BASE || bytes < 146')
     prelude='#include "pn_cx64_decode.h"\n#include "pn_live_vfs.h"\n#include "pn_launcher_preflight.h"\n#define pn_prepare_direct_i_resources pnl_validate_container\n#define pn_resource_error pn_launcher_error\n#define pn_compressed_enter pnl_live_enter\n#define pn_control_irqs pnl_control_irqs_exact\n'
+    if live_display:
+        prelude += '#define PN_PREPARE_RESOURCES(p,s,b,i) pnl_validate_container_progress(p,s,b,i,&animation.state)\n'
     generated=out/'cx64_loader.c';generated.write_text(prelude+loader)
     sources=[ROOT/n for n in ('src/cx64_boot/decoder.c','src/cx64_boot/pn_cx64_decode.h','src/cx64_boot/pn_watchdog_reset.h',
         'src/launcher_v2/pn_live_vfs.c','src/launcher_v2/pn_live_vfs.h','src/launcher_v2/pn_live_platform.h',
@@ -50,6 +52,14 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
         'src/launcher/pn_launcher_preflight.h','src/launcher/read_only_syscalls.S',
         'src/stock_container/pnsc_transaction.c','src/stock_container/pnsc_transaction.h',
         'tools/build_cx64_launcher.py','tools/stock31_live_abi.py','tools/cx64_compressed_payload.py')]+old.source_paths()
+    display=ROOT/'src/boot_display'
+    if live_display:
+        sources.extend(display/name for name in (
+            'pn_boot_animation.c','pn_boot_animation.h','pn_boot_logo.h','pn_boot_stages.def',
+            'pn_decoder_animation.c','pn_decoder_animation.h','pn_boot_display_handoff.h',
+            'pn_launcher_animation.c','pn_launcher_animation.h'))
+        sources.extend(ROOT/'src/launcher_v2'/name for name in (
+            'boot_animation.inc','boot_animation_memory.inc'))
     pins=[pin(p)for p in sorted(set(sources))]
     identity=bytes.fromhex(storage['storage']['uuid'])+struct.pack('<4I',sectors,22528+2048*sectors,1,0)
     def array(name,data):return 'static const unsigned char '+name+'[]={'+','.join(hex(x)for x in data)+'};\n'
@@ -61,6 +71,8 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     flags=['-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-jump-tables',
         '-fno-unwind-tables','-fno-asynchronous-unwind-tables','-fno-lto','-ffunction-sections','-fdata-sections','-fstack-usage',
         '-DZ7_SFX','-DPN_STAGE_ENABLED','-DPN_LAUNCH_NATIVE','-DPNL_CONTAINER_SECTORS=8192u','-Wall','-Wextra','-Werror',*['-I'+str(x)for x in includes]]
+    if live_display:
+        flags.extend(('-DPN_CX64_LCD','-DPN_LAUNCH_ANIMATION','-I'+str(display)))
     commands=[]
     def run(command):
         command=list(map(str,command));commands.append(command);r=subprocess.run(command,cwd=out,text=True,capture_output=True,timeout=60)
@@ -69,10 +81,15 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     def compile_one(source,kind,pie=False):
         directory=out/'objects'/kind;directory.mkdir(parents=True,exist_ok=True);obj=directory/(source.name+'.o')
         extra=['-std=c11','-include',str(ROOT/'src/cx64_boot/pn_cx64_decode.h'),'-include',str(selected)]if source.suffix=='.c'else[]
+        if live_display and kind in ('sram','decoder'):
+            extra.append('-DPN_DECODE_ANIMATION')
         run([compiler,*flags,*extra,'-fpie'if pie else'-fno-pie','-c',source,'-o',obj]);return obj
     decoder=[ROOT/'src/cx64_boot/decoder.c']+[boot/'compressed'/p for p in ('crc32.c','memory.c','vendor/7zip/LzmaDec.c','vendor/7zip/Sha256.c')]+[boot/'src/stage_record.c']
     decoder_objects=[compile_one(p,'decoder')for p in decoder]
     sram_objects=[compile_one(boot/'src'/p,'sram')for p in ('compressed_sram.S','compressed_sram.c','runtime_binding.c')]
+    if live_display:
+        sram_objects.extend(compile_one(display/name,'sram') for name in (
+            'pn_decoder_animation.c','pn_boot_animation.c'))
     linker=out/'compressed-sram.generated.ld';run([compiler,'-E','-P','-x','c','-I'+str(boot/'include'),boot/'compressed_launch.ld','-o',linker])
     elf=out/'compressed-sram.elf';binary=out/'compressed-sram.bin'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,-T,'+str(linker),*sram_objects,*decoder_objects,'-lgcc','-o',elf])
@@ -82,6 +99,8 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     launch += [generated,ROOT/'src/launcher/pn_launcher_preflight.c',ROOT/'src/launcher/read_only_syscalls.S']
     launch += [ROOT/'src/launcher_v2'/p for p in ('pn_live_vfs.c','live_enter.c','container_validate.c')]
     launch += [ROOT/'src/stock_container/pnsc_transaction.c']+[boot/'compressed'/p for p in ('crc32.c','memory.c','vendor/7zip/Sha256.c')]+[out/'sram_blob.S']
+    if live_display:
+        launch.extend(display/name for name in ('pn_launcher_animation.c','pn_boot_animation.c'))
     objects=[compile_one(p,'launcher',True)for p in launch]
     elf=out/'launcher.elf';binary=out/'launcher.bin';tns=out/'cx-readonly.tns'
     run([compiler,'-nostdlib','-mcpu=arm926ej-s','-marm','-Wl,--gc-sections,--emit-relocs,-T,'+str(boot/'loader.ld'),*objects,'-lgcc','-o',elf])
@@ -95,6 +114,7 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     result=dict(schema='cx64-ordinary-runtime-Launcher-build/1',runtime=pin(runtime_path),payload=pin(payload_path),payload_layout=info,
         storage_binding=storage['manifest'],storage_identity=storage['storage'],actual_CX_VFS_cycle=pin(cycle_path),live_abi=d,
         sources=pins,compiler=pin(compiler),commands=commands,artifact=pin(tns),elf=pin(elf),SRAM=sram,
+        live_display=live_display,
         generated_CX_loader=pin(generated),input_bound_replacement=dict(before=before,after='bytes >= PNCP_INPUT_END-PNCP_INPUT_BASE || bytes < 146'),
         original_CM_sources_unchanged=True,stage_build_tag_words=list(tag),reset_failure_policy='fail-stop with masked interrupts; CX hardware reset unqualified',
         ordinary_Launcher_executed=False,OS64_runtime_qualified=False,physical_execution=False)
@@ -107,4 +127,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('runtime','payload','cycle','parent','cm','cx','compiler','output'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--source-mapping',type=Path,help='exact source-only historical proof mapping; never maps artifacts')
-    a=p.parse_args();r=build(a.runtime,a.payload,a.cycle,a.parent,a.cm,a.cx,a.compiler,a.output,a.source_mapping);print(json.dumps(r['artifact']))
+    p.add_argument('--live-display',action='store_true',help='carry the powered original LCD through CX decode')
+    a=p.parse_args();r=build(a.runtime,a.payload,a.cycle,a.parent,a.cm,a.cx,a.compiler,a.output,a.source_mapping,a.live_display);print(json.dumps(r['artifact']))

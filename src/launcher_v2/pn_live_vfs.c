@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Only ordinary, original VFS/preemption calls change original OS state.
+ * Only native VFS, logger and preemption calls change original OS state.
  * No globals, patched firmware, injected PC or private resident lease.
  * The full IRQ/HISR/indirect dependency closure is still unqualified.
  */
@@ -157,7 +157,7 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
                          uint32_t same_owner,uint32_t check_code) {
     static const uint32_t ops[27]=PNL_REL_OPS;
     static const uint32_t device_ops[5]=PNL_DEVICE_OPS;
-    uint32_t table,entries,count,tm,lm,sm,drive,volume,dt;
+    uint32_t table,entries,count,tm,lm,sm,drive,volume,dt,held=0;
     if(!c||attached>1u||same_owner>2u||check_code>1u)return PNL_LIVE_ARGUMENT;
     c->error=0;c->detail=0;
     if(!cpu_profile(&c->entry))return fail(c,PNL_LIVE_CPU,c->entry.control);
@@ -171,7 +171,16 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
     if(same_owner&&byte(c,c->task+0x1b))return fail(c,PNL_LIVE_PREEMPTION,c->task);
     for(uint32_t i=0;i<8;i++)if(semaphore(c,LOCKS+40u*i))return c->error;
     for(uint32_t i=0;i<10;i++) {
-        if(word(c,FILES+16u*i+8)&1u)return fail(c,PNL_LIVE_HANDLES,FILES+16u*i);
+        if(word(c,FILES+16u*i+8)&1u) {
+#ifdef PNL_LOG_CLOSE
+            /* The initial CX observation must check the native callbacks,
+             * volume and locks before the logger can make a VFS call. */
+            if(attached && !same_owner && check_code && c->stage==1) {
+                held=FILES+16u*i;
+            } else
+#endif
+            return fail(c,PNL_LIVE_HANDLES,FILES+16u*i);
+        }
         if(i&&(word(c,MOUNTS+40u*i+12)&1u))return fail(c,PNL_LIVE_MOUNT,MOUNTS+40u*i);
         if(i&&(word(c,DRIVERS+0x88u*i+8)&1u))return fail(c,PNL_LIVE_MOUNT,DRIVERS+0x88u*i);
     }
@@ -198,7 +207,7 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
     if(same_owner&&(table!=c->table||tm!=c->table_mutex||lm!=c->list_mutex||sm!=c->serial_mutex))
         return fail(c,PNL_LIVE_HANDLES,table);
     if(custom_mutex(c,tm)||custom_mutex(c,lm)||custom_mutex(c,sm))return c->error;
-    for(uint32_t i=0;i<count;i++)if(word(c,entries+i*0x368u+0x35cu))
+    for(uint32_t i=0;!held && i<count;i++)if(word(c,entries+i*0x368u+0x35cu))
         return fail(c,PNL_LIVE_HANDLES,entries+i*0x368u);
     if(word(c,SPECIAL_DRIVE))return fail(c,PNL_LIVE_LOCK,SPECIAL_DRIVE);
     drive=word(c,DRIVE_HEAD);
@@ -215,6 +224,7 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
     if(!span(volume,4,RAM_BASE,RAM_END)||custom_mutex(c,dt))return fail(c,PNL_LIVE_LOCK,dt);
     if(same_owner==1u&&(drive!=c->drive||volume!=c->volume))return fail(c,PNL_LIVE_REFERENCES,drive);
     c->drive=drive;c->volume=volume;c->table=table;c->table_mutex=tm;c->list_mutex=lm;c->serial_mutex=sm;
+    if(held && !c->error)return fail(c,PNL_LIVE_HANDLES,held);
     return c->error;
 }
 __attribute__((noreturn,noinline)) void pnl_live_uncertain(struct pnl_live_context *c,
@@ -233,7 +243,13 @@ __attribute__((noreturn,noinline)) void pnl_live_uncertain(struct pnl_live_conte
     pn_watchdog_reset_original();
 #endif
 }
+#ifdef PNL_LOG_CLOSE
+#include "pn_live_logger.inc"
+#endif
 static void restore_scheduling(struct pnl_live_context *c) {
+#ifdef PNL_LOG_CLOSE
+    logger_resume(c);
+#endif
     if(pnl_live_preemption(c->old_preemption)!=8u)
         pnl_live_uncertain(c,PNL_LIVE_PREEMPTION,c->old_preemption);
     pnl_live_interrupts(c->entry.cpsr);
@@ -245,10 +261,37 @@ int32_t pnl_live_begin(struct pnl_live_context *c) {
     if(!cpu_profile(&c->entry))return fail(c,PNL_LIVE_CPU,c->entry.cpsr);
     pnl_live_interrupts(0xc0u);c->stage=1;
     status=pnl_live_validate(c,1,0,1);
+#ifdef PNL_LOG_CLOSE
+    if(status==PNL_LIVE_HANDLES && c->drive && span(c->detail,16,FILES,FILES+160u)) {
+        c->error=0;
+        c->log_worker=logger_owner(c);
+        if(c->log_worker)status=0;
+        else c->error=status;
+    }
+#endif
     if(status){pnl_live_interrupts(c->entry.cpsr);return status;}
     c->old_preemption=byte(c,c->task+0x1b)?10u:8u;
     old=pnl_live_preemption(8u);c->stage=2;
     if(old!=c->old_preemption)pnl_live_uncertain(c,PNL_LIVE_PREEMPTION,old);
+#ifdef PNL_LOG_CLOSE
+    if(c->log_worker) {
+        if(logger_owner(c)!=c->log_worker) {
+            restore_scheduling(c);
+            return fail(c,PNL_LIVE_HANDLES,c->log_worker);
+        }
+        /* Native helper flushes, closes and marks the stock stream
+         * closed. Never change a descriptor, task or flag by hand. */
+        pnl_live_interrupts(0);
+        ((void(*)(void))PNL_LOG_CLOSE)();
+        pnl_live_interrupts(0xc0u);
+        c->log_paused=word(c,PNL_LOG_STATE+0x1c)==1u;
+        if(!c->log_paused) {
+            restore_scheduling(c);
+            return fail(c,PNL_LIVE_LOGGER,c->log_worker);
+        }
+    }
+#endif
+    /* The same native volume must now have zero open VFS and REL handles. */
     status=pnl_live_validate(c,1,1,0);
     if(status){restore_scheduling(c);return status;}
     /* The normal API needs the real IRQ-driven OS clock and native waits.

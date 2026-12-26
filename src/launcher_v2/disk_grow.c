@@ -54,6 +54,9 @@ int pn_grow(const struct pn_copy_io* io, uint8_t* scratch, const uint8_t from[32
     unsigned n = word(from + 16), m = word(to + 16);
     if (!n || n >= m || m > 40960 || n % 8192 || m % 8192)
         return 0;
+    /* A resize can only change the final (MiB) byte of a family UUID. */
+    if (!equal(from, to, 15) || from[15] != n / 512 || to[15] != m / 512)
+        return 0;
     uint8_t *master = scratch + HEADER * SECTOR, *maps = master + SECTOR;
     if (!io->read(io->owner, 0, HEADER + 1, scratch) || word(scratch + 20) != n ||
         !equal(scratch, (const uint8_t*)"PNSTX03", 8) || !change_id(scratch, 52, from, to))

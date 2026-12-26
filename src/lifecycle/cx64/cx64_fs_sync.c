@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "../../save_service/pn_guest_64.h"
 #include "cx64_fs_sync.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
 
@@ -18,7 +19,7 @@ int32_t pnfs_cx64_sync(struct pnfs_cx64_receipt *r) {
      * handler, or an IRQ-masked context that cannot complete native I/O. */
     if(((cpsr&31u)!=0x13u && (cpsr&31u)!=0x1fu) || (cpsr&0xc0u))
         return r->result=PNFS_CONTEXT;
-    r->task=FN(uint32_t (*)(void),0x10429b58)();
+    r->task=FN(uint32_t (*)(void),PNG_CURRENT_TASK)();
     if(!ram(r->task,16)) return r->result=PNFS_CONTEXT;
     r->lock_status=FN(int32_t (*)(uint32_t),0x1049aeec)(2);
     if(r->lock_status) return r->result=PNFS_VFS_LOCK;

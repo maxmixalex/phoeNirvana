@@ -15,6 +15,17 @@ static int suffix(const char *s,uint32_t n,const char *p) {
     uint32_t m=0;while(p[m])m++;
     return n>=m&&prefix(s+n-m,m,p);
 }
+static int os_update(const char *s,uint32_t n) {
+    static const char extensions[][6]={
+        ".tco2",".tcc2",".tct2",".tco",".tcc",".tmo",".tmc",".tno",".tnc"
+    };
+    /* Transfer tools can append .tns repeatedly. Match only a complete
+     * extension, so names like notes.tco2.example.tns still work. */
+    while(suffix(s,n,".tns"))n-=4;
+    for(uint32_t i=0;i<sizeof(extensions)/sizeof(*extensions);i++)
+        if(suffix(s,n,extensions[i]))return 1;
+    return 0;
+}
 static int component(const char *s,uint32_t n) {
     if(!n||n>128||s[0]=='.'||s[n-1]=='.'||s[n-1]==' ')return 0;
     /* Conservatively reserve internal/system names in every component.
@@ -22,7 +33,7 @@ static int component(const char *s,uint32_t n) {
     if(prefix(s,n,"phoe")||prefix(s,n,"pncz")||prefix(s,n,"system")||
        prefix(s,n,"launcher")||prefix(s,n,"transaction")||prefix(s,n,"backup")||
        (n==4&&prefix(s,n,"nest"))||suffix(s,n,".pnsc")||suffix(s,n,".pncz")||
-       suffix(s,n,".tcc2")||suffix(s,n,".bak")||suffix(s,n,".tmp")||
+       os_update(s,n)||suffix(s,n,".bak")||suffix(s,n,".tmp")||
        suffix(s,n,".pn34tmp.tns")||suffix(s,n,".pn34bak.tns"))return 0;
     return pnnest_utf8_component(s,n);
 }

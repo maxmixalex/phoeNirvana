@@ -108,7 +108,10 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
     }
     pn_stage_note(PN_STAGE_BOOT_API_VALID, api, 8);
     pn_stage_note(PN_STAGE_INPUT_COPY_BEGIN, source, bytes);
-#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
+#ifdef PN_CX64_LCD
+    if (model == 1u) pnda_move_input(source, bytes);
+    else
+#elif defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
     if (model == 2u) pnda_move_input(source, bytes);
     else
 #endif
@@ -122,7 +125,14 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
     }
     status[1] = 2;
 #ifdef PN_DECODE_ANIMATION
+#ifdef PN_CX64_LCD
+    if (model != 1u || !pnda_begin()) {
+        pn_stage_failure(PN_STAGE_ERROR_RUNTIME_BINDING, 0x41444e50u, 0u);
+        reset_original(entry_control);
+    }
+#else
     if(model==2u)(void)pnda_begin();
+#endif
 #endif
     int result;
 #if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)

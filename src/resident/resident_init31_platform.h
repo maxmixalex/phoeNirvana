@@ -5,7 +5,7 @@
 #if PNR_STOCK31_SELECTION == 0x102dc6b0u
 #define PNR31_VFS_INIT 0x1036d870u
 #define PNR31_REL_INIT 0x10394e78u
-#elif PNR_STOCK31_SELECTION == 0x102f0a10u
+#elif PNR_STOCK31_SELECTION == 0x102f0a10u || PNR_STOCK31_SELECTION == 0x103b1860u
 #ifndef PNR31_VFS_INIT
 #error Exact_CX_VFS_initialization_binding_required
 #endif

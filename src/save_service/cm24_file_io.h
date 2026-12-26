@@ -40,7 +40,7 @@ extern const struct pnsv_io cm24_file_io;
  * backslash and control characters are rejected before an OS call.
  *
  * The pinned native addresses only apply after the integration has verified
- * its CM24 image identity and normal OS task/filesystem context. This adapter
+ * the paired OS build and guest class and normal OS task/filesystem context. This adapter
  * neither launches a task nor installs a runtime. api is injectable for host
  * component tests; passing a test table never establishes native execution.
  *

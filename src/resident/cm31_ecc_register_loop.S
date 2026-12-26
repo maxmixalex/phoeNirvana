@@ -52,7 +52,10 @@ pn_ecc_register_loop:
     pop {r4,r5,r6,r7}
     b .Loriginal_tail
 .Ltable_pointer:
-    .word 0x108aacc0
+    .ifndef PNR_ECC_PARITY
+    .set PNR_ECC_PARITY, 0x108aacc0
+    .endif
+    .word PNR_ECC_PARITY
 .size pn_ecc_register_loop,.-pn_ecc_register_loop
 /* Exact160-byte original loop extent; the original tail starts here. */
 .org 160

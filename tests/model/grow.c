@@ -29,6 +29,12 @@ int main(int argc, char** argv) {
     out = fopen(argv[3], "wbx");
     if (!out)
         return 3;
+    /* Even a mismatched generated table must not convert guest families. */
+    uint8_t foreign[32];
+    memcpy(foreign, b, sizeof(foreign));
+    foreign[14] ^= 3;
+    if (pn_grow(&io, block, (uint8_t*)a, foreign) || ftell(out) != 0)
+        abort();
     int ok = pn_grow(&io, block, (uint8_t*)a, (uint8_t*)b);
     if (fclose(out) || !ok) {
         remove(argv[3]);

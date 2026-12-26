@@ -15,7 +15,11 @@ const struct pnr_config pnr_configuration
     __attribute__((section(".rodata.pnr_configuration"))) = {
     PNR_MAGIC,PNR_VERSION,PNR_SHARED_LO,PNR_SHARED_HI,PNR_OUTER_SECTORS,83,
     {{PNR_STORAGE_UUID},1,PNR_STORAGE_SECTORS},
-    0x1153b000u,0x11539000u
+    PNR_SHARED_LO + 0x3000u,PNR_SHARED_LO + 0x1000u
 };
 
-const char pnr_disk_path[128] __attribute__((aligned(4))) = "A:\\phoe-os.pnsc";
+#ifndef PNR_DISK_PATH
+#define PNR_DISK_PATH "A:\\phoe-os.pnsc"
+#endif
+_Static_assert(sizeof(PNR_DISK_PATH)<=128,"native disk path too long");
+const char pnr_disk_path[128] __attribute__((aligned(4))) = PNR_DISK_PATH;

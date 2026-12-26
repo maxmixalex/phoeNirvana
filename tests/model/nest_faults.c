@@ -218,12 +218,16 @@ static void matrix(void) {
 static void paths(void) {
     static const char *bad[]={"","/a","a/","a//b","../a","a/../b","a/./b","a\\b","A:a",".hidden","a.","a ",
         "phoeNirvana/x","SYSTEM/x","PNCZ/image","launcher.tns","backup/file","transaction/x","a.pnsc","a.TCC2","a.tmp","a.bak","a.pn34tmp.tns","a.pn34bak.tns",
+        "School/a.tCo2","a.tct2","a.Tcc","a.tco","a.TMO","a.tmc","a.tno","a.tnc",
+        "a.TCO2.tns","a.tCc2.TnS","a.tct2.tns.tns","a.tcc.tns","a.TCO.TNS","a.tmo.tns",
+        "a.tmc.tns","a.tno.tns","School/升级.tNc.tns",
         "a?b","a*b","a\001b","\xc0\xaf","\xed\xa0\x80","\xf4\x90\x80\x80","\xe2\x80\xae""evil","a/b/c/d/e/f/g/h/i"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {
         init(17);assert(!pnnest_path_valid(bad[i]));
         assert(pnnest_transfer(&f.ctx,&io,&f,1,bad[i])==PNNEST_INVALID);assert(!f.calls&&!f.mutations);
     }
-    const char *good[]={"report.tns","笔记.tns","café.tns","café.tns","emoji-😀.tns","School/数学/练习.tns"};
+    const char *good[]={"report.tns","笔记.tns","café.tns","café.tns","emoji-😀.tns","School/数学/练习.tns",
+        "TCO2.tns","School/notes.tco2.example.tns","file.tns.tns","a.tco23.tns","x.tccx.tns"};
     for(unsigned i=0;i<sizeof(good)/sizeof(*good);i++) {
         init(33);strcpy(f.path,good[i]);assert(pnnest_path_valid(f.path));assert(transfer()==0);
     }

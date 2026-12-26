@@ -9,7 +9,9 @@
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
 #include "Sha256.h"
 #include "disk_setup.h"
+#if PN_BASE_BYTES
 #include "expected_image.h"
+#endif
 #include "pn_nest.h"
 #include "pn_nest_setup_capacity31.h"
 #include <string.h>
@@ -183,11 +185,20 @@ static PN_FILE* current(const char* path, int* missing) {
 static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
                   struct pn_disk_progress* ui) {
     PN_FILE* input = pn_fopen(path, "rb");
-    if (!input || !read_all(input, buf, 128) || !equal(buf, pn_expected_header, 128) ||
-        !pn_disk_tail(input)) {
+    /* A standalone page dictionary has no PNCZ prefix. Both forms use the
+     * same full-file length and closed-disk digest checks. */
+    int ok = input != 0;
+#if PN_BASE_BYTES
+    ok = ok && read_all(input, buf, 128) && equal(buf, pn_expected_header, 128);
+#endif
+    if (!ok || !pn_disk_tail(input)) {
         if (input)
             pn_fclose(input);
+#if PN_BASE_BYTES
         return stop(ui, "Copy the full payload.pncz.tns first.");
+#else
+        return stop(ui, "Check the disk setup file.");
+#endif
     }
     /* mkdir is our ownership boundary. Never reuse a partial file after a reset.
      */
@@ -200,7 +211,7 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
     ui->mib = 16u * (slot + 1);
     ui->draw(ui, 0, 0);
     PN_FILE* out = pn_fopen(PART, "wb");
-    int ok = out && expand(input, out, slot, buf, ui);
+    ok = out && expand(input, out, slot, buf, ui);
     if (out && pn_fclose(out))
         ok = 0;
     if (pn_fclose(input))
@@ -254,10 +265,16 @@ static int identify(const char* path, uint8_t* buf, int full) {
     if (!f)
         return missing ? -1 : -2;
     int slot = -2;
-    if (read_all(f, buf, full ? 2048 : 24)) {
+    /* The capacity is shared by different guest families. Match the UUID
+     * in the same read, before offering Start system or Grow disk. */
+    if (read_all(f, buf, full ? 2048 : 48)) {
         for (int i = 0; i < (int)PN_DISK_COUNT; i++) {
             if (!equal(buf + 20, pn_disk_id[i] + 16, 4))
                 continue;
+            if (!equal(buf + 32, pn_disk_id[i], 16)) {
+                slot = -3;
+                break;
+            }
             if (full) {
                 struct pnst_identity id;
                 if (pnst_validate_header(buf, 2048, disk_bytes(i), pn_disk_id[i], capacity(i) * 512,
@@ -279,6 +296,8 @@ int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_hando
     int slot = identify(ui->live, scratch, 0);
     if (slot >= 0)
         return slot;
+    if (slot == -3)
+        return stop(ui, "Disk ID does not match this launcher.");
     if (slot != -1)
         return stop(ui, "Cannot read the disk. Nothing changed.");
     char backup[128];

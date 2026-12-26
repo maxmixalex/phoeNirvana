@@ -33,6 +33,7 @@ static int wait_ticks(uint32_t duration) {
     return 0;
 }
 static void checked_wait(uint32_t n) {if(!wait_ticks(n))pn_watchdog_reset_original();}
+#ifndef PN_CX64_LCD
 static uint32_t divide(uint32_t a,uint32_t b) {
     uint32_t q=0,r=0;
     for(unsigned n=0;n<32u;n++) {r=(r<<1)|(a>>31);a<<=1;q<<=1;if(r>=b){r-=b;q|=1u;}}
@@ -89,20 +90,27 @@ static int panel_word(const struct panel *p,uint32_t command,uint32_t value) {
     R32(0x900a0004u)=(R32(0x900a0004u)&~0x800u)|(power&0x800u);
     R32(0x900b0018u)=(R32(0x900b0018u)&~1u)|(gate&1u);drain();return ok;
 }
+#endif
+static uint32_t panel_stride(const struct pn_legacy_lcd_boot *p) {
+    uint32_t stride=pn_lcd_stride(p->timing[0],p->timing[1],p->timing[2]);
+#ifndef PN_CX64_LCD
+    if(stride!=PNBA_WIDTH)return 0;
+#endif
+    return stride;
+}
 static int profile(const struct pn_legacy_lcd_boot *p) {
     if(p->magic!=PN_LCD_BOOT_MAGIC || p->version!=PN_LCD_BOOT_VERSION ||
        p->bytes!=PN_LCD_BOOT_BYTES || p->valid!=PN_LCD_BOOT_VALID_ALL ||
        pncp_crc32(p,124u)!=p->crc32 || p->width!=320u || p->height!=240u ||
        p->bpp!=16u || p->color!=1u || (p->control&0xebfu)!=0x82du ||
-       (((p->timing[0]>>2)&63u)+1u)*16u!=320u ||
-       (p->timing[1]&1023u)+1u!=240u || ((p->timing[2]>>16)&1023u)+1u!=320u ||
+       !panel_stride(p) ||
        p->spi_count>PN_LCD_BOOT_SPI_PAIRS)return 0;
     for(uint32_t i=0;i<p->spi_count;i++)if(p->spi[i].command>255u || p->spi[i].value>255u)return 0;
     uint32_t lo=p->brightness_min,hi=p->brightness_max;
     if(lo>hi){uint32_t t=lo;lo=hi;hi=t;}
     return p->brightness_default>=lo && p->brightness_default<=hi;
 }
-#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+#if defined(PN_CX64_LCD) || (defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE))
 #include <string.h>
 static void live_base(uint32_t frame,uint32_t control) {
     drain();
@@ -129,16 +137,21 @@ void pnda_move_input(uint32_t source,uint32_t bytes) {
     for(unsigned i=0;i<4u;i++)
         if(R32(LCD+i*4u)!=p->timing[i])pn_watchdog_reset_original();
 
-    /* The old scanout can overlap the input destination. The future
-     * decoder frame can still contain input bytes. Borrow an unused part
-     * of the as-yet empty output, spaced so a <7 MiB source and one live
-     * frame together exclude at most two of three candidate locations. */
-    uint32_t frame=PNCP_OUTPUT_BASE;
-    for(;frame<=PNCP_OUTPUT_END-PNDA_FRAME_BYTES;frame+=0x800000u)
-        if((frame+PNDA_FRAME_BYTES<=source || frame>=source+bytes) &&
-           (frame+PNDA_FRAME_BYTES<=old || frame>=old+PNDA_FRAME_BYTES))break;
-    if(frame>PNCP_OUTPUT_END-PNDA_FRAME_BYTES ||
-       !pnba_begin(&render,(volatile uint16_t *)frame,76800u,320u,
+    /* On CX prefer drawing at the final address. A source or scanout covering
+     * it needs a temporary slot. At 8 MiB spacing a <16 MiB source and
+     * one live frame can exclude at most four of the five CX slots. */
+    uint32_t frame=PNDA_DECODER_FRAME;
+#ifdef PN_CX64_LCD
+    if ((frame+PNDA_FRAME_BYTES>source && frame<source+bytes) ||
+        (frame+PNDA_FRAME_BYTES>old && frame<old+PNDA_FRAME_BYTES))
+#endif
+    {
+        for(frame=PNCP_OUTPUT_BASE; frame<=PNCP_OUTPUT_END-PNDA_FRAME_BYTES;frame+=0x800000u)
+            if((frame+PNDA_FRAME_BYTES<=source || frame>=source+bytes) &&
+               (frame+PNDA_FRAME_BYTES<=old || frame>=old+PNDA_FRAME_BYTES))break;
+        if(frame>PNCP_OUTPUT_END-PNDA_FRAME_BYTES)pn_watchdog_reset_original();
+    }
+    if(!pnba_begin(&render,(volatile uint16_t *)frame,76800u,panel_stride(p),
                    (control&0x100u)?PNBA_RGB565:PNBA_BGR565,PNBA_OWNER_DECODER,tick()))
         pn_watchdog_reset_original();
     (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CLOSE_ORIGINAL,0,0);
@@ -152,19 +165,25 @@ void pnda_move_input(uint32_t source,uint32_t bytes) {
         done+=count;
         (void)pnba_step(&render,PNBA_OWNER_DECODER,tick(),PNBA_STAGE_CLOSE_ORIGINAL,done,bytes);
     }
-    memmove((void *)PNDA_DECODER_FRAME,(const void *)frame,PNDA_FRAME_BYTES);
-    render.pixels=(volatile uint16_t *)PNDA_DECODER_FRAME;
-    live_base(PNDA_DECODER_FRAME,control);
+    if(frame!=PNDA_DECODER_FRAME) {
+        memmove((void *)PNDA_DECODER_FRAME,(const void *)frame,PNDA_FRAME_BYTES);
+        render.pixels=(volatile uint16_t *)PNDA_DECODER_FRAME;
+        live_base(PNDA_DECODER_FRAME,control);
+    }
     screen_control=control;active=1u;
 }
 #endif
 int pnda_begin(void) {
-#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+#if defined(PN_CX64_LCD) || (defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE))
     if(active) {
         pnda_progress(PN_STAGE_DECODE_HEADER,0,0);
         return 1;
     }
 #endif
+#ifdef PN_CX64_LCD
+    /* CX must inherit an active panel. No fallback to 16-bit CM SPI. */
+    return 0;
+#else
     const struct pn_legacy_lcd_boot *p=(const void *)(PN_BOOT_CONTEXT_SRAM+PN_LCD_BOOT_OFFSET);
     uint32_t ctl,cpsr;struct panel panel;
     __asm__ volatile("mrc p15,0,%0,c1,c0,0":"=r"(ctl));
@@ -191,6 +210,7 @@ int pnda_begin(void) {
     checked_wait(4916u);R32(0x900f0020u)=0x1ffu;checked_wait(4u);
     R32(0x900f0020u)=p->brightness;drain();
     screen_control=p->control;active=1u;return 1;
+#endif
 }
 void pnda_progress(uint32_t current,uint32_t done,uint32_t total) {
     stage=current;
@@ -213,8 +233,14 @@ int pnda_handoff(void) {
     /* The complete output and runtime bindings have passed at this caller.
      * The native display owner copies this exact line and keeps it until UI. */
     pnda_progress(PN_STAGE_FINAL_COPY_READY,1u,1u);
+#ifdef PN_CX64_LCD
+    /* Leave this frame on the live controller. The CX runtime adopts it
+     * directly before reclaiming the decoder gap. No CM fixed entry. */
+    int result=1;
+#else
     int result=((int (*)(uint32_t,uint32_t,uint32_t,uint32_t))(uintptr_t)PNDA_NATIVE_CODE)
                 (PNDA_DECODER_FRAME,screen_control,PNDA_ABI,(render.last_tick<<16)|render.frame);
+#endif
     if(result) {pnba_release(&render,PNBA_OWNER_DECODER);active=0;}
     return result;
 }

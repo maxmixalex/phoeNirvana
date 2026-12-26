@@ -744,6 +744,12 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
             ret = load_file_cx2(nand_data, nand_metrics, 0, 0, preload_file[0]);
         else
             ret = false; // Manuf is required
+        if (ret && product == 0x1D0) {
+            auto field = FieldParser(nand_data, 2048, true).subField(0x5100);
+            if (!field.isValid() || field.sizeOfData() != 2 ||
+                field.data()[0] != 0 || field.data()[1] != 0x1D)
+                return false;
+        }
         if(ret && preload_file[1]) // Bootloader
             ret = load_file_cx2(nand_data, nand_metrics, 1, 0, preload_file[1]);
         if(ret && preload_file[2]) // Diags
@@ -858,7 +864,7 @@ bool flash_read_settings(uint32_t *sdram_size, uint32_t *product, uint32_t *feat
 
         *product = (productField.data()[0] << 12) | (productField.data()[1] << 4);
         static const unsigned char flags[] = { 1, 0, 2 };
-        if(*product <= 0x1E0)
+        if(*product >= 0x1C0 && *product <= 0x1E0)
             *asic_user_flags = flags[(*product >> 4) - 0x1C];
 
         auto flagsField = manufField.subField(0x5400);

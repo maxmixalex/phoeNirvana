@@ -6,6 +6,18 @@
 #undef main
 #include "pn_nest.h"
 #include "pn_nest_handoff.h"
+#include "disk_family.h"
+#if !PN_BASE_BYTES
+#include "pn_nest_rel31_scan.h"
+/* Test fixture contains only the live disk and no pending Nest requests. */
+int pnnest_rel31_scan(const char* directory, pnnest_rel31_visit visit, void* owner) {
+    if (!strcmp(directory, "A:\\"))
+        return visit(owner, "documents", 2, 0);
+    if (strcmp(directory, "A:\\documents"))
+        abort();
+    return visit(owner, "disk.pnsc.tns", 1, 0);
+}
+#endif
 static const char* buttons;
 int pn_fseek(FILE* f, long at, int origin) {
     return fseek(f, at, origin);
@@ -52,9 +64,17 @@ int main(int argc, char** argv) {
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
-    int slot = pn_disk_select("/payload.pncz.tns", buf, &host, &ui);
-    if (slot >= 0 && ui.created && pn_boot_menu(slot, &ui) != 1)
-        slot = -1;
+    const char* source = PN_BASE_BYTES ? "/payload.pncz.tns" : "/disk.pages";
+    int slot = pn_disk_select(source, buf, &host, &ui);
+    if (slot >= 0 && (ui.created || *buttons)) {
+        int choice = pn_boot_menu(slot, &ui);
+#if !PN_BASE_BYTES
+        if (choice == 2)
+            pn_disk_manage(slot, buf, &host, &ui);
+#endif
+        if (choice != 1)
+            slot = -1;
+    }
     if (irq_mask != 7 || *buttons)
         abort();
     printf("%d\n", slot);

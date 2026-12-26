@@ -2,6 +2,7 @@
  * and publish only through the observed no-replace native rename operation.
  * Existing-target overwrite is deliberately unsupported. No target unlink.
  */
+#include "../save_service/pn_guest_64.h"
 #include <stdint.h>
 #include <stddef.h>
 #ifdef PN34_SAVE_WRAPPER_EXTERNAL
@@ -23,14 +24,14 @@ typedef int (*one_fn)(void *);
 typedef unsigned (*write_fn)(const void *, unsigned, unsigned, void *);
 typedef int (*content_fn)(void *, const void *, int, int);
 
-#define open_exclusive FN(0x10492c18, open_fd_fn)
-#define close_fd FN(0x10491ca8, close_fd_fn)
-#define remove_owned_temp FN(0x104948cc, path_fn)
-#define rename_no_replace FN(0x1049420c, rename_fn)
+#define open_exclusive FN(PNG_OPEN, open_fd_fn)
+#define close_fd FN(PNG_CLOSE, close_fd_fn)
+#define remove_owned_temp FN(PNG_UNLINK, path_fn)
+#define rename_no_replace FN(PNG_RENAME, rename_fn)
 #define path_bookkeeping FN(0x1005b668, path_fn)
-#define native_ferror FN(0x104240d8, one_fn)
-#define native_fflush FN(0x10424170, one_fn)
-#define native_fclose FN(0x1042403c, one_fn)
+#define native_ferror FN(PNG_FERROR, one_fn)
+#define native_fflush FN(PNG_FFLUSH, one_fn)
+#define native_fclose FN(PNG_FCLOSE, one_fn)
 #define native_archive_finish FN(0x10366efc, one_fn)
 #define native_archive_free FN(0x10361940, one_fn)
 
@@ -85,7 +86,7 @@ void *pn34_checked_archive_open(const char *path,const char *mode)
  * return count. Zero-sized writes retain their original no-op semantics. */
 unsigned pn34_checked_fwrite(const void *p, unsigned size, unsigned count, void *file)
 {
-    unsigned done = FN(0x10424bf4, write_fn)(p, size, count, file);
+    unsigned done = FN(PNG_FWRITE, write_fn)(p, size, count, file);
     if (file && size && count && done != count) {
         ((uint32_t *)file)[3] |= 0x200;
         NOTE_ERROR(1u,(int32_t)done);

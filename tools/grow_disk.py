@@ -7,6 +7,7 @@ from zlib import crc32
 
 B = 2048
 SIZES = (16, 32, 48, 64, 80)
+CX_PREFIX = bytes.fromhex("202612100000000000000000000002")
 PREFIX = bytes.fromhex("202612100000000000000000000001")
 
 
@@ -52,9 +53,11 @@ def grow(data: bytearray, mib: int) -> bytearray:
     def save(i: int, page: bytearray) -> None:
         out[i * B : (i + 1) * B] = page
 
-    before = PREFIX + bytes([n // 512])
-    after = PREFIX + bytes([mib])
     header = get(0)
+    family = bytes(header[32:47])
+    require(family in (PREFIX, CX_PREFIX))
+    before = family + bytes([n // 512])
+    after = family + bytes([mib])
     require(header[:8] == b"PNSTX03\x00" and header[32:48] == before and word(header, 8) == 3)
     check(header, 52, True)
     header[32:48] = after

@@ -9,7 +9,21 @@ from pathlib import Path
 
 
 def pack(family: Path, payload: Path, out: Path, extra: Path | None = None) -> None:
-    base = payload.read_bytes()
+    if json.loads(family.read_text()).get("guest") == "cx2":
+        raise ValueError("CX II non-CAS disks require a paired non-CAS runtime")
+    target = out / "payload.pncz.tns"
+    if target.resolve() == payload.resolve():
+        raise ValueError("Separate build output required")
+    _emit(family, target, payload.read_bytes(), extra)
+
+
+def pack_pages(family: Path, out: Path) -> None:
+    """Write only the shared disk dictionary, with no runnable payload."""
+    _emit(family, out / "disk.pages", b"", None)
+
+
+def _emit(family: Path, target: Path, base: bytes, extra: Path | None) -> None:
+    out = target.parent
     pages = {bytes(2048): 0, b"\xff" * 2048: 1}
     runs: list[list[int]] = []
     offsets = [0]
@@ -17,8 +31,10 @@ def pack(family: Path, payload: Path, out: Path, extra: Path | None = None) -> N
     hashes = []
     members = json.loads(family.read_text())["capacities"]
     members.sort(key=lambda x: x["storage"]["sectors"])
-    if [x["storage"]["sectors"] for x in members] != [8192, 16384, 24576, 32768]:
-        raise ValueError("Expected the four supported volumes")
+    sectors = [x["storage"]["sectors"] for x in members]
+    sizes = [8192, 16384, 24576, 32768]
+    if sectors != sizes and (extra is not None or sectors != [*sizes, 40960]):
+        raise ValueError("Expected 16/32/48/64 MiB disks with an optional 80 MiB disk")
     if extra is not None:
         data = extra.read_bytes()
         if (
@@ -39,12 +55,18 @@ def pack(family: Path, payload: Path, out: Path, extra: Path | None = None) -> N
         s = member["storage"]
         if extra is not None and s["sectors"] == 40960:
             disk = data
+        elif "file" in member:
+            name = str(member["file"])
+            if name != f"{s['sectors'] // 512}.pnsc":
+                raise ValueError("Invalid relative volume name")
+            disk = (family.parent / name).read_bytes()
         else:
             source = json.loads(Path(member["binding"]["path"]).read_text())["inputs"]["container"]
             disk = Path(source["path"]).read_bytes()
         digest = hashlib.sha256(disk).digest()
         if (
-            digest.hex() != s["initial_container_sha256"]
+            disk[32:48].hex() != s["uuid"]
+            or digest.hex() != s["initial_container_sha256"]
             or len(disk) != 22528 + s["sectors"] * 2048
         ):
             raise ValueError("Invalid initial disk")
@@ -63,9 +85,6 @@ def pack(family: Path, payload: Path, out: Path, extra: Path | None = None) -> N
         offsets.append(len(runs))
     if max(len(runs), len(pages)) > 65535:
         raise ValueError("Sector table overflow")
-    target = out / "payload.pncz.tns"
-    if target.resolve() == payload.resolve():
-        raise ValueError("Separate build output required")
     with target.open("xb") as stream:
         stream.write(base)
         for block, index in pages.items():

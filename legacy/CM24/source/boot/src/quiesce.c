@@ -7,7 +7,7 @@
 #include "pn_platform_identity.h"
 #include "pn_compressed_launch.h"
 #include "pn_compressed.h"
-#if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
+#if defined(PN_CX64_LCD) || (defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE))
 #include "pn_boot_display_handoff.h"
 #endif
 #include "pn_watchdog_reset.h"
@@ -168,6 +168,18 @@ static int stop_usb(uint32_t base) {
     drain();
     return wait_clear(base + 0x140, 2);
 }
+#ifdef PN_CX64_LCD
+#include "pn_legacy_lcd_context.h"
+/* Keep the original controller scanning while the SRAM decoder takes over.
+ * A W panel uses a different command bus. Never issue the CM off sequence
+ * on a live CX or change its PWM/clock just to query panel state. */
+static int lcd_live(uint32_t model) {
+    uint32_t fb = REG(0xc0000010u);
+    return model == 1u && (REG(0xc0000018u) & 0xebfu) == 0x82du &&
+           pn_lcd_stride(REG(0xc0000000u), REG(0xc0000004u), REG(0xc0000008u)) &&
+           !(fb & 7u) && fb >= PNCP_OUTPUT_BASE && fb <= PNCP_INPUT_END - PNDA_FRAME_BYTES;
+}
+#else
 /* The original CM3.1 color-panel off path at 102df574 first writes PWM=100,
  * sends the 16-bit SPI frame 07ee, waits 15ms, clears LCDPwr, waits 100ms,
  * then clears LCDEN. Stopping PL111 alone leaves out the panel command.
@@ -322,6 +334,7 @@ static void lcd_stop(const struct lcd_shutdown *s) {
     drain();
     pn_stage_note(PN_STAGE_LCD_OFF, 0, 0);
 }
+#endif
 int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
     pn_stage_note(PN_STAGE_QUIESCE_PREFLIGHT, 0, 0);
     volatile uint8_t *record = (volatile uint8_t *)diagnostic;
@@ -424,8 +437,12 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
         restore_gates(gate18, gate20);
         return 1;
     }
+#ifdef PN_CX64_LCD
+    if (!lcd_live(model)) {
+#else
     struct lcd_shutdown panel;
     if (!lcd_prepare(&panel)) {
+#endif
         diagnostic->reason = PN_QREASON_LCD_PREFLIGHT;
         restore_gates(gate18, gate20);
         return 1;
@@ -439,6 +456,7 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
     REG(0x90060c00u) = 0x1acce551u;
     REG(0x90060008u) = 0;
     REG(0x9006000cu) = 1;
+#ifndef PN_CX64_LCD
     /* Keep a compatible single TFT scanning the original frame. Nothing
      * reuses that frame until the SRAM owner has switched both bases. */
 #if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
@@ -450,6 +468,7 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
     int carry = 0;
 #endif
     if (!carry) lcd_stop(&panel);
+#endif
     /* Clocks were opened and acknowledged before the display handoff. Drain each
      * actual controller while the original buffers are still intact.
      * Gating alone is never evidence that an earlier DMA completed. */

@@ -25,12 +25,20 @@
 #endif
 #define PNR_LOCKS 128u
 #define PNR_SEMAPHORE_MAX 128u
+/* Virtual addresses in the resident map. The CX 4.5 image occupies
+ * the old CM private arena. Keep both the geometry and guard relative.
+ * Set PNR_PRIVATE_ADDRESS on the linker command line to the same base. */
+#ifndef PNR_SHARED_LO
 #define PNR_SHARED_LO 0x11538000u
-#define PNR_SHARED_HI 0x1153c000u
+#endif
+#ifndef PNR_PRIVATE_LO
 #define PNR_PRIVATE_LO 0x11000000u
-#define PNR_PRIVATE_HI 0x11100000u
-#define PNR_STACK_LO 0x110fc000u
-#define PNR_STACK_TOP 0x11100000u
+#endif
+#define PNR_SHARED_HI (PNR_SHARED_LO + 0x4000u)
+#define PNR_PRIVATE_HI (PNR_PRIVATE_LO + 0x100000u)
+#define PNR_PRIVATE_LIMIT (PNR_PRIVATE_LO + 0xfb000u)
+#define PNR_STACK_LO (PNR_PRIVATE_LO + 0xfc000u)
+#define PNR_STACK_TOP PNR_PRIVATE_HI
 
 enum pnr_operation { PNR_READ=1, PNR_WRITE=2, PNR_SYNC=3,
                      PNR_SHUTDOWN=4, PNR_INIT=5, PNR_STATUS=6,

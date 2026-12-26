@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "../../save_service/pn_guest_64.h"
 #include "cx64_log_pause.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
 #define WORD(address) (*(volatile uint32_t *)(uintptr_t)(address))
@@ -11,14 +12,14 @@ static uint32_t task_context(void) {
     uint32_t cpsr;
     __asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
     if(((cpsr&31u)!=0x13u && (cpsr&31u)!=0x1fu) || (cpsr&0xc0u)) return 0;
-    return FN(uint32_t (*)(void),0x10429b58)();
+    return FN(uint32_t (*)(void),PNG_CURRENT_TASK)();
 }
 
 void pnlog_cx64_close_stream(void) {
     if(CLOSED) return;
     uint32_t file=WORD(0x11459494);
-    pnlog_cx64_closes.flush_status=FN(int32_t (*)(uint32_t),0x10424170)(file);
-    pnlog_cx64_closes.close_status=FN(int32_t (*)(uint32_t),0x1042403c)(file);
+    pnlog_cx64_closes.flush_status=FN(int32_t (*)(uint32_t),PNG_FFLUSH)(file);
+    pnlog_cx64_closes.close_status=FN(int32_t (*)(uint32_t),PNG_FCLOSE)(file);
     if(pnlog_cx64_closes.flush_status || pnlog_cx64_closes.close_status)
         pnlog_cx64_closes.sticky_error=1;
     ++pnlog_cx64_closes.calls;

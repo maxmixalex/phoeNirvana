@@ -530,7 +530,7 @@ static void pn_print_usbmode_profile(FILE *out) {
     fputs(",\"canonical_model_profile\":\"" PHOE_MODEL_PROFILE "\","
           "\"cp15_user_privilege_enforced\":true,\"uart_snapshot_supported\":" PHOE_UART_SNAPSHOT_JSON, out);
     fprintf(out,",\"%s_identity_profile\":{\"name\":\"%s\",\"asic_900a0000\":%u,\"user_hi_900a002c\":%u,\"user_lo_900a0028\":%u,\"physical_equivalence_claimed\":false}",
-        pn_cm_identity_profile == PN_CX_IDENTITY ? "cx" : "cm",
+        pn_cm_identity_profile == PN_CX2_IDENTITY ? "cx2" : pn_cm_identity_profile == PN_CX_IDENTITY ? "cx" : "cm",
         pn_cm_identity_name(pn_cm_identity_profile),pn_cm_identity_asic(pn_cm_identity_profile),
         pn_cm_identity_user_hi(pn_cm_identity_profile),pn_identity_user_lo(pn_cm_identity_profile));
     fputs(",\"device_models_modified\":true,\"device_model_profile\":\"usb-pmu-v3-pl022-v2\",\"device_model_scope\":\"USB v3 and PL022 v1 with full-word legacy PWM and exact scheduler-phase snapshot continuity\",\"device_model_limits\":[\"Legacy USB registers other than USBMODE still share one B0/B4 state object\",\"Host HCHalted behavior is not implemented\",\"Ready follows the power request with zero modeled delay; physical timing is unverified\",\"Host USB link events, DMA, IRQ, EPFLUSH and RST timing are not newly gated or modeled\",\"Cold-reset gate defaults remain those of the pinned upstream model, not verified hardware defaults\",\"The PMU gate guard applies only to legacy CX/CM family controllers, not CX II or classic Nspire\",\"Only exact 32-bit reads at B00001A8/B40001A8 pass through closed gates; physical MODE gate behavior is unmodeled\",\"MODE passthrough is required by an observed stock idle query; no always-on domain or physical accessibility is asserted\",\"PL022 frames complete atomically with zero model delay; no physical timing, pins or panel response is verified\",\"Non-loopback RX tokens return explicit unmodeled zero on pop; never a panel ID or ACK\",\"ASIC 900A0004 models only bit800; other bits retain upstream unmodeled zero/ignored semantics\",\"ASIC bit800 resets closed as a conservative MODEL assumption; physical reset value is unknown\",\"Legacy snapshots lack SSP/ASIC gate state and remain unknown until an actual model reset\",\"Only aligned word SSP/ASIC accesses are modeled; narrow accesses stop explicitly\",\"Slave/external clock, TI/Microwire, timeout/IRQ delivery and DMA engine paths are unsupported and stop\",\"PWM stores the complete actual CPU word; significant physical register bits, luminance and electrical timing are not verified\",\"PWM reset zero is an inherited MODEL assumption, never an actual guest word write\",\"Snapshots through PN0004 carry only the old low byte; full PWM remains unknown until an actual word write or a real model reset\",\"Unknown full-word PWM reads stop; manufacturer defaults never reconstruct missing high bits\",\"Only aligned word accesses to 900F0020 are modeled; narrow PWM accesses stop before APB word wrappers\",\"ASIC 900A0008 still inherits upstream any-write immediate EVENT_RESET; this does not prove watchdog countdown\",\"Snapshots through PN0004 have unknown scheduler phase and are observe-only; ordinary execution stops\",\"Elapsed/timed-input time is relative to this execution segment; only a true model reset zeros scheduler phase\"]", out);
@@ -629,7 +629,7 @@ static bool save_observation(const std::string &prefix, uint64_t requested,
     fprintf(out, "],\"scheduler_resets\":%" PRIu64 ",\"machine_resets\":%" PRIu64 ",\"scheduler_observed_active_highwater\":%u,\"lcd_control\":%u,\"registers\":",
             scheduler_resets, machine_resets, scheduler_active_highwater, pn_observe_lcd()->control);
     print_registers(out);
-    if (pn_cm_identity_profile == PN_CX_IDENTITY) fprintf(out, ",\"features\":%u", features);
+    if (pn_cm_identity_profile == PN_CX_IDENTITY || pn_cm_identity_profile == PN_CX2_IDENTITY) fprintf(out, ",\"features\":%u", features);
     pn_print_usbmode_profile(out);
     fputs("}\n", out);
     bool success = !ferror(out);
@@ -802,7 +802,7 @@ static bool load_file(uint32_t address, const std::string &path) {
 
 static void help() {
     puts("phoe-harness: Firebird interpreter with explicit USB/PMU gate validation profile\n"
-         "  --model cm-cas|cx\n"
+         "  --model cm-cas|cx|cx2\n"
          "  --cm-identity-profile baseline-cm-cas|observed-cm-cas-20261205 (cm-cas only)\n"
          "  --payload FILE       raw decrypted code/data\n"
          "  --load-address N     default 0x10000000\n"
@@ -983,17 +983,19 @@ int main(int argc, char **argv) {
     }
     if (!model || (!payload && loads.empty() && !boot1 && !create_flash && !snapshot_in)) { help(); return 2; }
     const bool cx = !strcmp(model, "cx");
+    const bool cx2 = !strcmp(model, "cx2");
     if (have_cx_asic && (!cx || (pn_cx_asic & 0xffffffu) != 0x101u)) {
         fprintf(stderr, "Expected a first-generation CX silicon word and --model cx\n");
         return 2;
     }
-    if (cx && !identity_profile) pn_cm_identity_profile = PN_CX_IDENTITY;
+    if (cx2 && !identity_profile) pn_cm_identity_profile = PN_CX2_IDENTITY;
+    else if (cx && !identity_profile) pn_cm_identity_profile = PN_CX_IDENTITY;
     else if (!strcmp(model, "cm-cas") && identity_profile) {
         if (!strcmp(identity_profile, "baseline-cm-cas")) pn_cm_identity_profile = PN_CM_IDENTITY_BASELINE;
         else if (!strcmp(identity_profile, "observed-cm-cas-20261205")) pn_cm_identity_profile = PN_CM_IDENTITY_OBSERVED;
         else { fprintf(stderr, "Unknown CM identity profile\n"); return 2; }
     } else {
-        fprintf(stderr, "Use --model cx or --model cm-cas with --cm-identity-profile\n"); return 2;
+        fprintf(stderr, "Use --model cx, --model cx2 or --model cm-cas with --cm-identity-profile\n"); return 2;
     }
     observed_model = model;
     for (unsigned kind = 0; kind < 2; ++kind) {
@@ -1030,10 +1032,10 @@ int main(int argc, char **argv) {
     else if (!strcmp(model, "cx2")) { product = 0x1D0; ram_mib = 64; asic_user_flags = 0; }
     else if (!strcmp(model, "cx2-cas")) { product = 0x1C0; ram_mib = 64; asic_user_flags = 1; }
     else { fprintf(stderr, "Unknown model %s\n", model); return 2; }
-    features = cx ? FEATURE_HWW : FEATURE_CX;
+    features = cx ? FEATURE_HWW : (cx2 ? 0 : FEATURE_CX);
     if (have_features) features = custom_features;
     if (create_flash) {
-        if (cx && preload[0] && have_features) {
+        if ((cx || cx2) && preload[0] && have_features) {
             fprintf(stderr, "CX --manuf supplies the hardware features, omit --features\n"); return 2;
         }
         uint8_t *bytes = nullptr;
@@ -1058,7 +1060,7 @@ int main(int argc, char **argv) {
         uint32_t expected_product = product;
         if (!emu_start(0, 0, snapshot_in)) { fprintf(stderr, "Failed to restore snapshot\n"); return 2; }
         if ((product & ~0xfu) != expected_product || mem_areas[1].size != ram_mib * 1024 * 1024 ||
-            (cx && have_features && features != custom_features)) {
+            ((cx || cx2) && have_features && features != custom_features)) {
             fprintf(stderr, "Snapshot model, features or RAM differs from requested target\n"); return 2;
         }
         flash_bytes = nand.metrics.page_size * nand.metrics.num_pages;
@@ -1081,7 +1083,7 @@ int main(int argc, char **argv) {
     }
     if (!nand_initialize(flash_bytes == 132 * 1024 * 1024, flash)) return 2;
     if (!temporary_flash.empty()) unlink(temporary_flash.c_str());
-    else if (cx) {
+    else if (cx || cx2) {
         uint32_t size, detected;
         if (flash_bytes != 132 * 1024 * 1024 ||
             !flash_read_settings(&size, &product, &detected, &asic_user_flags) ||
@@ -1129,7 +1131,7 @@ int main(int argc, char **argv) {
         "\",\"cp15_user_privilege_enforced\":true,\"uart_snapshot_supported\":" PHOE_UART_SNAPSHOT_JSON "}\n", trace_file);
     if(trace_file) fprintf(trace_file,
         "{\"kind\":\"%s-identity-profile\",\"profile\":\"%s\",\"asic_900a0000\":%u,\"user_hi_900a002c\":%u,\"user_lo_900a0028\":%u,\"snapshot_version\":%u,\"physical_equivalence_claimed\":false}\n",
-        pn_cm_identity_profile == PN_CX_IDENTITY ? "cx" : "cm",
+        pn_cm_identity_profile == PN_CX2_IDENTITY ? "cx2" : pn_cm_identity_profile == PN_CX_IDENTITY ? "cx" : "cm",
         pn_cm_identity_name(pn_cm_identity_profile),pn_cm_identity_asic(pn_cm_identity_profile),
         pn_cm_identity_user_hi(pn_cm_identity_profile),pn_identity_user_lo(pn_cm_identity_profile),PN_CM_IDENTITY_SNAPSHOT_VER);
     stop_reason = "emulator-return";
@@ -1179,7 +1181,7 @@ int main(int argc, char **argv) {
     fprintf(out, "{\"model\":\"%s\",\"product\":%u,\"ram_mib\":%u,\"sram_bytes\":%u,\"instructions\":%" PRIu64 ",\"mmio_accesses\":%" PRIu64 ",\"unsupported_accesses\":%" PRIu64 ",\"stop_reason\":\"%s\",\"pc\":%u,\"cpsr\":%u,\"control\":%u,\"ttbr\":%u,\"registers\":",
             model, product, ram_mib, mem_areas[2].size, steps, io_count, bad_count, stop_reason, arm.reg[15], get_cpsr(), arm.control, arm.translation_table_base);
     print_registers(out);
-    if (pn_cm_identity_profile == PN_CX_IDENTITY) fprintf(out, ",\"features\":%u", features);
+    if (pn_cm_identity_profile == PN_CX_IDENTITY || pn_cm_identity_profile == PN_CX2_IDENTITY) fprintf(out, ",\"features\":%u", features);
     pn_print_usbmode_profile(out);
     const lcd_state *observed_lcd = pn_observe_lcd();
     fprintf(out, ",\"lcd_cursor\":{\"control\":%u,\"config\":%u,\"xy\":%u,\"clip\":%u,\"palette\":[%u,%u]}",

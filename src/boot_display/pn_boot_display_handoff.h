@@ -3,6 +3,10 @@
 #define PN_BOOT_DISPLAY_HANDOFF_H
 #include <stdint.h>
 #define PNDA_FRAME_BYTES 153600u
+#ifdef PN_CX64_LCD
+/* 40 MiB output below, 16 MiB input above. Free after LCD takeover. */
+#define PNDA_DECODER_FRAME 0x12810000u
+#else
 #define PNDA_DECODER_FRAME 0x11810000u
 #define PNDA_NATIVE_CODE 0x116d5000u
 #define PNDA_NATIVE_CODE_END 0x116d6800u
@@ -28,4 +32,5 @@ int pnna_take(uint32_t decoder_frame,uint32_t control,uint32_t abi,uint32_t cloc
 void pnna_tick(void);
 int pnna_error(uint32_t error);
 int pnna_before_copy(void *,const void *,uint32_t);
+#endif /* CM native decoder handoff */
 #endif
