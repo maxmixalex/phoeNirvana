@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>虚拟磁盘工具 · phoeNirvana</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+<symbol id="i-plus" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M7.5 12h9M12 7.5v9"/></symbol>
+<symbol id="i-grow" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6M4 4l5 5m6 0 5-5M4 20l5-5m6 0 5 5"/></symbol>
+<symbol id="i-view" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.75"/><path d="m15 15 6 6"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+<symbol id="i-drive" viewBox="0 0 32 32"><path fill="#dae5fd" d="M3 19 7.5 7A2 2 0 0 1 9.4 5.7h13.2A2 2 0 0 1 24.5 7L29 19Z"/><rect fill="#fff" x="3" y="18" width="26" height="8.5" rx="2"/><path d="M7 22h.5m3.5 0h.5M13 11h6"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5m-13 5v5h16v-5"/></symbol>
+</svg>
+<main>
+    <header>
+        <div class="logo"><img alt="phoeNirvana" src="data:image/png;base64,@LOGO@"></div>
+        <h1>虚拟磁盘工具</h1>
+        <span class="local"><svg><use href="#i-lock"/></svg>仅在本机处理</span>
+    </header>
+    <section>
+        <nav aria-label="磁盘操作">
+            <button data-mode="create" aria-pressed="true"><svg><use href="#i-plus"/></svg>新建磁盘</button>
+            <button data-mode="grow" aria-pressed="false"><svg><use href="#i-grow"/></svg>无损扩容</button>
+            <button data-mode="view" aria-pressed="false"><svg><use href="#i-view"/></svg>查看配对</button>
+        </nav>
+        <div class="body">
+            <input type="file" id="file" hidden>
+            <button id="pick">
+                <svg class="drive"><use href="#i-drive"/></svg>
+                <span class="source"><strong id="source"></strong><span id="hint"></span></span>
+                <span class="browse" id="browse">选择文件</span>
+            </button>
+            <aside id="slim" hidden>
+                <div>
+                    <strong id="saving"></strong>
+                    <p>仅供已有盘启动。请在电脑保留完整包，方便以后建盘。</p>
+                </div>
+                <button id="compact"><svg><use href="#i-save"/></svg>导出精简版</button>
+            </aside>
+            <div id="info"></div>
+            <div id="settings">
+                <label for="name">磁盘名称</label>
+                <div class="field">
+                    <input id="name" value="disk" maxlength="34" spellcheck="false" autocomplete="off" autocapitalize="off">
+                    <span>.pnsc.tns</span>
+                </div>
+                <fieldset>
+                    <legend>目标容量</legend>
+                    <div id="sizes"></div>
+                </fieldset>
+            </div>
+            <div id="message" role="status" hidden></div>
+        </div>
+        <footer>
+            <p id="note"></p>
+            <button id="save" disabled><svg><use href="#i-save"/></svg><span id="action"></span></button>
+        </footer>
+    </section>
+    <details>
+        <summary>虚拟盘和 payload 有什么区别？</summary>
+        <p>虚拟盘（.pnsc.tns）存放文档、设置和系统资源。payload（.pncz.tns）包含运行系统的代码。建盘只生成前者。</p>
+        <p>把磁盘和匹配的 payload 放在 launcher.tns 旁。使用多实例启动器时，在引导菜单中选择磁盘并关联 payload。旧版启动器只认 disk.pnsc.tns 和 payload.pncz.tns。</p>
+        <p>CX II 非 CAS 制盘使用 6.4.0.74 的 .tco2。生成的盘不含启动器，不能单独启动计算器。<span id="cmHelp">CM-C CAS 制盘使用原配、带建盘数据的完整 payload。</span></p>
+        <p id="liteHelp">CM 已有盘可以省空间。选中原配完整 payload，点击「导出精简版」。在计算器上用精简版替换原 payload，沿用原文件名。保留电脑上的完整包，下次建盘时还需要它。</p>
+        <p>扩容时请保留原盘。若要沿用旧关联，在计算器上用扩容后的副本替换旧盘并保持原文件名。</p>
+    </details>
+</main>
+<script>
+"use strict";
+const casTable = /*TABLE*/;
+const DiskTool = (() => {
+/*ENGINE*/
+return {MiB, sizes, inspectDisk, inspectProfiles, inspectPayload, diskName, grow, resources, freshCX, freshCM, compactCM};
+})();
+</script>
+<script>
+"use strict";
+/*APP*/
+</script>
+</body>
+</html>

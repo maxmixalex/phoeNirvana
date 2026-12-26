@@ -76,6 +76,8 @@ class Link:
             assert packet == struct.pack(
                 "<4s7I", p, 2, 1, 65536, 2112, self.maxpkt, self.word, self.fingerprint
             )
+            if self.scenario == "status":
+                self.model.fault = True
             assert not self.hello
             self.hello = True
             read = b"STOP" if self.scenario == "stop-early" else b"READ"
@@ -85,7 +87,10 @@ class Link:
             page, offset, n = struct.unpack_from("<IHH", packet, 4)
             assert page == self.expected and offset == len(self.raw) and len(packet) == 12 + n
             self.raw.extend(packet[12:])
-        elif p == b"ENDP":
+        elif p in (b"ENDP", b"END1"):
+            assert (p == b"END1") == (self.scenario == "status" and self.expected == self.start)
+            if self.scenario == "status":
+                self.model.fault = False
             page, crc = struct.unpack_from("<II", packet, 4)
             assert (page, len(self.raw)) == (self.expected, 2112)
             assert crc == binascii.crc32(self.raw)
@@ -205,12 +210,16 @@ class Link:
         assert m.mem_read(OUT, 4) == b"XXXX" == m.mem_read(OUT + 4260, 4)
         assert self.mask == 0xC0
         result = m.reg_read(UC_ARM_REG_R0)
-        assert self.done == (scenario in ("ok", "small"))
+        assert self.done == (scenario in ("ok", "small", "status"))
         assert (result == 0) == (self.done or scenario in ("stop", "stop-early")), result
         assert bool(self.failed) == (scenario in ("invalid", "bad-mode", "read-fault"))
         if self.done:
             pages = [v >> 16 for addr, v in self.model.commands if addr == 0x81918000]
-            assert pages == [0, 1] + [n for n in range(start, start + count) if n >= 2]
+            expected = [0, 1] + [n for n in range(start, start + count) if n >= 2]
+            if scenario == "status":
+                assert len(pages) - len(expected) in (1, 2)
+                expected[2:2] = [start] * (len(pages) - len(expected))
+            assert pages == expected
         assert self.dialog == (scenario in ("no-node", "no-svc"))
         if scenario in ("no-node", "no-svc"):
             assert not self.model.commands
@@ -232,6 +241,7 @@ def main():
             args.wire.write_text(
                 json.dumps({"start": 65534, "to_pc": app.to_pc, "to_calc": app.to_calc})
             )
+        app.run(42816, 2, "status")
         app.run(0, 3)
         app.run(63, 2)
         app.run(65535, 1)

@@ -14,4 +14,6 @@ struct pn_cx_binding {
  * No filesystem calls, page scanning or runtime rebinding. */
 int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
                     const uint8_t selected[32], const char* launcher);
+int pn_cx_bind_named_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
+                          const uint8_t selected[32], const char* launcher, const char* name);
 #endif

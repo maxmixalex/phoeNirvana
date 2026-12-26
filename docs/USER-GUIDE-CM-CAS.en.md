@@ -1,27 +1,21 @@
-# phoeNirvana W29
+# phoeNirvana W32 for CM-C CAS
 
-For the CM-C CAS with 32 MiB of RAM, stock OS 3.1.0.392, Ndless r914 and guest OS 6.4.0.74. This build awaits hardware testing.
+Use the CM package on a CM-C CAS running 3.1.0.392 with Ndless. The guest is CX II CAS 6.4.0.74. Keep this package off first-generation CX devices.
 
-## Update from W28
+## Install or update
 
-Return to the original OS. Back up **disk.pnsc.tns** from the launcher directory to your computer. Replace **both launcher.tns and payload.pncz.tns** in the same directory using WebTILP. Keep your disk, ndless and nest directories. Unplug USB and open launcher.
+Back up the existing folder to your computer. In the original OS, transfer launcher.tns and payload.pncz.tns together to the same folder. Keep disk.pnsc.tns, nest and ndless. Disconnect USB and open launcher. An existing default disk starts directly. If the menu appears unexpectedly, choose Select disk before creating anything.
 
-If you see Create Disk unexpectedly, press [On] to exit and check the three files are together. For an old root disk, use W27 → [EE] → Manage disk → Move beside launcher before updating. W29 ignores root disks.
+For a new install, create a phoeNirvana folder under My Documents and transfer the same two files. Choose Create disk, type a name such as main (up to 24 letters, digits or hyphens), press [Enter] and select the full payload. Choose 16, 32, 48, 64 or 80 MiB. Press [Tab] to select Create and confirm with [Enter]. The menu returns. Select Start system. Try saving and reopening a document. To return to the original OS, press [5] → [9] → [Enter] at Home.
 
-## First installation
+## Switching disks
 
-Create phoeNirvana in My Documents on the original OS. Transfer just the two program files above. Disconnect USB and open launcher. Press [1] through [5] to highlight 16, 32, 48, 64 or 80 MiB. Press [Enter], then [Tab] to select Create and [Enter] to confirm. Let disk creation finish without resetting the handheld.
+Hold [EE] while opening launcher. Use [Tab] to move, [Enter] to confirm, [Esc] to go back and [On] to exit. Select disk and Select payload change the pending choice. Start system makes it the default. Creation alone preserves the previous default. The file boot.pnmi.tns caches eight associations. Moving it aside resets preferences. The original disk and payload filenames still work without it.
 
-Creation returns to the Boot Menu. Press [Enter] on Start system to boot, or select Exit to stay in the original OS. The next ordinary launch starts the system directly.
+The W29 CM payload can be kept as w29.pncz.tns alongside W32. Both run the same guest OS. Prefer W32 when two equal-sized disks use Nest. For disk.pnsc.tns use nest/ and ndless/ beside launcher. For main.pnsc.tns use pn-main/nest/ and pn-main/ndless/. The welcome screen shows the original example. Guest Nest still uses phoeNirvana/nest. Place the guest r2023 ndless_resources.tns in the corresponding original-side ndless folder. Leave the original system's own Ndless installed.
 
-Choose the language and font size. Save and reopen a test document. Use Home → [5] → [A] for system details and Home → [5] → [9] → [Enter] to return to the original OS. Optional guest Ndless r2023 uses ndless_resources.tns in the stock phoeNirvana/ndless directory. Keep the original Ndless installation. Do not send system updates to the guest.
+## Maintenance
 
-## Boot menu
+Grow disk needs space for both copies. Move backup.pnsc.tns to your computer afterwards. To revert, move the new disk away and restore the backup under the previous name. Alternatively expand a copy using the offline disk tool. Keep a full payload on the computer for future disk creation if using a compact copy.
 
-Hold [EE] while opening launcher. Release it when Boot Menu appears. [Tab] changes the selection and [Enter] confirms. [Esc] goes up one level and stays at the top menu. [On] or Exit closes the launcher.
-
-Grow disk needs room for the entire new disk alongside the old one. Move backup.pnsc.tns to your computer after growth. To roll back, move the new disk to your computer first, then rename the backup to disk.pnsc.tns. Later edits stay on the newer disk. If space is tight, run `python grow_disk.py old.tns 80` on a computer with Python 3.10 or later. Use a copy named old.tns and substitute the desired larger size for 80. Keep the original before transferring the generated disk.pnsc.tns.
-
-## Recovery and removal
-
-If the battery monitor is starting, wait in the original OS. If the charger is busy, disconnect USB. Charge a low battery. If a full battery is still refused, record the exact message. After an unexpected reboot or disk error, keep all disk files and phoe-DiskSetup. Use the rear Reset only if frozen with no writes or transfers in progress. To uninstall, back up documents, disk files and pending nest files before removing the two programs and unwanted disks in the original OS.
+Avoid resets during writes and transfers. Never send OS updates to the guest. If the disk cannot be read, preserve the folder and phoe-DiskSetup on the original OS. Only use the rear Reset for an unresponsive device after writing has stopped. To uninstall, recover your documents and back up the folder before deleting it from the original OS.

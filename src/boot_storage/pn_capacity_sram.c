@@ -5,6 +5,7 @@
 #ifdef PN_DISK_FAMILY
 #include "pn_sram_layout.h"
 #include "disk_family.h"
+#include "pn_instance.h"
 #endif
 int pn_capacity_bind_runtime(void) {
     uint32_t cpsr,control;
@@ -15,7 +16,7 @@ int pn_capacity_bind_runtime(void) {
     if((cpsr&0xc0u)!=0xc0u||(control&5u))return PNCB_ARGUMENT;
 #ifdef PN_DISK_FAMILY
     volatile uint8_t *key=(volatile uint8_t *)(PN_BOOT_CONTEXT_SRAM+PN_DISK_SLOT);
-    uint32_t token=key[0],slot=token;
+    uint32_t token=key[0],slot=token&~PN_NAMED_VOLUME;
     if(!slot||slot>PN_DISK_COUNT||key[1]!=(token^255u))return PNCB_ARGUMENT;
     key[0]=key[1]=0;
     const uint8_t *selected=pn_disk_id[slot-1];
@@ -29,11 +30,7 @@ int pn_capacity_bind_runtime(void) {
         /* The handoff holds a checked native launcher directory ending in nest\. */
         const char *queue=(const char *)(PN_BOOT_CONTEXT_SRAM+PN_NEST_CONTEXT_OFFSET+32);
         char *path=(char *)(0x10000000u+PN_DISK_PATH_OFFSET);
-        unsigned n=0;
-        while(n<118&&queue[n])++n;
-        if(n<8||n==118||queue[n-6]!='\\')return PNCB_ARGUMENT;
-        for(unsigned i=0;i<n-5;i++)path[i]=queue[i];
-        for(unsigned i=0;i<sizeof("disk.pnsc.tns");i++)path[n-5+i]="disk.pnsc.tns"[i];
+        if(!pn_instance_path(path,queue,token&PN_NAMED_VOLUME))return PNCB_ARGUMENT;
     }
 #endif
     uint32_t zero=0;

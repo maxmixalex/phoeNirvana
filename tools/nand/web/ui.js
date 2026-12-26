@@ -20,6 +20,15 @@
       n === TOTAL ? "100%" : !n ? "0%" : (Math.floor((n * 10000) / TOTAL) / 100).toFixed(2) + "%";
     $("count").textContent = fmt(n) + " / " + fmt(TOTAL) + " 页";
   }
+  const warnings = () => state?.warnings || [];
+  function warningText() {
+    $("warnings").hidden = !warnings().length;
+    if (!warnings().length) return;
+    const last = warnings().at(-1);
+    $("warnings").textContent =
+      "有 " + warnings().length + " 页需要复核，最近一页为 " + last.page +
+      "。请保留 RAW 和异常页 JSON，暂勿用于还原。";
+  }
   function controls() {
     const complete = count() === TOTAL;
     $("start").hidden = !!link || complete;
@@ -29,7 +38,12 @@
     $("save").hidden = !!link || !count();
     $("save").disabled = busy;
     $("save").className = complete ? "primary" : "";
-    $("save").textContent = complete ? "保存 RAW" : "保存部分数据";
+    $("save").textContent = warnings().length ? "保存待复核 RAW" : complete ? "保存 RAW" : "保存部分数据";
+    $("issues").hidden = !!link || !warnings().length;
+    $("issues").disabled = busy;
+    $("import").hidden = !!link || !!count();
+    $("import").disabled = busy;
+    warningText();
     $("clear").hidden = !!link || !count();
     $("clear").disabled = busy;
     $("clear").textContent = complete ? "清除本机缓存" : "放弃进度并新建";
@@ -83,8 +97,9 @@
         message(s);
         t = performance.now();
       },
-      append: async (at, chunk, id) => {
-        state = await Backup.append(db, state, at, chunk, id);
+      append: async (at, chunk, id, issues) => {
+        state = await Backup.append(db, state, at, chunk, id, issues);
+        if (issues?.length) warningText();
       },
       progress(n, saved) {
         const now = performance.now();
@@ -113,7 +128,7 @@
       await link.run();
       message(
         count() === TOTAL
-          ? "备份完成。请将 RAW 文件保存到电脑。"
+          ? warnings().length ? "接收完毕，有异常页待复核。" : "备份完成。请将 RAW 文件保存到电脑。"
           : count()
             ? "已暂停。请等待程序退出，再重新插拔 USB 继续。"
             : "已取消。",
@@ -135,12 +150,50 @@
       link.pause();
     }
   };
+  $("import").onclick = () => {
+    if (!busy && !count()) $("partial").click();
+  };
+  $("partial").onchange = async () => {
+    const file = $("partial").files[0];
+    $("partial").value = "";
+    if (busy || count() || !file) return;
+    busy = true;
+    controls();
+    message("正在导入部分备份…");
+    try {
+      state = await Backup.importPartial(db, file);
+      message("已导入 " + fmt(count()) + " 页。请连接原机继续。");
+    } catch (e) {
+      message(errorText(e), true);
+    } finally {
+      busy = false;
+      idle();
+      controls();
+    }
+  };
+  function basename() {
+    const stamp = state.started.slice(0, 19).replace(/[:T]/g, "-");
+    return "nspire-" + stamp + (count() === TOTAL ? "" : "-" + count() + ".partial") +
+      (warnings().length ? ".suspect" : "");
+  }
+  $("issues").onclick = () => {
+    if (busy || !warnings().length) return;
+    const report = {
+      raw: basename() + ".raw", pages: count(), pageBytes: PAGE, firstPage: 0,
+      status: { 1: "STATUS 异常，重读相同", 2: "三次读取结果不一致" },
+      warnings: warnings(),
+    };
+    const a = document.createElement("a");
+    a.download = basename() + ".json";
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+  };
   $("save").onclick = async () => {
     if (busy || !count()) return;
     busy = true;
     controls();
-    const stamp = state.started.slice(0, 19).replace(/[:T]/g, "-");
-    const name = "nspire-" + stamp + (count() === TOTAL ? "" : "-" + count() + ".partial") + ".raw";
+    const name = basename() + ".raw";
     let writer;
     try {
       if (window.showSaveFilePicker) {
@@ -151,8 +204,10 @@
         await writer.close();
         writer = null;
         message(
-          count() === TOTAL
-            ? "RAW 已保存。确认文件后可以清除本机缓存。"
+          warnings().length
+            ? "已保存待复核的 RAW。请同时保存异常页 JSON。"
+            : count() === TOTAL
+              ? "RAW 已保存。确认文件后可以清除本机缓存。"
             : "已保存部分数据。原进度仍可继续。",
         );
       } else {
@@ -165,7 +220,7 @@
         a.href = URL.createObjectURL(new Blob(parts, { type: "application/octet-stream" }));
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 120000);
-        message("已请求下载。确认文件保存成功后再清除本机缓存。");
+        message(warnings().length ? "请同时保存异常页 JSON。" : "已请求下载。确认文件保存成功后再清除本机缓存。");
       }
     } catch (e) {
       if (writer)

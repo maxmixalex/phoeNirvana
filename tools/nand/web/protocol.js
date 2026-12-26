@@ -115,6 +115,7 @@ const PN = (() => {
     done = false;
     stopped = false;
     identity = null;
+    warnings = [];
     batch = new Uint8Array(BATCH * PAGE);
     constructor({
       send,
@@ -151,10 +152,12 @@ const PN = (() => {
       const end = this.done ? this.page : Math.min(this.page, TOTAL - 1);
       if (end <= this.saved) return;
       const data = this.batch.slice(0, (end - this.saved) * PAGE);
+      const warnings = this.warnings.filter((w) => w.page < end);
       this.writing = Promise.resolve()
-        .then(() => this.append(this.saved, data, this.identity))
+        .then(() => this.append(this.saved, data, this.identity, warnings))
         .then(() => {
           this.saved = end;
+          this.warnings = this.warnings.filter((w) => w.page >= end);
         })
         .finally(() => {
           this.writing = null;
@@ -260,10 +263,19 @@ const PN = (() => {
         return;
       }
       if (this.phase === "end") {
-        assert(tag === "ENDP" && d.length === 12 && v.getUint32(4, true) === this.page, "页结束标记异常");
+        const quality = tag === "END1" ? 1 : tag === "END2" ? 2 : 0;
+        assert(
+          (tag === "ENDP" || (quality && this.page >= 2)) &&
+            d.length === 12 && v.getUint32(4, true) === this.page,
+          "页结束标记异常",
+        );
         const pos = (this.page - this.saved) * PAGE,
           crc = crc32(this.batch.subarray(pos, pos + PAGE));
         assert(v.getUint32(8, true) === crc, "第 " + this.page + " 页传输校验失败");
+        if (quality) {
+          this.warnings.push({ page: this.page, status: quality });
+          this.status("第 " + this.page + " 页硬件状态异常，已标记并继续读取。");
+        }
         const page = this.page++;
         this.offset = 0;
         this.phase = this.page === TOTAL ? "done" : "data";

@@ -16,12 +16,14 @@ from unicorn.arm_const import (
     UC_ARM_REG_PC,
     UC_ARM_REG_R0,
     UC_ARM_REG_R1,
+    UC_ARM_REG_R2,
     UC_ARM_REG_SP,
     UC_CPU_ARM_926,
 )
 
 CODE = 0x20000000
 OUT = CODE + 0x10000
+SCRATCH = OUT + 4096
 SP = CODE + 0x20000
 STOP = CODE + 0x8000
 
@@ -87,8 +89,10 @@ class Model:
         m.hook_add(UC_HOOK_MEM_READ, self.data, begin=0x81000000, end=0x81FFFFFF)
         self.reset()
 
-    def reset(self, fault=False):
+    def reset(self, fault=False, tails=()):
         self.count = 0
+        self.pages = []
+        self.tails = tails
         self.commands = []
         self.payload = b""
         self.fault = fault
@@ -98,11 +102,18 @@ class Model:
         assert size == 4
         self.commands.append((addr, value))
         if addr == 0x81918000 and value & 0xFFFF == 0:
+            if self.pages:
+                assert self.count == 2112
             self.count = 0
             page = value >> 16
+            self.pages.append(page)
             self.flash.seek(page * 2112)
             self.payload = self.flash.read(2112)
             assert len(self.payload) == 2112
+            if self.tails:
+                # Model a marked block, with differences confined to the last spare byte.
+                last = self.tails[len(self.pages) - 1]
+                self.payload = self.payload[:2048] + b"\0" + self.payload[2049:-1] + bytes([last])
             self.phase = "read"
         elif addr == 0x81000000 and not value and self.payload and self.phase == "status":
             # Resume the data phase after a READ STATUS poll.
@@ -122,16 +133,18 @@ class Model:
             v = pack("<I", 0x40 | self.fault)
         m.mem_write(addr, v)
 
-    def call(self, name, page=1, buf=OUT):
+    def call(self, name, page=1, buf=OUT, scratch=SCRATCH):
         m = self.cpu
         m.reg_write(UC_ARM_REG_CPSR, 0xD3)
         m.reg_write(UC_ARM_REG_SP, SP)
         m.reg_write(UC_ARM_REG_LR, STOP)
         m.reg_write(UC_ARM_REG_R0, page)
         m.reg_write(UC_ARM_REG_R1, buf)
+        m.reg_write(UC_ARM_REG_R2, scratch)
         m.mem_write(OUT - 4, b"X" * 2120)
+        m.mem_write(SCRATCH - 4, b"Y" * 2120)
         try:
-            m.emu_start(self.symbols[self.family + "_raw_" + name], STOP, count=250000)
+            m.emu_start(self.symbols[self.family + "_raw_" + name], STOP, count=750000)
             assert m.reg_read(UC_ARM_REG_PC) == STOP
         except Exception:
             print(
@@ -140,6 +153,7 @@ class Model:
             raise
         assert m.reg_read(UC_ARM_REG_SP) == SP
         assert m.mem_read(OUT - 4, 4) == m.mem_read(OUT + 2112, 4) == b"XXXX"
+        assert m.mem_read(SCRATCH - 4, 4) == m.mem_read(SCRATCH + 2112, 4) == b"YYYY"
         return m.reg_read(UC_ARM_REG_R0)
 
     def test(self):
@@ -156,7 +170,19 @@ class Model:
             print(self.family, p, "OK data+64 OOB")
         self.reset(True)
         assert self.call("read") == 0xFFFFFFFB
+        assert self.count == 2112 and self.cpu.mem_read(OUT, 2112) == self.payload
+        # 42816 is page zero of physical block 669. The marker is data,
+        # not a reason to skip the page. A status warning alone triggers the retry.
+        for expected, tails in ((0, (17,)), (1, (17, 17)), (2, (17, 18, 19))):
+            self.reset(fault=bool(expected), tails=tails)
+            assert self.call("capture", 42816) == expected
+            assert self.pages == [42816] * len(tails)
+            assert self.count == 2112 and self.cpu.mem_read(OUT, 2112) == self.payload
+            assert self.payload[2048] == 0 and self.payload[-1] == tails[-1]
+        print(self.family, "marked block, matching warning and unstable spare bytes OK")
         self.reset()
+        for scratch in (0, OUT, OUT - 4, OUT + 4, SCRATCH + 1):
+            assert self.call("capture", scratch=scratch) == 0xFFFFFFFD
         assert self.call("read", 65536) == 0xFFFFFFFD
         assert self.call("read", 0, OUT + 1) == 0xFFFFFFFD
         if self.ptr:

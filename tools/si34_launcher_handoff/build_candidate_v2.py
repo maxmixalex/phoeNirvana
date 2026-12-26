@@ -157,7 +157,7 @@ def main():
             p=ROOT/'src/boot_display'/name;sources[str(p)]=file_pin(p)
     if capacity_family:
         for p in [ROOT/'src/boot_storage'/n for n in
-                  ('pn_capacity_bind.h','pn_capacity_bind.c','pn_capacity_sram.c')]+[ROOT/'tools/si34_capacity_family.py',ROOT/'tools/si34_capacity_spans.py',ROOT/'tools/si34_nest_layout.py']:
+                  ('pn_capacity_bind.h','pn_capacity_bind.c','pn_capacity_sram.c','pn_instance.h')]+[ROOT/'tools/si34_capacity_family.py',ROOT/'tools/si34_capacity_spans.py',ROOT/'tools/si34_nest_layout.py']:
             sources[str(p)]=file_pin(p)
     if storage:
         sources[str(ROOT/'host/phoeplatform/storage.py')]=file_pin(ROOT/'host/phoeplatform/storage.py')

@@ -3,6 +3,7 @@
  * The setup dictionary is outside the PNCZ stream and never enters guest RAM.
  */
 #include "../nest/pn_nest_maintenance.h"
+#include "../boot_storage/pn_instance.h"
 #include "disk_family.h"
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
@@ -14,6 +15,7 @@ extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
 #endif
 #include "pn_nest.h"
 #include "pn_nest_setup_capacity31.h"
+#include <stddef.h>
 #include <string.h>
 
 typedef void PN_FILE;
@@ -32,6 +34,7 @@ extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 #define PART WORK "/partial.tns"
 #define CHUNK 32768u
 static int stop(struct pn_disk_progress* ui, const char* msg) {
+    ui->can_back = 0;
     const char* items[1];
     items[0] = "Exit";
     ui->menu(ui, "Disk Status", msg, items, 1);
@@ -59,7 +62,7 @@ static int confirm(struct pn_disk_progress* ui, const char* title, const char* m
     items[1] = action;
     return ui->menu(ui, title, msg, items, 2);
 }
-static int choose_size(struct pn_disk_progress* ui, int current_slot) {
+static int choose_size(struct pn_disk_progress* ui, int current_slot, const char* detail) {
     int first = current_slot + 1;
     if (first >= (int)PN_DISK_COUNT)
         return -1;
@@ -85,20 +88,13 @@ static int choose_size(struct pn_disk_progress* ui, int current_slot) {
         digits(label + 7, slot);
         digits(grow + 8, slot);
         int action = confirm(ui, create ? "Create Disk" : "Expand Disk",
-                             create ? "Save disk.pnsc.tns beside the launcher?"
-                                    : "Keep the old disk as backup.pnsc.tns?",
+                             create ? detail : "Keep the old disk as backup.pnsc.tns?",
                              create ? label : grow);
         if (action < 0)
             return -2;
         if (action == 2)
             return slot;
     }
-}
-static int choose(struct pn_disk_progress* ui, int current_slot) {
-    ui->can_back = 1;
-    int slot = choose_size(ui, current_slot);
-    ui->can_back = 0;
-    return slot;
 }
 static int equal(const uint8_t* a, const uint8_t* b, unsigned n) {
     while (n--)
@@ -113,11 +109,12 @@ static int at_end(PN_FILE* f) {
     uint8_t extra;
     return !pn_fread(&extra, 1, 1, f) && !pn_ferror(f);
 }
-int pn_disk_tail(PN_FILE* f) {
+int pn_disk_tail(PN_FILE* f, unsigned base) {
     uint8_t last;
-    return !pn_fseek(f, PN_SETUP_BYTES - 1, 0) && read_all(f, &last, 1) && at_end(f);
+    return !pn_fseek(f, base + (PN_SETUP_BYTES - PN_BASE_BYTES) - 1, 0) && read_all(f, &last, 1) &&
+           at_end(f);
 }
-static int expand(PN_FILE* input, PN_FILE* output, int slot, uint8_t* buf,
+static int expand(PN_FILE* input, PN_FILE* output, unsigned base, int slot, uint8_t* buf,
                   struct pn_disk_progress* ui) {
     /* Dictionary runs are often only one sector. Pack them into the existing
      * buffer and reuse a full constant block until another run changes it. */
@@ -125,7 +122,7 @@ static int expand(PN_FILE* input, PN_FILE* output, int slot, uint8_t* buf,
     for (unsigned run = pn_first[slot]; run < pn_first[slot + 1]; run++) {
         unsigned index = pn_runs[run].index, left = pn_runs[run].count * 2048u;
         if (index >= 2) {
-            if (next != index && pn_fseek(input, PN_BASE_BYTES + 2048u * (index - 2), 0))
+            if (next != index && pn_fseek(input, base + 2048u * (index - 2), 0))
                 return 0;
             next = index + pn_runs[run].count;
         }
@@ -188,14 +185,23 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
     /* A standalone page dictionary has no PNCZ prefix. Both forms use the
      * same full-file length and closed-disk digest checks. */
     int ok = input != 0;
+    unsigned base = PN_BASE_BYTES;
 #if PN_BASE_BYTES
-    ok = ok && read_all(input, buf, 128) && equal(buf, pn_expected_header, 128);
+    ok = ok && read_all(input, buf, 128);
+    if (ok && !equal(buf, pn_expected_header, 128)) {
+#ifdef PN_OTHER_BASE
+        if (equal(buf, pn_other_header, 128))
+            base = PN_OTHER_BASE;
+        else
 #endif
-    if (!ok || !pn_disk_tail(input)) {
+            ok = 0;
+    }
+#endif
+    if (!ok || !pn_disk_tail(input, base)) {
         if (input)
             pn_fclose(input);
 #if PN_BASE_BYTES
-        return stop(ui, "Copy the full payload.pncz.tns first.");
+        return stop(ui, "Choose a matching full payload first.");
 #else
         return stop(ui, "Check the disk setup file.");
 #endif
@@ -207,11 +213,12 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
         return stop(ui, "Check phoe-DiskSetup in Documents.");
     }
     ui->buffer = buf;
+    ui->growing = 0;
     ui->size = CHUNK;
     ui->mib = 16u * (slot + 1);
     ui->draw(ui, 0, 0);
     PN_FILE* out = pn_fopen(PART, "wb");
-    ok = out && expand(input, out, slot, buf, ui);
+    ok = out && expand(input, out, base, slot, buf, ui);
     if (out && pn_fclose(out))
         ok = 0;
     if (pn_fclose(input))
@@ -234,23 +241,6 @@ static int create(const char* path, int slot, uint32_t bytes, uint8_t* buf,
         pn_unlink(PART);
     pn_rmdir(WORK);
     return stop(ui, "Disk creation failed. Check storage and the payload.");
-}
-/* Stock stdio accepts /documents paths, REL expects A:\documents paths.
- * Both are derived from the same captured native directory. */
-static int beside(char out[128], const struct pnnest_handoff* host, const char* name) {
-    const char* q = host->launcher_queue;
-    unsigned n = 0;
-    while (n < 118 && q[n])
-        n++;
-    if (n < 8 || n == 118 || q[n - 6] != '\\')
-        return 0;
-    unsigned j = 0;
-    for (unsigned i = 2; i < n - 5; i++)
-        out[j++] = q[i] == '\\' ? '/' : q[i];
-    do {
-        out[j++] = *name;
-    } while (*name++);
-    return 1;
 }
 static int absent(const char* path) {
     int missing;
@@ -287,48 +277,6 @@ static int identify(const char* path, uint8_t* buf, int full) {
         }
     }
     return pn_fclose(f) ? -2 : slot;
-}
-int pn_disk_select(const char* path, uint8_t* scratch, const struct pnnest_handoff* host,
-                   struct pn_disk_progress* ui) {
-    ui->created = 0;
-    if (!beside(ui->live, host, "disk.pnsc.tns"))
-        return stop(ui, "Move the launcher to a shorter path.");
-    int slot = identify(ui->live, scratch, 0);
-    if (slot >= 0)
-        return slot;
-    if (slot == -3)
-        return stop(ui, "Disk ID does not match this launcher.");
-    if (slot != -1)
-        return stop(ui, "Cannot read the disk. Nothing changed.");
-    char backup[128];
-    if (!beside(backup, host, "backup.pnsc.tns") || !absent(backup))
-        return stop(ui, "Check backup.pnsc.tns before creating a disk.");
-    for (;;) {
-        slot = choose(ui, -1);
-        if (slot >= 0)
-            break;
-        if (slot == -2)
-            return -1;
-        const char* items[2];
-        items[0] = "Create disk";
-        items[1] = "Exit";
-        int a;
-        do {
-            a = ui->menu(ui, "Boot Menu", "No disk beside launcher", items, 2);
-        } while (a == 0);
-        if (a != 1)
-            return -1;
-    }
-    unsigned bytes = disk_bytes(slot);
-    if (pnnest_disk_space31(host, bytes))
-        return stop(ui, "Check free space or choose a smaller disk.");
-    uint8_t* buf = pn_malloc(CHUNK);
-    if (!buf)
-        return stop(ui, "Close documents and retry.");
-    int result = create(path, slot, bytes, buf, ui);
-    pn_free(buf);
-    ui->created = result >= 0;
-    return result;
 }
 struct transfer {
     PN_FILE *in, *out;
@@ -421,66 +369,464 @@ static int resize_disk(int src, int dst, const char* backup, const char* live,
 static int native_scan(const char* path, pnnest_rel31_visit visit, void* owner) {
     return pnnest_rel31_scan(path, visit, owner);
 }
-int pn_boot_menu(int slot, struct pn_disk_progress* ui) {
-    char detail[] = "00 MiB    disk.pnsc.tns";
-    digits(detail, slot);
-    const char* items[3];
-    unsigned count = 0;
-    items[count++] = "Start system";
-    if (slot + 1 < (int)PN_DISK_COUNT)
-        items[count++] = "Grow disk";
-    items[count++] = "Exit";
+
+#define PREFS "boot.pnmi.tns"
+#define BACKUP "backup.pnsc.tns"
+#define DISK "disk.pnsc.tns"
+#define PAYLOAD "payload.pncz.tns"
+#define HISTORY 8u
+#define PAGE 5u
+struct pairing {
+    char disk[PN_DISK_FILE], payload[PN_DISK_FILE];
+};
+/* Two alternating snapshots. Only change the default when the selected image
+ * has passed the launcher's checks, never on Create, browsing or Exit. */
+struct note {
+    uint8_t magic[8];
+    uint32_t generation;
+    char last[PN_DISK_FILE];
+    struct pairing pairs[HISTORY];
+    uint32_t crc;
+};
+_Static_assert(sizeof(struct note) == 696, "PNMI0001 record size");
+struct listing {
+    unsigned skip, count;
+    int disk;
+    char files[PAGE][PN_DISK_FILE];
+    char labels[PAGE][PN_DISK_STEM + 1];
+};
+struct browser {
+    struct listing page;
+    struct note note;
+    struct pn_disk_progress* ui;
+    const struct pnnest_handoff* host;
+    const char* source;
+    uint8_t* scratch;
+    char directory[128], native[128], prefs[128];
+};
+static unsigned length(const char* p) {
+    unsigned n = 0;
+    while (p[n])
+        ++n;
+    return n;
+}
+static void put(char* to, const char* from) {
+    memcpy(to, from, length(from) + 1);
+}
+static int same(const char* a, const char* b) {
+    while (*a && pn_ascii_fold((unsigned char)*a) == pn_ascii_fold((unsigned char)*b)) {
+        a++;
+        b++;
+    }
+    return !*a && !*b;
+}
+/* Never turn a transferred preferences file into an arbitrary host path. */
+static unsigned filename(const char* name, int disk) {
+    if (disk) {
+        unsigned stem = pn_disk_stem(name);
+        return stem && !same(name, BACKUP) ? stem : 0;
+    }
+    unsigned n = 0;
+    while (n < PN_DISK_FILE && name[n])
+        n++;
+    return n > 9 && pn_stem_ok(name, n - 9) && same(name + n - 9, ".pncz.tns") ? n - 9 : 0;
+}
+static int beside(char out[128], const char* directory, const char* name) {
+    unsigned n = length(directory);
+    if (n + length(name) > 114)
+        return 0;
+    memcpy(out, directory, n);
+    put(out + n, name);
+    return 1;
+}
+/* REL takes an A:\ path. Stock stdio takes /documents. Capture both once from
+ * the same native queue, retaining the slash only on the stdio directory. */
+static int directory(struct browser* b) {
+    const char* q = b->host->launcher_queue;
+    unsigned n = 0;
+    while (n < sizeof(b->native) && q[n])
+        n++;
+    if (n < 9 || n == sizeof(b->native) || q[n - 6] != '\\')
+        return 0;
+    memcpy(b->native, q, n - 6);
+    b->native[n - 6] = 0;
+    for (unsigned i = 2; i < n - 5; i++)
+        b->directory[i - 2] = q[i] == '\\' ? '/' : q[i];
+    b->directory[n - 7] = 0;
+    return beside(b->prefs, b->directory, PREFS);
+}
+static const char* mapped(const struct note* r, const char* disk) {
+    for (unsigned i = 0; i < HISTORY; i++)
+        if (same(r->pairs[i].disk, disk))
+            return r->pairs[i].payload;
+    return 0;
+}
+static uint32_t checksum(const struct note* r) {
+    return pncp_crc32_extend(0, r, offsetof(struct note, crc));
+}
+static int valid(const struct note* r) {
+    if (!equal(r->magic, (const uint8_t*)"PNMI0001", 8) || !r->generation || r->crc != checksum(r))
+        return 0;
+    for (unsigned i = 0; i < HISTORY; i++) {
+        const struct pairing* p = r->pairs + i;
+        if ((p->disk[0] || p->payload[0]) && (!filename(p->disk, 1) || !filename(p->payload, 0)))
+            return 0;
+    }
+    return !r->last[0] || (filename(r->last, 1) && mapped(r, r->last));
+}
+static int load(const char* path, struct note* r) {
+    memset(r, 0, sizeof(*r));
+    int missing;
+    PN_FILE* f = current(path, &missing);
+    if (!f)
+        return missing;
+    struct note next;
+    for (unsigned i = 0; i < 2; i++) {
+        if (!read_all(f, &next, sizeof(next)))
+            break;
+        if (valid(&next) && (!r->generation || (int32_t)(next.generation - r->generation) > 0))
+            memcpy(r, &next, sizeof(next));
+    }
+    int ok = r->generation && !pn_ferror(f);
+    return !pn_fclose(f) && ok;
+}
+/* Most recent association first. Preserve the current default even if many
+ * disks have been removed and their previous associations outlive them. */
+static int save(const char* path, struct note* r, const struct pairing* p, int start) {
+    unsigned i = 0;
+    while (i < HISTORY - 1 && !same(r->pairs[i].disk, p->disk))
+        i++;
+    if (!start && i == HISTORY - 1 && same(r->last, r->pairs[i].disk) && !same(r->last, p->disk))
+        i--;
+    while (i) {
+        memcpy(r->pairs + i, r->pairs + i - 1, sizeof(*p));
+        i--;
+    }
+    memcpy(r->pairs, p, sizeof(*p));
+    if (start)
+        put(r->last, p->disk);
+    PN_FILE* f = pn_fopen(path, r->generation ? "r+b" : "wb");
+    if (!f)
+        return 0;
+    unsigned off = (r->generation & 1u) * sizeof(*r);
+    memcpy(r->magic, "PNMI0001", 8);
+    if (!++r->generation)
+        r->generation = 2;
+    r->crc = checksum(r);
+    int ok = (!off || !pn_fseek(f, off, 0)) && pn_fwrite(r, 1, sizeof(*r), f) == sizeof(*r) &&
+             !pn_ferror(f);
+    return !pn_fclose(f) && ok;
+}
+int pn_disk_remember(struct pn_disk_progress* ui) {
+    if (!ui->remember)
+        return 1;
+    struct pairing p = {0};
+    unsigned n = length(ui->live) - length(ui->disk_name);
+    char path[128];
+    if (n + sizeof(PREFS) > sizeof(path) || n >= length(ui->payload))
+        return 0;
+    memcpy(path, ui->live, n);
+    put(path + n, PREFS);
+    put(p.disk, ui->disk_name);
+    put(p.payload, ui->payload + n);
+    struct note* note = pn_malloc(sizeof(*note));
+    if (!note)
+        return 0;
+    int ok = load(path, note) && save(path, note, &p, 1);
+    pn_free(note);
+    if (!ok)
+        return 0;
+    ui->remember = 0;
+    return 1;
+}
+/* The native volume lock is held during callbacks. No nested file calls. */
+static int visit(void* owner, const char* name, uint32_t kind, uint32_t bytes) {
+    (void)bytes;
+    struct listing* l = owner;
+    unsigned stem = kind == 1 ? filename(name, l->disk) : 0;
+    if (stem) {
+        unsigned n = l->count++;
+        if (n >= l->skip && n - l->skip < PAGE) {
+            unsigned i = n - l->skip;
+            put(l->files[i], name);
+            memcpy(l->labels[i], name, stem);
+            l->labels[i][stem] = 0;
+        }
+    }
+    return 0;
+}
+static int notice(struct pn_disk_progress* ui, const char* msg) {
+    const char* items[1];
+    items[0] = "Back";
+    return ui->menu(ui, "Disk Status", msg, items, 1) < 0 ? -1 : 0;
+}
+static int pick(struct browser* b, char* out, int disk) {
+    struct listing* page = &b->page;
+    page->disk = disk;
+    page->skip = 0;
+    struct pn_disk_progress* ui = b->ui;
     for (;;) {
-        int a = ui->menu(ui, "Boot Menu", detail, items, count);
-        if (a < 0 || a == (int)count)
-            return 0;
-        if (a == 1)
+        page->count = 0;
+        if (native_scan(b->native, visit, page))
+            return notice(ui, "Could not list this folder.");
+        if (page->count <= page->skip)
+            return notice(ui,
+                          disk ? "No disks in this folder." : "Copy a .pncz.tns file here first.");
+        unsigned count = page->count - page->skip;
+        const char* items[PAGE + 1];
+        for (unsigned i = 0; i < count && i < PAGE; i++)
+            items[i] = page->labels[i];
+        items[PAGE] = "More...";
+        int k = ui->menu(ui, disk ? "Select Disk" : "Select Payload",
+                         disk ? "Virtual disks in this folder" : "System images in this folder",
+                         items, count > PAGE ? PAGE + 1 : count);
+        if (k < 0 || (!k && !page->skip))
+            return k;
+        if (!k)
+            page->skip -= PAGE;
+        else if (k == PAGE + 1)
+            page->skip += PAGE;
+        else {
+            put(out, page->files[k - 1]);
             return 1;
-        if (a != 2)
-            continue;
-        int dst = choose(ui, slot);
-        if (dst == -2)
-            return 0;
-        if (dst < 0)
-            continue;
-        ui->destination = dst;
-        return 2;
+        }
     }
 }
-void pn_disk_manage(int slot, uint8_t* scratch, const struct pnnest_handoff* host,
-                    struct pn_disk_progress* ui) {
+static void describe(char* detail, const struct pairing* p, int slot) {
+    char* line = detail;
+    if (slot >= 0) {
+        put(line, "00 MiB  ");
+        digits(line, slot);
+        line += 8;
+    }
+    put(line, p->disk);
+    line += length(line) - 9;
+    *line++ = '\n';
+    put(line, "OS  ");
+    put(line + 4, p->payload);
+    line[4 + length(p->payload) - 9] = 0;
+}
+static int selected(struct browser* b, const struct pairing* p) {
+    struct pn_disk_progress* ui = b->ui;
+    if (!beside(ui->live, b->directory, p->disk) || !beside(ui->payload, b->directory, p->payload))
+        return -2;
+    put(ui->disk_name, p->disk);
+    return identify(ui->live, b->scratch, 0);
+}
+static int available(const char* path) {
+    PN_FILE* f = pn_fopen(path, "rb");
+    return f && !pn_fclose(f);
+}
+static int create_disk(struct browser* b, struct pairing* selected_pair, int* slot) {
+    struct pn_disk_progress* ui = b->ui;
+    struct pairing p = {0};
+    char stem[PN_DISK_STEM + 1] = {0};
+    const char* prompt = "Use letters, numbers or a dash";
+    for (;;) {
+        ui->edit_name = stem;
+        int action = ui->menu(ui, "Disk Name", prompt, 0, 0);
+        ui->edit_name = 0;
+        if (action <= 0)
+            return action;
+        put(p.disk, stem);
+        put(p.disk + length(stem), ".pnsc.tns");
+        if (!filename(p.disk, 1) || !beside(ui->live, b->directory, p.disk)) {
+            prompt = "Choose a different or shorter name";
+            continue;
+        }
+        if (!absent(ui->live)) {
+            prompt = "Name in use. Choose another.";
+            continue;
+        }
+        for (;;) {
+            action = pick(b, p.payload, 0);
+            if (action < 0)
+                return -1;
+            if (!action)
+                break;
+            if (!beside(ui->payload, b->directory, p.payload))
+                return notice(ui, "Move files to a shorter path.");
+            char detail[80];
+            describe(detail, &p, -1);
+            int dst = choose_size(ui, -1, detail);
+            if (dst == -2)
+                return -1;
+            if (dst < 0)
+                continue;
+            if (pnnest_disk_space31(b->host, disk_bytes(dst)))
+                return notice(ui, "Check free space or choose a smaller disk.");
+            uint8_t* buf = pn_malloc(CHUNK);
+            if (!buf)
+                return notice(ui, "Close documents and retry.");
+            /* A standalone page dictionary is a build/test input. On a
+             * paired launcher the selected PNCZ carries its own dictionary. */
+            int result =
+                create(PN_BASE_BYTES ? ui->payload : b->source, dst, disk_bytes(dst), buf, ui);
+            pn_free(buf);
+            if (result < 0)
+                return -1;
+            *slot = dst;
+            memcpy(selected_pair, &p, sizeof(p));
+            if (!save(b->prefs, &b->note, &p, 0)) {
+                load(b->prefs, &b->note);
+                return notice(ui, "Disk created. Could not save its pairing.");
+            }
+            return 1;
+        }
+    }
+}
+static int grow_disk(struct browser* b, int slot) {
+    struct pn_disk_progress* ui = b->ui;
+    int dst = choose_size(ui, slot, 0);
+    if (dst < 0)
+        return dst == -2 ? -1 : 0;
     char backup[128];
-    int dst = ui->destination;
-    if (dst <= slot || dst >= (int)PN_DISK_COUNT || !beside(backup, host, "backup.pnsc.tns"))
-        return;
-    if (identify(ui->live, scratch, 1) != slot) {
-        stop(ui, "Check disk file.");
-        return;
-    }
-    if (!absent(backup)) {
-        stop(ui, "Move backup.pnsc.tns aside first.");
-        return;
-    }
-    if (pnnest_disk_space31(host, disk_bytes(dst))) {
-        stop(ui, "Both disks will not fit. Use the PC tool.");
-        return;
-    }
+    if (!beside(backup, b->directory, BACKUP) || !absent(backup))
+        return notice(ui, "Move backup.pnsc.tns aside first.");
+    if (identify(ui->live, b->scratch, 1) != slot)
+        return notice(ui, "Check disk file.");
+    if (pnnest_disk_space31(b->host, disk_bytes(dst)))
+        return notice(ui, "Both disks will not fit. Use the PC tool.");
     struct pnnm_work* w = pn_malloc(sizeof(*w));
-    if (!w) {
-        stop(ui, "Close documents and retry.");
-        return;
-    }
+    if (!w)
+        return notice(ui, "Close documents and retry.");
     int rc = pnnm_check(w, pn_disk_id[slot], native_scan);
     pn_free(w);
-    if (rc) {
-        stop(ui, "Check pending Nest transfers before continuing.");
-        return;
-    }
+    if (rc)
+        return notice(ui, "Check pending Nest transfers before continuing.");
     int result = resize_disk(slot, dst, backup, ui->live, ui);
     if (result == 1)
-        stop(ui, "Disk expanded. Original saved as backup.pnsc.tns.");
-    else if (result < 0)
-        stop(ui, "Rename backup.pnsc.tns to disk.pnsc.tns.");
-    else
-        stop(ui, "Could not expand. Original unchanged.");
+        return stop(ui, "Disk expanded. Original saved as backup.pnsc.tns.");
+    if (result < 0)
+        return stop(ui, "Restore the original name of backup.pnsc.tns.");
+    return stop(ui, "Could not expand. Original unchanged.");
+}
+static int change_disk(struct browser* b, struct pairing* p, int* slot) {
+    struct pairing other = {0};
+    for (;;) {
+        int action = pick(b, other.disk, 1);
+        if (action <= 0)
+            return action;
+        const char* payload = mapped(&b->note, other.disk);
+        if (!payload && same(other.disk, DISK))
+            payload = PAYLOAD;
+        if (payload)
+            put(other.payload, payload);
+        int detected = selected(b, &other);
+        if (detected < 0) {
+            if (notice(b->ui, detected == -3 ? "Disk belongs to a different system."
+                                             : "Cannot read this disk.") < 0)
+                return -1;
+            continue;
+        }
+        if (!payload || !available(b->ui->payload)) {
+            action = pick(b, other.payload, 0);
+            if (action < 0)
+                return -1;
+            if (!action)
+                continue;
+        }
+        *slot = detected;
+        memcpy(p, &other, sizeof(*p));
+        return 1;
+    }
+}
+int pn_disk_select(const char* source, uint8_t* scratch, const struct pnnest_handoff* host,
+                   struct pn_disk_progress* ui) {
+    /* The launcher lends 8192 bytes until payload input. Leave the first
+     * sector for identify() and keep the directory state off the OS stack. */
+    _Static_assert(sizeof(struct browser) <= 8192 - 2048, "launcher scratch budget");
+    struct browser* b = (struct browser*)(scratch + 2048);
+    memset(b, 0, sizeof(*b));
+    b->ui = ui;
+    b->host = host;
+    b->source = source;
+    b->scratch = scratch;
+    ui->remember = 0;
+    if (!directory(b))
+        return stop(ui, "Move the launcher to a shorter path.");
+    struct pairing p = {0};
+    int slot = -1;
+    int prefs_ok = load(b->prefs, &b->note);
+    if (!prefs_ok) {
+        ui->can_back = 1;
+        if (notice(ui, "Check boot.pnmi.tns. Choices will not be saved.") < 0)
+            return -1;
+    } else if (b->note.last[0] || !b->note.generation) {
+        int legacy = !b->note.generation;
+        put(p.disk, legacy ? DISK : b->note.last);
+        put(p.payload, legacy ? PAYLOAD : mapped(&b->note, p.disk));
+        slot = selected(b, &p);
+        if (slot >= 0 && available(ui->payload)) {
+            if (legacy) {
+                put(b->note.last, p.disk);
+                memcpy(b->note.pairs, &p, sizeof(p));
+            }
+            if (!ui->force_menu)
+                return slot;
+        } else if (slot >= 0) {
+            ui->can_back = 1;
+            if (notice(ui, "Payload missing. Select another payload.") < 0)
+                return -1;
+        }
+    }
+    ui->force_menu = 1;
+    for (;;) {
+        const char* items[6];
+        unsigned n = 0;
+        char detail[80];
+        if (slot >= 0) {
+            describe(detail, &p, slot);
+            items[n++] = "Start system";
+        } else
+            put(detail, "Choose or create a virtual disk");
+        unsigned choose = n;
+        items[n++] = "Select disk";
+        unsigned create_index = n;
+        items[n++] = "Create disk";
+        unsigned payload_index = n;
+        if (slot >= 0)
+            items[n++] = "Select payload";
+        unsigned grow_index = n;
+        if (slot >= 0 && slot + 1 < (int)PN_DISK_COUNT)
+            items[n++] = "Grow disk";
+        items[n++] = "Exit";
+        ui->can_back = 0;
+        int action = ui->menu(ui, "Boot Menu", detail, items, n);
+        if (action < 0 || action == (int)n)
+            return -1;
+        if (!action)
+            continue;
+        ui->can_back = 1;
+        unsigned index = action - 1;
+        if (index == choose) {
+            if (change_disk(b, &p, &slot) < 0)
+                return -1;
+        } else if (index == create_index) {
+            if (!prefs_ok) {
+                if (notice(ui, "Move boot.pnmi.tns aside and reopen.") < 0)
+                    return -1;
+            } else if (create_disk(b, &p, &slot) < 0)
+                return -1;
+        } else if (index == payload_index) {
+            if (pick(b, p.payload, 0) < 0)
+                return -1;
+        } else {
+            if (selected(b, &p) != slot) {
+                slot = -1;
+                if (notice(ui, "Check the selected disk.") < 0)
+                    return -1;
+                continue;
+            }
+            if (index == grow_index) {
+                if (grow_disk(b, slot) < 0)
+                    return -1;
+                continue;
+            }
+            const char* saved = mapped(&b->note, p.disk);
+            ui->remember =
+                prefs_ok && (!saved || !same(saved, p.payload) || !same(b->note.last, p.disk));
+            return slot;
+        }
+    }
 }

@@ -7,17 +7,29 @@
 #include "pn_nest.h"
 #include "pn_nest_handoff.h"
 #include "disk_family.h"
-#if !PN_BASE_BYTES
 #include "pn_nest_rel31_scan.h"
-/* Test fixture contains only the live disk and no pending Nest requests. */
+#include <dirent.h>
+/* Use actual sibling names. Do not enumerate the entire work tree. */
 int pnnest_rel31_scan(const char* directory, pnnest_rel31_visit visit, void* owner) {
     if (!strcmp(directory, "A:\\"))
         return visit(owner, "documents", 2, 0);
     if (strcmp(directory, "A:\\documents"))
         abort();
-    return visit(owner, "disk.pnsc.tns", 1, 0);
+    if (!strcmp(fault, "no-scan"))
+        abort();
+    char folder[4096];
+    path(folder, "/documents");
+    DIR* d = opendir(folder);
+    if (!d)
+        return -1;
+    struct dirent* e;
+    int rc = 0;
+    while (!rc && (e = readdir(d))) {
+        if (e->d_type == DT_REG)
+            rc = visit(owner, e->d_name, 1, 0);
+    }
+    return closedir(d) ? -1 : rc;
 }
-#endif
 static const char* buttons;
 int pn_fseek(FILE* f, long at, int origin) {
     return fseek(f, at, origin);
@@ -35,7 +47,25 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
 #include "disk_setup.h"
 static int menu(struct pn_disk_progress* ui, const char* title, const char* detail,
                 const char* const* items, unsigned count) {
-    if (!ui || !title || !detail || !items || !count || count > 5 || irq_mask != 7)
+    if (!ui || !title || !detail || count > 6 || irq_mask != 7)
+        abort();
+    if (!count) {
+        if (!ui->edit_name || !*buttons)
+            abort();
+        const char* end = strchr(buttons, ';');
+        if (!end) {
+            if (*buttons == '0' || *buttons == '9')
+                return *buttons++ == '0' ? 0 : -1;
+            abort();
+        }
+        if (end - buttons > PN_DISK_STEM)
+            abort();
+        memcpy(ui->edit_name, buttons, end - buttons);
+        ui->edit_name[end - buttons] = 0;
+        buttons = end + 1;
+        return 1;
+    }
+    if (!items)
         abort();
     for (unsigned i = 0; i < count; i++)
         if (!items[i] || !items[i][0])
@@ -43,7 +73,20 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
     if (!strcmp(title, "Disk Status"))
         return 1;
     if (!*buttons)
+        return -1;
+    if (*buttons == '[') {
+        const char* end = strchr(++buttons, ']');
+        if (!end)
+            abort();
+        for (unsigned i = 0; i < count; i++) {
+            if (strlen(items[i]) == (size_t)(end - buttons) &&
+                !memcmp(items[i], buttons, end - buttons)) {
+                buttons = end + 1;
+                return i + 1;
+            }
+        }
         abort();
+    }
     unsigned choice = *buttons++ - '0';
     if (choice == 9)
         return -1;
@@ -65,15 +108,15 @@ int main(int argc, char** argv) {
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
     const char* source = PN_BASE_BYTES ? "/payload.pncz.tns" : "/disk.pages";
+    ui.force_menu = *buttons != 0;
     int slot = pn_disk_select(source, buf, &host, &ui);
-    if (slot >= 0 && (ui.created || *buttons)) {
-        int choice = pn_boot_menu(slot, &ui);
-#if !PN_BASE_BYTES
-        if (choice == 2)
-            pn_disk_manage(slot, buf, &host, &ui);
-#endif
-        if (choice != 1)
-            slot = -1;
+    if (slot >= 0) {
+        if (!strstr(ui.live, ui.disk_name) || !strncmp(ui.payload, ui.live, sizeof(ui.live)))
+            abort();
+        if (strcmp(fault, "rejected") && !pn_disk_remember(&ui))
+            abort();
+        if (!strcmp(fault, "show"))
+            fprintf(stderr, "%s %s\n", ui.live, ui.payload);
     }
     if (irq_mask != 7 || *buttons)
         abort();

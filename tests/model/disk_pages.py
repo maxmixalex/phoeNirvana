@@ -56,13 +56,15 @@ def exercise(folder: Path, work: Path) -> None:
 
     docs = work / "documents"
     docs.mkdir()
+    # The standalone dictionary model uses a separate chosen system image.
+    (docs / "payload.pncz.tns").touch()
     disk = docs / "disk.pnsc.tns"
     backup = docs / "backup.pnsc.tns"
     for slot, mib in enumerate(SIZES):
         uid = CX_PREFIX + bytes([mib])
         assert volumes[mib]["uuid"] == uid.hex()
         # Explicit Exit or Start after creation, then normal selection.
-        assert play(f"{slot + 1}2" + ("1" if slot else "3")) == (slot if slot else -1)
+        assert play(f"2disk;1{slot + 1}21") == slot
         assert play("") == slot
         image = bytearray(disk.read_bytes())
         assert hashlib.sha256(image).hexdigest() == volumes[mib]["initial_container_sha256"]
@@ -83,13 +85,14 @@ def exercise(folder: Path, work: Path) -> None:
             # Grow via the actual boot menu, retain backup, compare the entire
             # relocated disk and replay records against the independent PC tool.
             target = SIZES[slot + 1]
-            assert play("212") == -1
+            assert play("512") == -1
             assert backup.read_bytes() == image
             assert play("") == slot + 1
             assert disk.read_bytes() == grow(image, target)
             backup.unlink()
         disk.unlink()
-        assert not list(docs.iterdir())
+        (docs / "boot.pnmi.tns").unlink()
+        assert sorted(p.name for p in docs.iterdir()) == ["payload.pncz.tns"]
         print(f"{mib} MiB OK", flush=True)
 
 

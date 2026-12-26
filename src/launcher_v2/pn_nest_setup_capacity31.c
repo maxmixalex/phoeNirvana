@@ -120,4 +120,47 @@ int pnnest_disk_space31(const struct pnnest_handoff *r,uint32_t bytes) {
         r->host_documents,59008u*2048u,bytes,1,1);
     return same(r,&before)?rc:-6102;
 }
+
+#include "../boot_storage/pn_instance.h"
+int pnnest_instance31(struct pnnest_handoff *r,const char *name,unsigned *flag) {
+    unsigned stem=pn_disk_stem(name);
+    if(!stem||!pnnest_handoff_valid(r,PNNEST_BOOT_CONTEXT_BYTES,0x102dc6b0u)||r->reserved!=1)
+        return -6101;
+    *flag=pn_default_disk(name,stem)?0:PN_NAMED_VOLUME;
+    unsigned base=length(r->launcher_queue)-5;
+    if(base+stem+sizeof(".pnsc.tns")>128)return -6101;
+    if(!*flag)return 0;
+    struct namespace_identity mount;
+    if(identity(r,&mount))return -6102;
+    char path[160];
+    for(unsigned i=0;i<base;i++)path[i]=r->launcher_queue[i];
+    path[base]='p';path[base+1]='n';path[base+2]='-';
+    for(unsigned i=0;i<stem;i++)path[base+3+i]=name[i];
+    unsigned n=base+3+stem;
+    path[n]=0;
+    uint8_t attr=0;
+    int rc=FN(int32_t (*)(uint8_t *,const char *),0x10396fa8u)(&attr,path);
+    if(!same(r,&mount))return -6102;
+    if(rc==-3024) {
+        rc=pnnest_capacity_check(FN(pnnest_capacity_api *,0x10395410u),mount.handle,
+            r->host_documents,59008u*2048u,0,0,2);
+        if(rc||!same(r,&mount))return rc?rc:-6102;
+        rc=FN(int32_t (*)(const char *),0x10396518u)(path);
+        if(rc&&rc!=-3025)return -6102;
+        rc=directory(path);
+        if(rc)return rc;
+    }else if(rc)return -6102;
+    else if(!(attr&0x10u)||(attr&0x0eu))return -6104;
+    /* The capture derives the queue from the parent. Only the directory
+     * is used, no launcher or disk is copied there. */
+    for(unsigned i=2;i<n;i++)path[i-2]=path[i]=='\\'?'/':path[i];
+    path[n-2]='/';path[n-1]='x';path[n]=0;
+    rc=pnnest_launcher_capture31(r,PNNEST_BOOT_CONTEXT_BYTES,path,0x102dc6b0u);
+    if(rc||!same(r,&mount))return -6102;
+    char checked[128];
+    if(!pn_instance_path(checked,r->launcher_queue,*flag))return -6101;
+    for(unsigned i=0;i<stem+sizeof(".pnsc.tns");i++)
+        if(pn_ascii_fold((uint8_t)checked[base+i])!=pn_ascii_fold((uint8_t)name[i]))return -6101;
+    return 0;
+}
 #endif

@@ -13,4 +13,10 @@ int cm_raw_read(uint32_t page, uint8_t out[PAGE_BYTES]);
 int cx_raw_check(void);
 int cx_raw_read(uint32_t page, uint8_t out[PAGE_BYTES]);
 
+/* Capture exposes a post-transfer status warning without losing physical data.
+ * 0 clean, +1 repeated bytes match, +2 differing bytes (last sample returned).
+ * Negative means no usable sample. Scratch must be a separate aligned page. */
+int cm_raw_capture(uint32_t page, uint8_t out[PAGE_BYTES], uint8_t scratch[PAGE_BYTES]);
+int cx_raw_capture(uint32_t page, uint8_t out[PAGE_BYTES], uint8_t scratch[PAGE_BYTES]);
+
 #endif

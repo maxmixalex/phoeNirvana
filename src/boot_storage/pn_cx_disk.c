@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_cx_disk.h"
+#include "pn_instance.h"
 
 static uint32_t word(const uint8_t* p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -7,7 +8,7 @@ static uint32_t word(const uint8_t* p) {
 static int dot(const char* p, unsigned n) {
     return n == 0 || (p[0] == '.' && (n == 1 || (n == 2 && p[1] == '.')));
 }
-static int beside(char out[128], const char* launcher) {
+static int beside(char out[128], const char* launcher, const char* name) {
     if (launcher[0] != 'A' || launcher[1] != ':' || launcher[2] != '\\')
         return 0;
     unsigned dir = 3, i = 3;
@@ -20,20 +21,23 @@ static int beside(char out[128], const char* launcher) {
             dir = i + 1;
         }
     }
-    static const char name[] = "disk.pnsc.tns";
-    if (i == 256 || dot(launcher + dir, i - dir) || dir + sizeof(name) > 128)
+    unsigned stem = name ? pn_disk_stem(name) : 0;
+    if (!stem)
+        return 0;
+    unsigned size = stem + sizeof(".pnsc.tns");
+    if (i == 256 || dot(launcher + dir, i - dir) || dir + size > 128)
         return 0;
     for (i = 0; i < dir; i++)
         out[i] = launcher[i];
-    for (i = 0; i < sizeof(name); i++)
+    for (i = 0; i < size; i++)
         out[dir + i] = name[i];
-    for (i = dir + sizeof(name); i < 128; i++)
+    for (i = dir + size; i < 128; i++)
         out[i] = 0;
     return 1;
 }
 
-int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
-                    const uint8_t selected[32], const char* launcher) {
+int pn_cx_bind_named_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
+                          const uint8_t selected[32], const char* launcher, const char* name) {
     if (!pages || !layout || !selected || !launcher || bytes != layout->bytes || bytes < 152)
         return -1;
     uint32_t at = layout->identity, path = layout->path;
@@ -52,7 +56,7 @@ int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* 
         word(selected + 20) != 22528 + 2048 * n || word(selected + 24) != 1 || word(selected + 28))
         return -2;
     char dest[128];
-    if (!beside(dest, launcher))
+    if (!beside(dest, launcher, name))
         return -3;
     for (unsigned i = 0; i < 16; i++)
         pages[at + i] = selected[i];
@@ -63,4 +67,9 @@ int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* 
     for (unsigned i = 0; i < sizeof(dest); i++)
         pages[path + i] = (uint8_t)dest[i];
     return 0;
+}
+
+int pn_cx_bind_disk(uint8_t* pages, uint32_t bytes, const struct pn_cx_binding* layout,
+                    const uint8_t selected[32], const char* launcher) {
+    return pn_cx_bind_named_disk(pages, bytes, layout, selected, launcher, "disk.pnsc.tns");
 }

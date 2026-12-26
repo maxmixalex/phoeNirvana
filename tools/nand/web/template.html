@@ -247,10 +247,14 @@
       <progress id="progress" value="0" max="65536" aria-label="已接收页数"></progress>
       <div id="status" role="status">正在打开本地缓存…</div>
       <p id="speed"></p>
+      <div id="warnings" style="color:#a2331d" role="status" hidden></div>
       <div class="toolbar">
         <button class="primary" id="start" disabled>连接计算器</button>
         <button id="pause" hidden>暂停</button>
         <button id="save" hidden>保存 RAW</button>
+        <button id="issues" hidden>下载异常页 JSON</button>
+        <button id="import" hidden>导入部分备份</button>
+        <input type="file" accept=".raw" id="partial" hidden />
         <button class="text" id="clear" hidden>清除缓存</button>
       </div>
     </section>
@@ -274,6 +278,8 @@
         如果某一页反复报错，先保存部分数据并记下页号与返回码。部分文件以后缀 .partial.raw
         标明。读取期间原厂系统仍可能更新文件，续传的结果不保证是同一时刻的快照。
       </p>
+      <p>有缓存时直接点“连接并继续”。若换了浏览器，先点“导入部分备份”，选原来的 .partial.raw，再连接原机。导入不会覆盖已有进度。</p>
+      <p>如出现异常页，请同时保存 .suspect.raw 和异常页 JSON。异常页的内容可能有误，文件只用于排查。</p>
       <p>RAW 可能含私人文档和设备标识。保存后请妥善保管并清除本页缓存。此工具不提供刷写或还原功能。</p>
     </details>
   </main>

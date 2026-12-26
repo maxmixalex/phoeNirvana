@@ -12,9 +12,11 @@
 #ifdef PN_CM
 #define check_reader cm_raw_check
 #define read_page cm_raw_read
+#define capture_page cm_raw_capture
 #else
 #define check_reader cx_raw_check
 #define read_page cx_raw_read
+#define capture_page cx_raw_capture
 #endif
 
 static void put16(uint8_t* p, uint32_t n) {
@@ -128,10 +130,13 @@ static int stream(handle ch, uint32_t os_word, uint8_t* pages) {
         return fail(ch, start, -7);
     for (uint32_t page = start; page < start + count; page++) {
         uint8_t* data = pages + (page & 1u) * PAGE_BYTES;
+        /* Both identity pages have already left the sender by page 2.
+         * Reuse the other slot only on a physical STATUS error. */
+        int quality = 0;
         if (page >= 2) {
-            rc = read_page(page, data);
-            if (rc)
-                return fail(ch, page, rc);
+            quality = capture_page(page, data, pages + ((page & 1u) ^ 1u) * PAGE_BYTES);
+            if (quality < 0 || quality > 2)
+                return fail(ch, page, quality);
         }
         for (uint32_t off = 0; off < PAGE_BYTES;) {
             uint32_t n = PAGE_BYTES - off;
@@ -148,7 +153,9 @@ static int stream(handle ch, uint32_t os_word, uint8_t* pages) {
             off += n;
         }
         uint32_t crc = crc_add(0, data, PAGE_BYTES);
-        tag(p, "ENDP");
+        /* The CRC covers the actual controller bytes, including spare.
+         * W30 receivers must stop instead of silently dropping warnings. */
+        tag(p, quality == 1 ? "END1" : quality == 2 ? "END2" : "ENDP");
         put32(p + 4, page);
         put32(p + 8, crc);
         if (nn_send(ch, p, 12) < 0 || !receive(ch, p, 12))

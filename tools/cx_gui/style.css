@@ -1,0 +1,88 @@
+:root {
+    --ink:#172335; --blue:#214eb3; --edge:#d6dde7; --muted:#58677e; --pale:#f1f5ff;
+    font:14px/1.55 "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    color:var(--ink); background:#eff2f6;
+}
+* {box-sizing:border-box}
+body {margin:0; display:grid; justify-items:center; align-items:safe center; min-height:100vh; padding:36px 16px}
+[hidden], .symbols {display:none !important}
+main {width:min(100%,620px); min-width:0}
+svg {display:block; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none}
+button,input {font:inherit; color:inherit; border:none; background:none; min-width:0}
+button {padding:0; display:flex; justify-content:center; align-items:center; gap:8px; font-weight:600; cursor:pointer}
+button:disabled {cursor:default}
+button:focus-visible,summary:focus-visible {outline:3px solid #91b1ff; outline-offset:2px}
+header {display:flex; align-items:center; margin:0 1px 18px}
+.logo {width:153px; height:24px; overflow:hidden; flex:none}
+.logo img {width:226px; display:block; margin:-62px 0 0 -37px}
+h1 {font-size:16px; line-height:1.22; letter-spacing:.02em; margin:1px 0 0 16px; border-left:1px solid #bac3d0; padding-left:16px; font-weight:600}
+.local {margin-left:auto; display:flex; gap:5px; align-items:center; color:var(--muted); font-size:12px}
+.local svg {width:14px; height:14px}
+section {background:white; border:1px solid #ced7e3; border-radius:12px; overflow:hidden; box-shadow:0 12px 32px -18px #18355942,0 2px 5px #18355907}
+nav {display:grid; grid-template-columns:repeat(3,1fr); border-bottom:1px solid var(--edge); padding:0 12px; gap:10px}
+nav button {height:58px; color:var(--muted); margin-bottom:-1px; border-bottom:3px solid transparent; padding-top:3px}
+nav button:hover,nav [aria-pressed=true] {color:var(--blue)}
+nav [aria-pressed=true] {border-color:var(--blue)}
+nav button:focus-visible {outline-offset:-4px}
+.body {padding:24px 28px 26px}
+#pick {width:100%; justify-content:flex-start; gap:14px; padding:18px; min-height:94px; border-radius:8px; border:1px dashed #a3b3cb; background:#f8faff; text-align:left}
+#pick:hover,.drag #pick {border-color:var(--blue); background:var(--pale)}
+.drive {width:35px; height:35px; color:var(--blue); stroke-width:1.6}
+.source {min-width:0}
+#source {display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:600; font-size:15px}
+#hint {display:block; font-size:12px; font-weight:400; color:var(--muted); margin-top:4px; overflow-wrap:anywhere}
+.browse {flex:none; background:white; border:1px solid #c6d0e1; padding:7px 14px; border-radius:6px; margin-left:auto; font-size:13px; color:#29405f; box-shadow:0 1px 2px #1a26360b}
+#pick:hover .browse {color:var(--blue); border-color:#94b2ee}
+#slim {display:flex; align-items:center; justify-content:space-between; margin-top:17px; gap:12px; padding:0 1px 15px; border-bottom:1px solid var(--edge)}
+#slim strong {font-size:13px}
+#slim p {margin-top:4px; font-size:12px}
+#compact {flex:none; color:var(--blue); padding:8px 10px; font-size:13px; border:1px solid #b9c9e5; border-radius:6px}
+#compact:hover {background:var(--pale)}
+#settings {margin-top:21px}
+label,legend {display:block; font-size:13px; font-weight:600; margin-bottom:8px; padding:0}
+.field {display:flex; border-radius:6px; align-items:center; border:1px solid #c6d0df; overflow:hidden; font:15px Consolas, Menlo, monospace}
+.field:focus-within {border-color:var(--blue); box-shadow:0 0 0 2px #214eb31c}
+#name {flex:1; height:40px; outline:none; padding:0 12px; text-transform:lowercase}
+.field span {color:var(--muted); border-left:1px solid var(--edge); background:#f7f9fc; padding:0 13px; line-height:40px; font-size:14px}
+fieldset {border:none; min-width:0; margin:18px 0 0; padding:0}
+#sizes {display:grid; grid-template-columns:repeat(5,1fr); gap:8px}
+#sizes button {height:41px; font:600 14px "Segoe UI",sans-serif; border:1px solid #c6d0df; color:#334861; border-radius:6px; gap:4px}
+#sizes button small {font-size:12px; font-weight:400}
+#sizes button:disabled {color:#9eaaba; border-color:#e1e6ef; background:#f9fafb}
+#sizes button[aria-pressed=true], #sizes button:enabled:hover {color:var(--blue); background:var(--pale); border-color:var(--blue)}
+#sizes button[aria-pressed=true] {box-shadow:inset 0 0 0 .5px var(--blue)}
+footer {display:flex; align-items:center; justify-content:space-between; border-top:1px solid #e3e8f0; padding:19px 28px; gap:18px; background:#fafbfd}
+p {margin:0; color:var(--muted); font-size:13px; overflow-wrap:anywhere}
+#save {flex:none; color:white; background:var(--blue); border-radius:6px; min-height:41px; padding:0 21px}
+#save:disabled {color:#687995; background:#e1e7f1}
+#save:enabled:hover {background:#153e98}
+#message {padding:10px 14px; margin-top:18px; color:#075c47; font-size:13px; border-radius:6px; background:#ecfaf4; overflow-wrap:anywhere}
+#message.error {color:#932d24; background:#fff0ee}
+#info:empty {display:none}
+#info {margin-top:18px}
+#info p {margin-top:5px}
+#info section {box-shadow:none}
+h2 {font-size:13px; margin:18px 0 6px}
+dl {margin:0}
+dl div {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; padding:9px 0; font-size:13px; align-items:center; border-bottom:1px solid #e6ebf2; overflow-wrap:anywhere}
+dt {font-family:Consolas,Menlo,monospace}
+dd {margin:0; color:var(--muted); text-align:right}
+details {margin:17px 2px 0; font-size:13px; color:var(--muted)}
+summary {cursor:pointer; width:fit-content}
+details p {margin-top:9px}
+@media (max-width:540px) {
+    body {padding:20px 10px; align-items:start}
+    .local,.drive {display:none}
+    .body,footer {padding:18px 15px}
+    nav {gap:2px; padding:0 4px}
+    nav button {font-size:13px; gap:5px; height:50px}
+    #pick {padding:12px; gap:8px}
+    #source {font-size:14px}
+    .browse {padding:6px 9px}
+    #sizes {gap:4px}
+    #sizes button {gap:2px; flex-direction:column; height:48px}
+    #sizes button small {font-size:11px}
+    footer {gap:12px}
+    #save {padding:0 14px}
+    h1 {font-size:15px; margin-left:10px; padding-left:10px}
+}

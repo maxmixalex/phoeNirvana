@@ -1,33 +1,32 @@
-# phoeNirvana W29
+# phoeNirvana W32 · CM-C CAS
 
-仅用于 CM-C CAS（32 MiB，原厂 3.1.0.392，Ndless r914），运行 6.4.0.74。本版待实机复测。
+适用原厂 3.1.0.392、已装 Ndless 的 CM-C CAS，运行 6.4.0.74 CAS。不要把这套启动文件传给一代 CX。
 
-## 从 W28 更新
+## 已经有盘
 
-1. 回到原厂，先把启动器旁的 `disk.pnsc.tns` 复制到电脑。这是你的文档盘。
-2. 用 WebTILP 把包里的 **launcher.tns 和 payload.pncz.tns 一起覆盖到原目录**。保留盘、ndless 和 nest。传完拔线，打开 launcher。
-3. 应该直接启动。如果看到 Create Disk，按 **[On]** 退出，检查上面三个文件是否在同一个目录。不要建新盘。
+回原厂，把原目录备份到电脑。用 WebTILP 在原目录更新 launcher.tns、payload.pncz.tns，保留 disk.pnsc.tns、nest 和 ndless。拔线后打开 launcher，旧盘会直接启动。如果它进了菜单，先选 Select disk 找原盘。找不到就按 [On] 退出，检查文件位置。
 
-旧盘还在根目录的用户，先用 W27 的 [EE] → Manage disk → Move beside launcher 移出来。W29 不会查找或删除根目录旧盘。
+想保留 W29 时，可把旧 payload 在电脑上另存为 w29.pncz.tns，传回同一目录。两版都运行 6.4.0.74 CAS。新盘建议选 W32，尤其是两块同容量盘都要用 Nest 时。
 
-## 首次安装
+## 第一次用
 
-在原厂“我的文档”中新建 phoeNirvana，只传入上面两个程序文件。拔线，打开 launcher。按 [1] 到 [5] 选 16、32、48、64 或 80 MiB，按 [Enter]。确认页默认 Cancel，按 [Tab] 切到 Create，再按 [Enter]。空间不足时选小一档。写盘期间不要复位。
+1. 在原厂“我的文档”新建 phoeNirvana，传入 launcher.tns 和 payload.pncz.tns，拔线后打开 launcher。
+2. 选 Create disk，输入盘名，例如 main，按 [Enter]。限 24 个英文字母、数字或短横线。选 payload.pncz.tns 和 16、32、48、64、80 MiB 中的一档。确认页按 [Tab] 选 Create，再按 [Enter]。
+3. 建好后会回到 Boot Menu。选 Start system 才启动。进入 6.4 后选择语言，试着保存并重新打开一份文档。回原厂按主页 [5] → [9] → [Enter]。
 
-建好后会停在 **Boot Menu**。按 **[Enter]** 启动，选 **Exit** 回原厂。下次打开 launcher 就会直接启动。
+## 切换和维护
 
-进入 6.4 后选择语言和字号。新建一份文档，保存并重开。主页 **[5] → [A]** 查看版本和盘容量，**[5] → [9] → [Enter]** 返回原厂。需要客体 Ndless 时，把 r2023 的 ndless_resources.tns 放进原厂的 phoeNirvana/ndless。保留原厂自己的 Ndless。不要向客体发送系统升级包。
+打开 launcher 时按住 [EE]，看到 Boot Menu 后松开。[Tab] 移动，[Enter] 确认，[Esc] 返回，[On] 退出。
 
-## 引导菜单和扩容
+- Select disk 切换盘。Select payload 更换配套系统文件。选 Start system 后记住这次选择。建盘后直接退出会沿用原来的默认盘。
+- boot.pnmi.tns 保存最近 8 组配对。移走它可以重选，不会删除文档。默认文件名 disk.pnsc.tns 与 payload.pncz.tns 仍可自动匹配。
+- Grow disk 扩容时须同时放得下新旧盘。原盘会留作 backup.pnsc.tns。回原厂后把它移到电脑。要回退，先移走新盘，再把备份改回原文件名。
+- 空间不足时，在电脑打开制盘工具 phoeNirvana.html，选“无损扩容”，传回新副本。已有盘也可选完整 payload 导出精简版，原名替换，省约 4 MiB。以后建盘需要完整版。
 
-打开 launcher 时按住 **[EE]**，看到 Boot Menu 后松手。[Tab] 切换，[Enter] 确认，[Esc] 返回上一级，在顶层停留。[On] 或 Exit 退出启动器，回到原厂。
+## Nest 和客体 Ndless
 
-选 Grow disk 扩容。新旧盘需要同时放得下。扩容成功后旧盘留作 `backup.pnsc.tns`，先移到电脑再做下一次扩容。想回退时先把新盘移到电脑，再把备份改名为 `disk.pnsc.tns`。扩容后的修改只在新盘里。
+以 launcher 所在文件夹为起点。旧盘 disk 用 nest/ 和 ndless/。名为 main 的盘用 pn-main/nest/ 和 pn-main/ndless/。欢迎页仍举旧盘为例。客体内仍用 phoeNirvana/nest。要加载客体 Ndless，将 r2023 的 ndless_resources.tns 放进该盘对应的原厂 ndless 文件夹。不要动原厂 Ndless。
 
-空间不够时，在电脑上把原盘副本命名为 old.tns，用 Python 3.10 以上运行 `python grow_disk.py old.tns 80`。把 80 改成目标容量。保留原盘副本，将生成的 disk.pnsc.tns 传回启动器旁。
+## 出错或卸载
 
-## 出错时
-
-- 提示 Battery monitor not ready，回原厂稍等再开。Charger busy 就先拔线。Battery low 就先充电。满电仍被拦时记下英文提示，别反复启动。
-- 意外重启或盘文件读不出，先留在原厂，保留所有盘文件和 phoe-DiskSetup。若卡死且已确认没有写盘或传输，可按背面 Reset 回原厂。无需恢复出厂设置。
-- 卸载时先备份要留的文档、盘和 nest 中的文件，再从原厂删除两个程序文件及不再需要的盘。不要在 6.4 运行时操作这些文件。
+传输、建盘、扩容和保存时不要复位。遇到无法读盘、意外重启或升级提示就留在原厂，保留现有盘和 phoe-DiskSetup。卡死且确定不在写入时可按背面 Reset。不要向 6.4 发送系统升级包。卸载前备份整个目录，确认文档已取回后，在原厂删除专用目录即可。

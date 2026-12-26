@@ -68,18 +68,56 @@ static int read_page(const struct binding* b, uint32_t page, uint8_t* data) {
         return -4;
     typedef int (*submit_fn)(void*, struct raw_request*);
     int rc = ((submit_fn)(uintptr_t)b->submit)(device, &request);
-    return rc || request.status ? -5 : 0;
+    if (rc)
+        return -8;
+    /* Both bound drivers copy main + spare before polling NAND STATUS bit 0.
+     * Only this specific result means the transfer finished with a warning. */
+    if (request.status == 0x80010001u)
+        return 1;
+    return request.status ? -9 : 0;
+}
+
+static int capture(const struct binding* b, uint32_t page, uint8_t* out, uint8_t* scratch) {
+    uintptr_t a = (uintptr_t)out, s = (uintptr_t)scratch;
+    if (!s || (s & 3u) || (a > s ? a - s : s - a) < PAGE_BYTES)
+        return -3;
+    int rc = read_page(b, page, out);
+    if (rc <= 0)
+        return rc;
+    /* Only retry pages that reported a post-copy warning. Reissue the same
+     * physical request with the same page number. Do not remap bad blocks,
+     * regenerate spare bytes or guess the contents of a failed submission. */
+    for (unsigned i = 0; i < PAGE_BYTES; ++i)
+        scratch[i] = (uint8_t)~out[i];
+    rc = read_page(b, page, scratch);
+    if (rc < 0)
+        return rc;
+    for (unsigned i = 0; i < PAGE_BYTES; ++i) {
+        if (out[i] != scratch[i]) {
+            rc = read_page(b, page, out);
+            return rc < 0 ? rc : 2;
+        }
+    }
+    return 1;
 }
 
 int cm_raw_check(void) {
     return check(&cm31);
 }
 int cm_raw_read(uint32_t page, uint8_t out[PAGE_BYTES]) {
-    return read_page(&cm31, page, out);
+    int rc = read_page(&cm31, page, out);
+    return rc > 0 ? -5 : rc;
+}
+int cm_raw_capture(uint32_t page, uint8_t out[PAGE_BYTES], uint8_t scratch[PAGE_BYTES]) {
+    return capture(&cm31, page, out, scratch);
 }
 int cx_raw_check(void) {
     return check(&cx450);
 }
 int cx_raw_read(uint32_t page, uint8_t out[PAGE_BYTES]) {
-    return read_page(&cx450, page, out);
+    int rc = read_page(&cx450, page, out);
+    return rc > 0 ? -5 : rc;
+}
+int cx_raw_capture(uint32_t page, uint8_t out[PAGE_BYTES], uint8_t scratch[PAGE_BYTES]) {
+    return capture(&cx450, page, out, scratch);
 }

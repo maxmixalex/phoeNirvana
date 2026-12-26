@@ -17,7 +17,14 @@ static int enqueue(struct pnnm_work*w,const char*parent,const char*name,uint32_t
 static int private_match(const struct pnnm_work*w,const char*name){static const char hex[]="0123456789abcdef";
  static const char start[]=".phoeNirvanaNest-";uint32_t n=sizeof(start)-1;
  if(!prefix(name,start)||length(name)!=n+35)return 0;
- for(uint32_t i=0;i<16;i++)if(lower((uint8_t)name[n+2*i])!=hex[w->uuid[i]>>4]||
+ /* Named disks share a template UUID. Host custody uses a queue-specific
+  * prefix and retains the family and capacity. Check all same-size pending
+  * transfers before a grow changes the capacity. */
+ for(uint32_t i=0;i<28;i++){
+    uint8_t c=lower((uint8_t)name[n+i]);
+    if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 0;
+ }
+ for(uint32_t i=14;i<16;i++)if(lower((uint8_t)name[n+2*i])!=hex[w->uuid[i]>>4]||
     lower((uint8_t)name[n+2*i+1])!=hex[w->uuid[i]&15])return 0;
  return name[n+32]=='-'&&(name[n+33]=='1'||name[n+33]=='2')&&name[n+34]>='0'&&name[n+34]<='2';
 }

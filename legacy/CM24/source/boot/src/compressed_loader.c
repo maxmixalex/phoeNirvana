@@ -76,6 +76,10 @@ extern int pn_control_irqs(int);
 extern void pn_show_dialog(int, const void *, const void *, const char **);
 extern const uint8_t pn_sram_blob[] __attribute__((visibility("hidden")));
 extern const uint8_t pn_sram_blob_end[] __attribute__((visibility("hidden")));
+#ifdef PN_OTHER_BASE
+extern const uint8_t pn_other_blob[] __attribute__((visibility("hidden")));
+extern const uint8_t pn_other_blob_end[] __attribute__((visibility("hidden")));
+#endif
 extern const uint8_t _start[] __attribute__((visibility("hidden")));
 extern const uint8_t __image_end[] __attribute__((visibility("hidden")));
 
@@ -518,7 +522,7 @@ static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *
             return -1;
         }
     }
-    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui->can_back);
+    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui->can_back,ui->edit_name);
 }
 /* Touchpad matrix row 2, column 8 (EE). Poll only while the host owns input. */
 static int boot_key(const volatile uint16_t *row){
@@ -609,19 +613,14 @@ int pn_main(int argc, char **argv) {
     if(!sibling(path,argv[0],"payload.pncz.tns")) {error="Invalid launcher path.";goto out;}
     animation.scratch=(uint32_t)scratch;
     struct pn_disk_progress ui={.draw=setup_frame,.menu=setup_menu,.owner=&animation,.ops=&animation_ops};
-    int slot=pn_disk_select(path,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
-    if(slot<0){setup_close(&animation);pn_free(scratch);return 0;}
-    uint8_t token=slot+1;
-    scratch[8192+PN_DISK_SLOT]=token;
-    scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
     const volatile uint16_t *keys=journal_mmio_mapping(0x900e0000u,ram)?
         (const volatile uint16_t *)0x900e0014u:0;
-    int choice=0;
-    if(ui.created || boot_key(keys)){
-        choice=pn_boot_menu(slot,&ui);
-        if(choice!=1)goto menu_done;
-        keys=0;
-    }
+    ui.force_menu=boot_key(keys);
+    struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);
+select_instance:;
+    int slot=pn_disk_select(path,scratch,roots,&ui);
+    if(slot<0){setup_close(&animation);pn_free(scratch);return 0;}
+    if(ui.force_menu)keys=0;
     const uint8_t *volume=pn_disk_id[slot];
     uint32_t volume_bytes=rd32(volume+20);
 #else
@@ -654,10 +653,26 @@ int pn_main(int argc, char **argv) {
     }
     journal_started = 1; journal_error = 1;
     pn_stage_note(PN_STAGE_FILE_HEADER, 0, 0);
+#ifdef PN_DISK_FAMILY
+    f = pn_fopen(ui.payload, "rb");
+    if (!f) {error="Cannot open selected payload. Hold [EE] to select another.";goto out;}
+#else
     if (!sibling(path, argv[0], "payload.pncz.tns")) { error = "Launcher path is invalid."; goto out; }
     f = pn_fopen(path, "rb"); if (!f) goto out;
-    if (pn_fread(header, 1, 128, f) != 128 || !same(header, pn_expected_header, 128)) {
-        error = "The compressed image is not the exact image paired with this launcher."; goto out;
+#endif
+    const uint8_t *stage=pn_sram_blob;
+    uint32_t stage_bytes=(uint32_t)(pn_sram_blob_end-pn_sram_blob);
+    if (pn_fread(header, 1, 128, f) != 128) {error="Incomplete image header.";goto out;}
+    if (!same(header, pn_expected_header, 128)) {
+#ifdef PN_OTHER_BASE
+        /* Keep the exact decoder and resident layout paired with each
+         * supported image. Copy only the selected decoder into SRAM. */
+        if(same(header,pn_other_header,128)){
+            stage=pn_other_blob;
+            stage_bytes=(uint32_t)(pn_other_blob_end-pn_other_blob);
+        }else
+#endif
+        {error="Incompatible payload. Hold [EE] to choose another.";goto out;}
     }
     uint32_t bytes = rd32(header + 12) + 128;
     if (bytes >= 0x700000 || bytes < 146) { error = "Compressed image size is invalid."; goto out; }
@@ -699,12 +714,14 @@ int pn_main(int argc, char **argv) {
     for (uint32_t done=128;;) {
 #ifdef PN_DISK_FAMILY
         if(boot_key(keys)){
-            choice=pn_boot_menu(slot,&ui);
-            if(choice!=1)goto menu_done;
-            /* Resume the same file and CRC, even when EE is still held. */
-            keys=0;
-            setup_resume(&animation);
-            ANIMATION(PNLA_PAYLOAD_READ,done,bytes);
+            /* Release the old stream before browsing or creating another
+             * volume. A new selection restarts both input and CRC. */
+            int closed=pn_fclose(f);f=0;
+            if(closed){error="Image file close failed.";goto out;}
+            animation.payload=0;animation.payload_bytes=0;
+            pn_free(payload);payload=0;
+            ui.force_menu=1;keys=0;
+            goto select_instance;
         }
 #endif
         if(done==bytes)break;
@@ -725,7 +742,7 @@ int pn_main(int argc, char **argv) {
     if (pn_fread(&extra, 1, 1, f) != 0) {
 #ifdef PN_DISK_FAMILY
         /* Installed W22 has no trailer. W23 skips the entire setup dictionary. */
-        if(!pn_disk_tail(f))
+        if(!pn_disk_tail(f,bytes))
 #endif
         {error="Unexpected payload length.";goto out;}
     }
@@ -763,7 +780,16 @@ int pn_main(int argc, char **argv) {
      * payload/resource validation, ensure the one queue beside this launcher
      * is inside the actual Documents root. Existing directories are read-only
      * checks; type/I/O failures stop before any handoff or guest execution. */
+#ifdef PN_DISK_FAMILY
+    unsigned named=0;
+    int nest_setup=pnnest_instance31(roots,ui.disk_name,&named);
+    if(!nest_setup)nest_setup=pnnest_setup_capacity31(roots);
+    uint8_t token=(uint8_t)((slot+1)|named);
+    scratch[8192+PN_DISK_SLOT]=token;
+    scratch[8192+PN_DISK_SLOT+1]=(uint8_t)~token;
+#else
     int nest_setup=pnnest_setup_capacity31((const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET));
+#endif
     if(nest_setup) {
         journal_detail=(uint32_t)nest_setup;
         error=nest_setup==-6107?"There is not enough space to prepare the Nest folder.":
@@ -775,7 +801,6 @@ int pn_main(int argc, char **argv) {
     journal_error = 5;
     pn_stage_note(PN_STAGE_MEMORY_GUARDS, (uint32_t)payload, bytes);
     ANIMATION(PNLA_MEMORY,0,0);
-    uint32_t stage_bytes = (uint32_t)(pn_sram_blob_end - pn_sram_blob);
     if (!stage_bytes || (stage_bytes & 3u) || stage_bytes > PN_SRAM_STATIC_LIMIT - PN_SRAM_STAGE) {
         journal_detail = PN_MEMORY_STAGE_SIZE; journal_observed = stage_bytes;
     } else if (!pn_transition_memory_safe((uint32_t)_start,
@@ -800,6 +825,10 @@ int pn_main(int argc, char **argv) {
     if (journal_detail) {
         error = "Memory mappings are not suitable for a safe RAM handoff."; goto out;
     }
+#ifdef PN_DISK_FAMILY
+    /* A full volume can still boot. Preferences are advisory. */
+    (void)pn_disk_remember(&ui);
+#endif
     uint32_t adc_active = host->adc_active ? *(volatile uint32_t *)host->adc_active : 0;
     if (adc_active) {
         journal_detail = PN_MEMORY_ADC_ACTIVE;
@@ -813,7 +842,7 @@ int pn_main(int argc, char **argv) {
         error = "The original display configuration is not safely preservable."; goto out;
     }
     struct pn_compressed_handoff handoff = {(uint32_t)payload, bytes,
-        (uint32_t)pn_sram_blob, stage_bytes, host->model, (uint32_t)(scratch + 8192)};
+        (uint32_t)stage, stage_bytes, host->model, (uint32_t)(scratch + 8192)};
     struct pn_quiesce_diagnostic *diagnostic =
         (struct pn_quiesce_diagnostic *)(scratch + PN_DIAGNOSTIC_OFFSET);
     journal_error = 0;
@@ -828,17 +857,7 @@ int pn_main(int argc, char **argv) {
      * inside error_message's 159-character body limit; no new heap allocation. */
     format_device_error(path, 160, result, diagnostic);
     error = path;
-#ifdef PN_DISK_FAMILY
-    goto out;
-menu_done:
-    if(f)pn_fclose(f);
-    if(payload)pn_free(payload);
-    animation.payload=0;animation.payload_bytes=0;
-    if(choice==2)pn_disk_manage(slot,scratch,(const struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET),&ui);
-    setup_close(&animation);
-    pn_free(scratch);
-    return 0;
-#endif
+
 out:
 #ifdef PN_LAUNCH_ANIMATION
     pnla_failure(&animation.state,PN_STAGE_ERROR_HOST_FILE+journal_error);

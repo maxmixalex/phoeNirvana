@@ -3,6 +3,7 @@
  * Menu layout is independent of the later guest boot animation.
  */
 #include "disk_ui.h"
+#include "disk_setup.h"
 #include "pn_launcher_animation.h"
 #include "pn_boot_logo.h"
 #include "disk_font.private.h"
@@ -85,6 +86,7 @@ static const uint8_t terminal[95][11] = {
     ['Z' - 32] = {31, 1, 2, 2, 4, 8, 8, 16, 31},
     ['[' - 32] = {7, 4, 4, 4, 4, 4, 4, 4, 4, 7},
     [']' - 32] = {28, 4, 4, 4, 4, 4, 4, 4, 4, 28},
+    ['_' - 32] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31},
     ['a' - 32] = {0, 0, 14, 1, 1, 15, 17, 17, 15},
     ['b' - 32] = {16, 16, 22, 25, 17, 17, 17, 17, 30},
     ['c' - 32] = {0, 0, 14, 17, 16, 16, 16, 17, 14},
@@ -216,7 +218,17 @@ static void panel(Screen* s, const char* title, const char* detail) {
     unsigned width = extent(title, BOLD) + 22;
     rect(s, (320 - width) / 2, 61, width, 14, PAPER);
     center(s, title, 62, INK, BOLD);
-    if (extent(detail, CELL) <= 245)
+    unsigned split = 0;
+    while (detail[split] && detail[split] != '\n')
+        split++;
+    if (detail[split] && split <= 35) {
+        char title_line[36];
+        for (unsigned i = 0; i < split; i++)
+            title_line[i] = detail[i];
+        title_line[split] = 0;
+        center(s, title_line, 78, INK, CELL);
+        center(s, detail + split + 1, 91, INK, CELL);
+    } else if (extent(detail, CELL) <= 245)
         center(s, detail, 81, INK, CELL);
     else {
         char first[36];
@@ -255,14 +267,15 @@ static void draw(Screen* s, const char* const* items, unsigned count, unsigned s
         if (w > longest)
             longest = w;
     }
-    unsigned x = longest < 164 ? 144 - longest / 2 : 62;
+    unsigned x = longest < 164 ? 144 - longest / 2 : 58;
+    unsigned step = count == 6 ? 14 : 16;
     for (unsigned i = 0; i < count; ++i) {
-        unsigned y = 101 + (5 - count) * 8 + 17 * i;
+        unsigned y = 105 + (84 - count * step) / 2 + step * i;
         char num[4] = {'[', '1' + i, ']', 0};
         int active = i == selected;
-        rect(s, 46, y, 228, 17, active ? BLUE : PAPER);
-        text(s, num, x, y + 4, active ? GOLD : BLUE, CELL);
-        text(s, items[i], x + 32, y + 4, active ? WHITE : INK, CELL);
+        rect(s, 46, y, 228, step, active ? BLUE : PAPER);
+        text(s, num, x, y + 2, active ? GOLD : BLUE, CELL);
+        text(s, items[i], x + 32, y + 2, active ? WHITE : INK, CELL);
     }
 }
 static void decimal(char* str, unsigned n) {
@@ -302,7 +315,7 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     ops->prepare(a->owner);
     if (old != phase) {
         panel(s, growing ? "Expanding Disk" : "Creating Disk",
-              phase == 1 ? "Writing disk.pnsc.tns" : "Checking disk.pnsc.tns");
+              phase == 1 ? "Writing the new disk" : "Checking the new disk");
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
         frame(s, 58, 116, 204, 18);
     }
@@ -337,12 +350,84 @@ static unsigned key(const volatile uint16_t* k) {
         return 4;
     if (k[5] & 64)
         return 5;
+    if (k[2] & 8)
+        return 11;
     return 0;
 }
+/* Touchpad-model matrix, relative to keypad row 0. Ignore modifiers and
+ * unmapped keys, and wait for release to avoid a held key entering twice. */
+static unsigned name_key(const volatile uint16_t* keys) {
+    static const char rows[7][9] = {"     zy0", "xwv3uts1", "rqp6onm4", "lkj9ihg7",
+                                    "fed cba ", "  -   5 ", "    2 8 "};
+    unsigned k = key(keys);
+    if (k == 10 || k == 8 || k == 7)
+        return k;
+    if (keys[5] & 512)
+        return 127;
+    for (unsigned row = 0; row < 7; row++) {
+        unsigned bits = keys[row];
+        for (unsigned col = 0; col < 8; col++)
+            if ((bits & (1u << col)) && rows[row][col] != ' ')
+                return rows[row][col];
+    }
+    return 0;
+}
+static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
+                const char* detail, char* stem) {
+    Screen* s = &a->render;
+    const struct pnla_ops* ops = a->ops;
+    unsigned n = 0;
+    while (n < PN_DISK_STEM && stem[n])
+        n++;
+    int first = 1;
+    for (;;) {
+        unsigned mask = ops->lock(a->owner);
+        ops->prepare(a->owner);
+        if (first) {
+            panel(s, title, detail);
+            frame(s, 55, 111, 210, 27);
+            center(s, ".pnsc.tns is added automatically", 153, INK, CELL);
+            legend(s, 7, "[Del]", "Erase");
+            legend(s, 86, "[Enter]", "Next");
+            legend(s, 176, "[Esc]", "Back");
+            legend(s, 251, "[On]", "Exit");
+        }
+        rect(s, 56, 112, 208, 25, WHITE);
+        unsigned x = text(s, stem, 65, 119, INK, CELL);
+        rect(s, x, 118, 2, 13, BLUE);
+        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 112, first ? 240 : 25);
+        ops->unlock(a->owner, mask);
+        first = 0;
+        while (name_key(keys)) {
+        }
+        unsigned k;
+        do {
+            k = name_key(keys);
+        } while (!k);
+        while (name_key(keys)) {
+        }
+        if (k == 10)
+            return -1;
+        if (k == 8)
+            return 0;
+        if (k == 7 && n)
+            return 1;
+        if (k == 127) {
+            if (n)
+                stem[--n] = 0;
+        } else if (k >= 32 && n < PN_DISK_STEM) {
+            stem[n++] = k;
+            stem[n] = 0;
+        }
+    }
+}
 int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
-                 const char* detail, const char* const* items, unsigned count, int can_back) {
-    if (!a || !a->render.active || !keys || !count || count > 5)
+                 const char* detail, const char* const* items, unsigned count, int can_back,
+                 char* edit_name) {
+    if (!a || !a->render.active || !keys || count > 6)
         return -1;
+    if (!count)
+        return edit_name ? edit(a, keys, title, detail, edit_name) : -1;
     const struct pnla_ops* ops = a->ops;
     unsigned cursor = 0;
     int first = 1;
@@ -369,7 +454,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
                 legend(s, 125, "[Enter]", "OK");
         }
         draw(s, items, count, cursor);
-        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 101, first ? 240 : 85);
+        ops->publish(a->owner, s->pixels, s->stride, first ? 0 : 105, first ? 240 : 84);
         first = 0;
         ops->unlock(a->owner, mask);
         while (key(keys)) {
@@ -390,6 +475,8 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
             cursor = cursor + 1 < count ? cursor + 1 : 0;
         else if (k == 9)
             cursor = cursor ? cursor - 1 : count - 1;
+        else if (k == 11 && count == 6)
+            cursor = 5;
         else if (k <= count)
             cursor = k - 1;
     }

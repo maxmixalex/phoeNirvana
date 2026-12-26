@@ -5,6 +5,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from si34_launcher_handoff.disk_family import pack
@@ -20,7 +21,11 @@ class DiskFamily(unittest.TestCase):
             docs.mkdir()
             disk = docs / "disk.pnsc.tns"
             header = root / "expected_image.h"
-            header.write_text("static const unsigned char pn_expected_header[128]={0};\n")
+            header.write_text(
+                "static const unsigned char pn_expected_header[128]={0};\n"
+                "#define PN_OTHER_BASE 768u\n"
+                "static const unsigned char pn_other_header[128]={1};\n"
+            )
             base = root / "base"
             base.write_bytes(bytes(512))
             specs = []
@@ -75,6 +80,9 @@ class DiskFamily(unittest.TestCase):
                     "-Isrc/launcher_v2",
                     "tests/model/si34_disk_setup_shim.c",
                     "src/launcher_v2/disk_setup.c",
+                    "src/launcher_v2/disk_grow.c",
+                    "src/nest/pn_nest_maintenance.c",
+                    "legacy/CM24/source/boot/compressed/crc32.c",
                     f"{sdk}/Sha256.c",
                     "-o",
                     exe,
@@ -82,6 +90,9 @@ class DiskFamily(unittest.TestCase):
                 cwd=ROOT,
                 check=True,
             )
+
+            prefs = docs / "boot.pnmi.tns"
+            payload = payload.rename(docs / payload.name)
 
             def play(buttons: str, fault: str = "ok") -> int:
                 return int(subprocess.check_output([exe, root, fault, buttons]))
@@ -91,19 +102,16 @@ class DiskFamily(unittest.TestCase):
             self.assertEqual(play(""), -1)
             self.assertEqual(backup.read_bytes(), b"saved")
             backup.unlink()
-            self.assertEqual(play("9"), -1)
-            self.assertEqual(play("29"), -1)
-            self.assertEqual(play("009"), -1)
-            self.assertEqual(play("02"), -1)
-            self.assertEqual(play("1002"), -1)
-            self.assertEqual(play("2102"), -1)
-            self.assertEqual(play("5102"), -1)
-            self.assertEqual(play("22", "full"), -1)
+            for keys in ("9", "29", "2003", "2disk;9", "2disk;19", "2disk;110009"):
+                self.assertEqual(play(keys), -1)
+            self.assertEqual(play("2disk;1229", "full"), -1)
             self.assertFalse(disk.exists())
-            # Exit, start, On, Back followed by start, Exit (no Grow at 80 MiB).
-            for i, buttons in enumerate(("123", "221", "329", "4201", "522")):
-                self.assertEqual(play(buttons), i if i in (1, 3) else -1)
-                self.assertEqual(play(""), i)
+            # Every size returns to the root. Creation alone never starts an OS.
+            for i in range(5):
+                self.assertEqual(play(f"2disk;1{i + 1}29"), -1)
+                self.assertEqual(play(""), -1)
+                self.assertEqual(play("111"), i)
+                self.assertEqual(play("", "no-scan"), i)
                 with disk.open("rb") as stream:
                     self.assertEqual(
                         hashlib.file_digest(stream, "sha256").hexdigest(),
@@ -116,16 +124,62 @@ class DiskFamily(unittest.TestCase):
                 with disk.open("rb") as stream:
                     stream.seek(4096)
                     self.assertEqual(stream.read(4), b"edit")
-                legacy = root / "phoe-os.pnsc"
-                legacy.write_bytes(disk.read_bytes()[:24])
-                self.assertEqual(play(""), i)
+                prefs.unlink()
+                # Existing unconfigured legacy pairs are bootable without a scan or write.
+                self.assertEqual(play("", "no-scan"), i)
+                self.assertFalse(prefs.exists())
                 disk.unlink()
-                self.assertEqual(play("9"), -1)
-                self.assertTrue(legacy.exists())
-                legacy.unlink()
+
+            other = docs / "other.pncz.tns"
+            # An alternate runtime can place its shared disk dictionary at a
+            # different offset. A renamed copy would miss bugs in this path.
+            other.write_bytes(b"\x01" + bytes(767) + payload.read_bytes()[512:])
+            self.assertEqual(play("2alpha;[payload]121"), 0)
+            first = prefs.read_bytes()
+            self.assertEqual(len(first), 1392)
+            for pos in (0, 696):
+                self.assertEqual(first[pos : pos + 8], b"PNMI0001")
+                self.assertEqual(
+                    zlib.crc32(first[pos : pos + 692]),
+                    int.from_bytes(first[pos + 692 : pos + 696], "little"),
+                )
+            # Same size, independent images and payloads, sticky default only on Start.
+            self.assertEqual(play("3bravo;[other]129"), -1)
+            self.assertEqual(play("2[bravo]1", "rejected"), 0)
+
+            def chosen(disk_name: str, image: str, keys: str = "") -> None:
+                out = subprocess.run(
+                    [exe, root, "show", keys], capture_output=True, check=True, text=True
+                )
+                self.assertEqual(out.stdout, "0\n")
+                self.assertEqual(
+                    out.stderr,
+                    f"/documents/{disk_name}.pnsc.tns /documents/{image}.pncz.tns\n",
+                )
+
+            chosen("alpha", "payload")
+            chosen("bravo", "other", "2[bravo]1")
+            saved = prefs.read_bytes()
+            chosen("bravo", "other")
+            self.assertEqual(saved, prefs.read_bytes())
+            chosen("alpha", "payload", "2[alpha]1")
+            chosen("alpha", "other", "4[other]1")
+            chosen("alpha", "other")
+            # A torn last record must recover the previous valid snapshot.
+            prefs.write_bytes(saved[:800])
+            chosen("alpha", "payload")
+            self.assertEqual(play("3alpha;09"), -1)
+            self.assertEqual(play("3backup;09"), -1)
+            other.unlink()
+            # An absent payload must never cause an unrequested fallback.
+            self.assertEqual(play("2[bravo]009"), -1)
+            chosen("alpha", "payload")
+            for stem in ("alpha", "bravo"):
+                (docs / f"{stem}.pnsc.tns").unlink()
+            prefs.unlink()
             with payload.open("r+b") as stream:
                 stream.seek(512)
                 stream.write(b"X")
-            self.assertEqual(play("12"), -1)
+            self.assertEqual(play("2disk;112"), -1)
             self.assertFalse(disk.exists())
-            self.assertEqual(list(docs.iterdir()), [])
+            self.assertEqual(list(docs.iterdir()), [payload])

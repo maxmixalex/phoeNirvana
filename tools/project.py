@@ -14,6 +14,7 @@ PYTHON = (
     "tools/grow_disk.py",
     "tools/si34_state_writer.py",
     "tools/si34_launcher_handoff/disk_family.py",
+    "tools/si34_launcher_handoff/paired_stage.py",
     "tools/cx64_raster.py",
     "tools/test_cx64_raster_arm.py",
     "tools/test_cx_model.py",
@@ -32,6 +33,9 @@ PYTHON = (
     "tools/cx64_raster_handoff.py",
     "tools/cx64_raster_model.py",
     "tests/test_cx_guest.py",
+    "tests/test_manuf.py",
+    "tests/test_instances.py",
+    "tools/cx_gui/build.py",
     "tests/model/disk_pages.py",
     "tools/nand/page/nfc_binding.py",
     "tools/nand/web/build_receiver.py",
@@ -75,6 +79,7 @@ FORMAT_ONLY = (
     "src/boot_display/pn_cx_scanout.h",
     "src/boot_display/pn_cx_scanout.c",
     "src/boot_storage/pn_cx_disk.h",
+    "src/boot_storage/pn_instance.h",
     "src/cx_power/cx_power.h",
     "tools/cx_guest/logical_adapter.c",
     "src/cx_power/stock.c",
@@ -93,6 +98,7 @@ FORMAT_ONLY = (
     "src/launcher_v2/disk_grow.h",
     "src/launcher_v2/disk_setup.c",
     "tests/model/si34_disk_setup_shim.c",
+    "tests/model/named_disk.c",
     "tests/model/grow.c",
 )
 FLAGS = (

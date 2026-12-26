@@ -138,6 +138,29 @@ async function main() {
   await failure.addr();
   await A.rejects(() => failure.payload(app("FAIL", 0xffffffff, -8)), /返回码 -8/);
   console.log("PASS wrong OS, device, protocol and failure before HELLO");
+  const logged = [];
+  const recovery = await run({
+    start: 42816, identity,
+    append: async (at, data, id, warnings) => logged.push({ at, data, id, warnings }),
+  });
+  for (const [page, tag] of [[42816, "END1"], [42817, "END2"], [42818, "ENDP"]]) {
+    const data = pattern(page);
+    await recovery.pageData(page, data);
+    await recovery.payload(app(tag, page, crc32(data)));
+    A.deepEqual(recovery.sent.at(-1).data, app("ACK!", page, crc32(data)));
+    await recovery.hostAck();
+  }
+  await recovery.s.flush();
+  A.equal(logged.length, 1);
+  A.deepEqual(logged[0].warnings, [{ page: 42816, status: 1 }, { page: 42817, status: 2 }]);
+  A.equal(logged[0].at, 42816);
+  A.deepEqual(logged[0].data, new Uint8Array(Buffer.concat([42816, 42817, 42818].map(pattern))));
+  await recovery.pageData(42819, pattern(42819));
+  await A.rejects(() => recovery.payload(app("END1", 42819, crc32(pattern(42819)) ^ 1)), /校验/);
+  await recovery.s.flush();
+  A.equal(recovery.s.saved, 42819);
+  A.equal(logged.length, 1);
+  console.log("PASS resume at page 42816, repeated and unstable data retained with warnings");
   const pause = await run({});
   pause.s.cancel = () => true;
   await pause.pageData(0, pattern(0), true);
