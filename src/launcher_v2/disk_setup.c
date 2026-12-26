@@ -695,15 +695,10 @@ static int properties(struct browser* b, const struct instance* d) {
     return information(b, "Record Properties", path, rows, 12);
 }
 static int global_settings(struct browser* b) {
-    const char* options[2];
-    options[1] = "About phoeNirvana";
+    const char* options[3];
+    options[1] = "Operating Systems";
+    options[2] = "About phoeNirvana";
     struct pn_disk_progress* ui = b->ui;
-    char summary[40] = "Operating Systems    ";
-    number(summary + 21, b->systems);
-    if (b->systems == 1 && length(b->images[0].info.label) <= 24) {
-        put(summary, "OS    ");
-        put(summary + 6, b->images[0].info.label);
-    }
     for (;;) {
         char delay[36] = "Auto Boot Delay...     ";
         if (b->note.delay) {
@@ -712,7 +707,7 @@ static int global_settings(struct browser* b) {
         } else
             put(delay + 23, "Off");
         options[0] = delay;
-        int rc = ui->menu(ui, "Settings", summary, options, 2);
+        int rc = ui->menu(ui, "Settings", "", options, 3);
         if (rc <= 0)
             return rc;
         if (rc == 1) {
@@ -735,6 +730,15 @@ static int global_settings(struct browser* b) {
                 else if (alert(b, "Settings", "Cannot save the boot delay.") < 0)
                     return -1;
             }
+        } else if (rc == 2) {
+            const char* systems[MAX_OS];
+            for (unsigned i = 0; i < b->systems; ++i)
+                systems[i] = b->images[i].info.label;
+            ui->mode = PN_MENU_SYSTEMS;
+            rc = ui->menu(ui, options[1], "No supported OS in os/.", systems, b->systems);
+            ui->mode = PN_MENU_LIST;
+            if (rc < 0)
+                return -1;
         } else if (about(b) < 0)
             return -1;
     }
@@ -748,18 +752,28 @@ static int pending(struct browser* b, const struct instance* d) {
     return rc != 0;
 }
 static int remove_record(struct browser* b, const struct instance* d, const char* dir) {
-    char line[96];
+    char line[144];
     put(line, "Delete boot record\n\"");
     put(line + length(line), d->name);
     put(line + length(line), "\"?");
     int rc = confirm(b, "Delete Boot Record", line);
     if (rc <= 0)
         return rc;
-    put(line, "Permanently delete boot/");
-    put(line + length(line), d->name);
-    put(line + length(line), "/?\nDisk, documents, Ndless and Nest.");
-    rc = confirm(b, "Delete All Files", line);
+    put(line, "This permanently deletes\n");
+    char* path = line + length(line);
+    put(path, "boot/");
+    put(path + 5, d->name);
+    put(path + length(path), "/");
+    char* end = path + length(path);
+    put(end, "\nand everything inside it, including\nthe disk, documents, Ndless and Nest.");
+    rc = confirm(b, "Please Confirm Again", line);
     if (rc <= 0)
+        return rc;
+    *end = 0;
+    b->ui->mode = PN_MENU_BUSY;
+    rc = b->ui->menu(b->ui, "Deleting Boot Record", path, 0, 0);
+    b->ui->mode = PN_MENU_LIST;
+    if (rc < 0)
         return rc;
     if (!erase_tree(b, dir))
         return alert(b, "Delete", "Some files could not be removed.");

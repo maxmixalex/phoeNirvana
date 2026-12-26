@@ -157,6 +157,16 @@ void nand_write_address_byte(uint8_t byte) {
     }
 }
 
+// Per-run READID fixture. Leave the on-disk image and snapshot layout alone.
+// Pack in bus order, the same order as the launcher diagnostic.
+static bool custom_read_id;
+static uint8_t read_id[4];
+void nand_set_read_id(uint32_t id) {
+    for (unsigned i = 0; i < 4; ++i)
+        read_id[i] = uint8_t(id >> (24 - i * 8));
+    custom_read_id = true;
+}
+
 uint8_t nand_read_data_byte() {
     nand_require_known();
     //putchar('r');
@@ -168,10 +178,12 @@ uint8_t nand_read_data_byte() {
             }
             return nand_data[nand.nand_row * nand.metrics.page_size + nand.nand_col++];
         case 0x70: return 0x40 | (nand.nand_writable << 7); // Status register
-        case 0x90: nand.state++; return nand.metrics.chip_manuf;
-        case 0x90+1: if(nand.metrics.chip_model == 0xA1) nand.state++; else nand.state = 0xFF; return nand.metrics.chip_model;
-        case 0x90+2: nand.state++; return 1; // bits per cell: SLC
-        case 0x90+3: nand.state++; return 0x15; // extid: erase size: 128 KiB, page size: 2048, OOB size: 64, 8-bit
+        case 0x90: nand.state++; return custom_read_id ? read_id[0] : nand.metrics.chip_manuf;
+        case 0x90+1:
+            nand.state = custom_read_id || nand.metrics.chip_model == 0xA1 ? 0x92 : 0xFF;
+            return custom_read_id ? read_id[1] : nand.metrics.chip_model;
+        case 0x90+2: nand.state++; return custom_read_id ? read_id[2] : 1; // bits per cell: SLC
+        case 0x90+3: nand.state++; return custom_read_id ? read_id[3] : 0x15; // extid: erase size: 128 KiB, page size: 2048, OOB size: 64, 8-bit
         case 0x90+4: nand.state = 0xFF; return 0;
         default:
             //warn("NAND read byte in state %02X", nand.state);
@@ -189,7 +201,12 @@ uint32_t nand_read_data_word() {
             }
             return *(uint32_t *)&nand_data[nand.nand_row * nand.metrics.page_size + (nand.nand_col += 4) - 4];
         case 0x70: return 0x40 | (nand.nand_writable << 7); // Status register
-        case 0x90: nand.state = 0xFF; return nand.metrics.chip_model << 8 | nand.metrics.chip_manuf;
+        case 0x90:
+            nand.state = 0xFF;
+            if (custom_read_id)
+                return read_id[0] | uint32_t(read_id[1]) << 8 |
+                       uint32_t(read_id[2]) << 16 | uint32_t(read_id[3]) << 24;
+            return nand.metrics.chip_model << 8 | nand.metrics.chip_manuf;
         default:
             //warn("NAND read word in state %02X", nand.state);
             return 0;

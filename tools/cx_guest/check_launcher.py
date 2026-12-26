@@ -30,6 +30,7 @@ def check(
     mib: int | None,
     fragmented: bool = False,
     create: bool = False,
+    nand_read_id: int | None = None,
 ) -> None:
     if create:
         if missing or mib not in (None, 16):
@@ -78,6 +79,8 @@ def check(
         "--stop-on-fault",
         "--no-instruction-tail",
     ]
+    if nand_read_id is not None:
+        cmd.extend(["--nand-read-id", hex(nand_read_id)])
     if missing:
         cmd.extend(["--key-at-us", "580000", "6", "7", "1", "--key-at-us", "660000", "6", "7", "0"])
     if create:
@@ -153,6 +156,7 @@ if __name__ == "__main__":
         cli.add_argument(arg, type=lambda x: Path(x).resolve())
     instance_option(cli)
     cli.add_argument("--create", action="store_true", help="create a new 16 MiB disk in the UI")
+    cli.add_argument("--nand-read-id", type=lambda x: int(x, 0), help="NAND READID in bus order")
     cli.add_argument("--fragmented", action="store_true", help="simulate a fragmented heap")
     cli.add_argument("--missing", action="store_true", help="exercise recoverable missing folder")
     cli.add_argument(

@@ -6,13 +6,22 @@
 #define PN_DISK_FILE 40u
 struct pnnest_handoff;
 struct pnla_ops;
-enum pn_menu_mode { PN_MENU_LIST, PN_MENU_BOOT, PN_MENU_CONFIRM, PN_MENU_INFO };
+enum pn_menu_mode {
+    PN_MENU_LIST,
+    PN_MENU_BOOT,
+    PN_MENU_CONFIRM,
+    PN_MENU_INFO,
+    PN_MENU_SYSTEMS,
+    PN_MENU_BUSY
+};
 enum pn_menu_action { PN_MENU_OPTIONS = -2, PN_MENU_GLOBAL = -3 };
 struct pn_disk_progress {
     void (*draw)(struct pn_disk_progress*, unsigned phase, unsigned bytes);
     /* In PN_MENU_INFO items are alternating labels and values.
+     * PN_MENU_SYSTEMS is a read-only list, possibly empty. PN_MENU_BUSY
+     * publishes the supplied title and path, without polling for input.
      * Return 1..count for a choice, 0 for Back, -1 for On or display failure.
-     * For count == 0 edit the stem in edit_name, returning 1 to accept. */
+     * For PN_MENU_LIST with count == 0 edit the stem in edit_name, returning 1 to accept. */
     int (*menu)(struct pn_disk_progress*, const char* title, const char* detail,
                 const char* const* items, unsigned count);
     void* owner;

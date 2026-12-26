@@ -14,6 +14,9 @@
 #include "pn_stage_record.h"
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define LIMIT 2000000u
+#ifndef PN_DRIVER_TOSHIBA_A1
+#define PN_DRIVER_TOSHIBA_A1 0
+#endif
 static void drain(void) {
     uint32_t zero = 0;
     __asm__ volatile("mcr p15,0,%0,c7,c10,4" : : "r"(zero) : "memory");
@@ -90,13 +93,13 @@ static int nand_identity(struct pn_quiesce_diagnostic *diagnostic) {
     }
     volatile uint8_t *data = (volatile uint8_t *)0x81280000u;
     uint32_t manufacturer = *data, device = *data, cell = *data, extended = *data;
-    /* Display bytes in their read order: EC A1 00 15 -> ECA10015. */
+    /* Pack in read order so the dialog and the layout check use the same bytes. */
     diagnostic->nand_id = (manufacturer << 24) | (device << 16) | (cell << 8) | extended;
     diagnostic->valid_mask |= PN_QDIAG_NAND_ID;
     /* No reset/program/erase is needed for this identity read. Restore
      * STATUS before returning to the caller or proceeding to shutdown. */
     if (!nand_idle(diagnostic)) return 0;
-    if (manufacturer != 0xec || device != 0xa1 || (cell & 0x0c) || extended != 0x15) {
+    if (!pn_nand_matches_layout(diagnostic->nand_id, PN_DRIVER_TOSHIBA_A1)) {
         diagnostic->reason = PN_QREASON_NAND_ID;
         return 0;
     }

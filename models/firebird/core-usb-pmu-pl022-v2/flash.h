@@ -17,6 +17,7 @@ void pn_audit_controller(uint32_t addr, uint32_t value);
 
 bool nand_initialize(bool large, const char *filename);
 void nand_deinitialize();
+void nand_set_read_id(uint32_t id);
 void nand_write_command_byte(uint8_t command);
 void nand_write_address_byte(uint8_t byte);
 uint8_t nand_read_data_byte(void);

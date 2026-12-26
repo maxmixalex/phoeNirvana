@@ -840,6 +840,7 @@ static void help() {
          "  --boot1 FILE         optional actual BootROM; otherwise ROM is 0xff\n"
          "  --flash FILE         optional actual raw NAND; otherwise erased NAND\n"
          "  --cx-asic N          CX silicon word observed at 0x900a0000 (default 0x101)\n"
+         "  --nand-read-id N     first-generation READID bytes in bus order (e.g. 0x98a18015)\n"
          "  --features N         explicit hardware feature bits (default CM 0x05, CX 0x185)\n"
          "  --preload-osloader FILE   CX II OS Loader for block 8\n"
         "  --create-flash FILE  create Firebird NAND, then exit\n"
@@ -906,6 +907,7 @@ int main(int argc, char **argv) {
     bool have_entry = false;
     uint32_t custom_features = 0;
     bool have_cx_asic = false;
+    const char *read_id = nullptr;
     bool have_features = false;
     std::vector<Load> loads;
     std::vector<Store> stores, registers;
@@ -994,6 +996,7 @@ int main(int argc, char **argv) {
         else if (arg == "--trace-limit") trace_limit = number(next());
         else if (arg == "--trace-start") trace_start = number(next());
         else if (arg == "--io-trace-limit") io_trace_limit = number(next());
+        else if (arg == "--nand-read-id") read_id = next();
         else if (arg == "--cx-asic") { pn_cx_asic = number(next()); have_cx_asic = true; }
         else if (arg == "--features") { custom_features = number(next()); have_features = true; }
         else if (arg == "--watch-read") { uint32_t a = number(next()), s = number(next()); watches.push_back({a, s}); }
@@ -1018,6 +1021,10 @@ int main(int argc, char **argv) {
     if (have_cx_asic && (!cx || (pn_cx_asic & 0xffffffu) != 0x101u)) {
         fprintf(stderr, "Expected a first-generation CX silicon word and --model cx\n");
         return 2;
+    }
+    if (read_id) {
+        if (cx2) { fprintf(stderr, "Parallel NAND READID requires CM or first-generation CX\n"); return 2; }
+        nand_set_read_id(number(read_id));
     }
     if (cx2 && !identity_profile) pn_cm_identity_profile = PN_CX2_IDENTITY;
     else if (cx && !identity_profile) pn_cm_identity_profile = PN_CX_IDENTITY;

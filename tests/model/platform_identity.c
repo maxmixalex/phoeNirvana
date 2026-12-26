@@ -34,6 +34,20 @@ static void refused(struct pn_platform_identity* p, unsigned asic, unsigned sign
 int main(void) {
     struct pn_platform_identity p, cm;
     unsigned cases = 0;
+    /* Both physical families and the historical Firebird ID. */
+    assert(pn_nand_matches_layout(0xeca10015u, 0));
+    assert(!pn_nand_matches_layout(0x98a18015u, 0));
+    assert(pn_nand_matches_layout(0xeca10015u, 1));
+    assert(pn_nand_matches_layout(0xeca10115u, 1));
+    assert(pn_nand_matches_layout(0x98a18015u, 1));
+    assert(!pn_nand_matches_layout(0x98a18415u, 1)); /* MLC */
+    assert(!pn_nand_matches_layout(0x98aa8015u, 1)); /* 256 MiB */
+    assert(!pn_nand_matches_layout(0x98a18025u, 1)); /* 256 KiB block */
+    assert(!pn_nand_matches_layout(0x98a18016u, 1)); /* 4 KiB page */
+    assert(!pn_nand_matches_layout(0x98a18011u, 1)); /* smaller spare */
+    assert(!pn_nand_matches_layout(0x98a18055u, 1)); /* x16 */
+    assert(!pn_nand_matches_layout(0xffa18015u, 1));
+    assert(!pn_nand_matches_layout(0xffffffffu, 1));
     assert(pn_board_matches_guest(PN_BOARD_CX, 0));
     assert(!pn_board_matches_guest(PN_BOARD_CX, 1));
     assert(pn_board_matches_guest(PN_BOARD_CM_CAS, 1));

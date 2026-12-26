@@ -582,19 +582,53 @@ static void info_box(Screen* s, const char* title, const char* detail, const cha
     center(s, detail, 169, INK, CELL);
     center(s, "[Enter] OK     [Esc] Back", 207, GOLD, CELL);
 }
+/* A catalogue, not a picker. There is no focused item or Enter action. */
+enum { OS_ROWS = 8, OS_TOP = 76, OS_LINE = 13 };
+static void system_rows(Screen* s, const char* const* items, unsigned count, unsigned first) {
+    unsigned shown = count < OS_ROWS ? count : OS_ROWS;
+    unsigned y = OS_TOP + (OS_ROWS - shown) * OS_LINE / 2;
+    rect(s, 20, OS_TOP, 280, OS_ROWS * OS_LINE, PAPER);
+    for (unsigned i = 0; i < shown; ++i)
+        center(s, items[first + i], y + i * OS_LINE + 1, INK, CELL);
+    if (count > OS_ROWS) {
+        unsigned step = count <= 16 ? 6 : 3;
+        unsigned track = OS_TOP + (OS_LINE * OS_ROWS - step * count) / 2;
+        rect(s, 295, track, 3, step * count, TRACK);
+        rect(s, 295, track + step * first, 3, step * shown, BLUE);
+    }
+}
+static void systems_box(Screen* s, const char* title, const char* detail, const char* const* items,
+                        unsigned count) {
+    window_box(s, title);
+    if (count)
+        system_rows(s, items, count, 0);
+    else
+        center(s, detail, 122, INK, CELL);
+    if (count > OS_ROWS)
+        center(s, "[Up] [Down] Scroll", 200, WHITE, CELL);
+    legend(s, 76, "[Esc]", "Back");
+    legend(s, 185, "[On]", "Exit");
+}
 static void buttons(Screen* s, int yes) {
     rect(s, 88, 148, 54, 17, yes ? BLUE : PAPER);
     rect(s, 180, 148, 54, 17, yes ? PAPER : BLUE);
     text(s, "[Yes]", 97, 151, yes ? WHITE : INK, CELL);
     text(s, "[No]", 193, 151, yes ? INK : WHITE, CELL);
 }
-static void modal(Screen* s, const char* title, const char* detail, int yes) {
+static void dialog_frame(Screen* s) {
     rect(s, 16, 69, 296, 114, SHADOW);
     rect(s, 12, 65, 296, 114, PAPER);
     frame(s, 16, 69, 288, 106);
-    center(s, title, 79, INK, BOLD);
+}
+static void modal(Screen* s, const char* title, const char* detail, int yes) {
+    dialog_frame(s);
+    unsigned lines = 1;
+    for (const char* p = detail; *p; ++p)
+        if (*p == '\n')
+            ++lines;
+    center(s, title, lines >= 4 ? 74 : 79, INK, BOLD);
     unsigned row = 0;
-    while (*detail && row < 3) {
+    while (*detail && row < (lines >= 4 ? 4u : 3u)) {
         char line[40];
         unsigned n = 0, last = 0;
         while (detail[n] && detail[n] != '\n' && n < 39) {
@@ -607,7 +641,8 @@ static void modal(Screen* s, const char* title, const char* detail, int yes) {
         for (unsigned i = 0; i < n; i++)
             line[i] = detail[i];
         line[n] = 0;
-        center(s, line, 100 + 14 * row, INK, CELL);
+        unsigned y = lines >= 4 ? 92 + 13 * row : 100 + 14 * row;
+        text(s, line, (320 - n * 7) / 2, y, INK, CELL);
         detail += n;
         while (*detail == ' ' || *detail == '\n')
             detail++;
@@ -717,7 +752,8 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
                  struct pn_disk_progress* ui) {
     if (!a || !a->render.active || !keys || !ui || count > 33)
         return -1;
-    if (!count)
+    int systems = ui->mode == PN_MENU_SYSTEMS, busy = ui->mode == PN_MENU_BUSY;
+    if (!count && !systems && !busy)
         return ui->edit_name ? edit(a, keys, title, detail, ui->edit_name) : -1;
     int boot = ui->mode == PN_MENU_BOOT, ask = ui->mode == PN_MENU_CONFIRM,
         info = ui->mode == PN_MENU_INFO;
@@ -729,7 +765,15 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
     struct surface surf;
     begin(a, &surf);
     Screen* s = &surf.screen;
-    if (ask)
+    if (busy) {
+        dialog_frame(s);
+        center(s, title, 82, INK, BOLD);
+        center(s, detail, 110, BLUE, CELL);
+        center(s, "Removing files...", 142, INK, CELL);
+        center(s, "Keep the calculator on.", 207, GOLD, CELL);
+    } else if (systems)
+        systems_box(s, title, detail, items, count);
+    else if (ask)
         modal(s, title, detail, 0);
     else if (info)
         info_box(s, title, detail, items, count);
@@ -741,6 +785,8 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
     } else
         list_box(s, title, detail, items, count, cursor, boot, seconds);
     finish(a, &surf);
+    if (busy)
+        return 0;
     struct layout l = list_layout(count, boot, cursor);
     struct pn_arrows pad;
     unsigned prev = ops->ticks(a->owner), elapsed = 0;
@@ -772,6 +818,23 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
             return -1;
         if (c == BACK)
             return 0;
+        if (systems) {
+            unsigned first = cursor;
+            if (c == PREV && first)
+                --first;
+            if (c == NEXT && first + OS_ROWS < count)
+                ++first;
+            if (first != cursor) {
+                cursor = first;
+                uint32_t mask = ops->lock(a->owner);
+                ops->prepare(a->owner);
+                system_rows(&a->render, items, count, first);
+                ops->publish(a->owner, a->render.pixels, a->render.stride, OS_TOP,
+                             OS_ROWS * OS_LINE);
+                ops->unlock(a->owner, mask);
+            }
+            continue;
+        }
         if (ask) {
             if (c == NO)
                 return 0;

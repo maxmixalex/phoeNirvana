@@ -90,16 +90,25 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
                 const char* const* items, unsigned count) {
     if (!ui || !title || !detail || count > 33 || irq_mask != 7)
         abort();
-    if (getenv("PN_TRACE"))
+    if (getenv("PN_TRACE")) {
         fprintf(stderr, "%s | %s | %s | %u | %u\n", title, detail, buttons, ui->cursor,
                 ui->countdown);
+        if (ui->mode == PN_MENU_SYSTEMS)
+            for (unsigned i = 0; i < count; ++i)
+                fprintf(stderr, "OS %s\n", items[i]);
+    }
+    if (ui->mode == PN_MENU_BUSY) {
+        if (count || items)
+            abort();
+        return 0;
+    }
     if (!*buttons)
         return -1;
     if (*buttons == 'x') {
         buttons++;
         return -1;
     }
-    if (!count) {
+    if (!count && ui->mode != PN_MENU_SYSTEMS) {
         if (!ui->edit_name)
             abort();
         const char* end = strchr(buttons, ';');

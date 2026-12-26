@@ -33,6 +33,20 @@ static inline int pn_board_matches_guest(uint32_t product, uint32_t cas) {
            (cas == 1 && (product == PN_BOARD_CX_CAS || product == PN_BOARD_CM_CAS));
 }
 
+/* First-generation parallel flash. READID is packed in bus order.
+ * A1 denotes 128 MiB x8. Bits 3:2 in the cell byte select SLC, while
+ * the other bits vary across chip revisions. Extended ID 15 matches
+ * the stock 2 KiB + 64 transfer, 64 pages per erase block. The resident
+ * driver must also have an entry for this manufacturer and device. */
+static inline int pn_nand_matches_layout(uint32_t id, int has_toshiba_a1) {
+    uint32_t maker = id >> 24;
+    uint32_t device = (id >> 16) & 0xffu;
+    uint32_t cell = (id >> 8) & 0xffu;
+    uint32_t extended = id & 0xffu;
+    return (maker == 0xec || (maker == 0x98 && has_toshiba_a1)) && device == 0xa1 &&
+           !(cell & 0x0c) && extended == 0x15;
+}
+
 /* Signature, board, NAND read, ADC state, ADC and NAND (start, bytes, CRC).
  * Generate only the fields needed by each independently linked target. */
 #define PN_STOCK_PROFILES(X)                                                                       \

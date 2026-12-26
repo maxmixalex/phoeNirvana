@@ -29,6 +29,24 @@ def panel_payload() -> bytes:
     return bytes(code)
 
 
+def read_id_payload() -> bytes:
+    # ARM926. Issue READID, read four bytes into r3..r6, then repeat
+    # the command and read the same bus response as one word into r7.
+    return struct.pack(
+        "<13I",
+        0xE59F0024,
+        0xE59F1024,
+        0xE3A02000,
+        0xE5802000,
+        *(0xE5D10000 | (r << 12) for r in range(3, 7)),
+        0xE5802000,
+        0xE5917000,
+        0xEAFFFFFE,
+        0x81200480,
+        0x81280000,
+    )
+
+
 def exercise(harness: Path, work: Path) -> None:
     def run(*args: str, model: str = "cx", expect: int = 0) -> None:
         cmd = [str(harness), "--model", model]
@@ -45,6 +63,26 @@ def exercise(harness: Path, work: Path) -> None:
     (work / "payload").write_bytes(panel_payload())
     (work / "rom").write_bytes(struct.pack("<I", 0xEAFFFFFE))
     run("--create-flash", "flash")
+    (work / "readid").write_bytes(read_id_payload())
+    for args, expected in [
+        ([], [0xEC, 0xA1, 0x01, 0x15, 0xA1EC]),
+        (["--nand-read-id", "0x98a18015"], [0x98, 0xA1, 0x80, 0x15, 0x1580A198]),
+    ]:
+        run(
+            "--payload",
+            "readid",
+            "--flash",
+            "flash",
+            "--max-instructions",
+            "16",
+            "--summary",
+            "id.json",
+            *args,
+        )
+        state = json.loads((work / "id.json").read_bytes())
+        if state["unsupported_accesses"] or state["registers"][3:8] != expected:
+            raise ValueError(f"unexpected READID response {state['registers'][3:8]}")
+
     run(
         "--payload",
         "payload",

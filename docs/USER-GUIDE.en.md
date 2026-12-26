@@ -1,8 +1,8 @@
 # phoeNirvana on CM and CX
 
-**From W39, replace only `phoe/launcher.tns`** in Documents on the original OS. Keep `boot/`, `os/` and `runtime/`. If you saw `14BA`, retry the same record. If the error persists, photograph the full message and keep the disk.
+**From W39 or W40, replace only `phoe/launcher.tns`** in Documents on the original OS. Keep `boot/`, `os/` and `runtime/`. If you saw `14BA` or `98A18015 (0070)`, retry the same record. If the error persists, photograph the full message and keep the disk.
 
-W40 has been tested in Firebird. Confirmation on hardware is pending. Both handhelds use the same package and require working Ndless on the original OS.
+W41 has been tested in Firebird. Confirmation on hardware is pending. Both handhelds use the same package and require working Ndless on the original OS.
 
 | Handheld and original OS | Available guest |
 | --- | --- |
@@ -18,7 +18,7 @@ W40 has been tested in Firebird. Confirmation on hardware is pending. Both handh
 
 Press the upper or lower edge of the touchpad to move. Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
 
-[Scratchpad] → **About phoeNirvana** shows the model, original OS, RAM and build SHA. The system summary above the settings is read-only. Select a record and press [Menu] → **Properties** for the disk, folder and Ndless file status. Last boot identifies the most recent attempt, including one that failed.
+Press [Scratchpad] and open **Operating Systems** to see the compatible systems. Use [Up] and [Down] to scroll long lists and [Esc] to return. **About phoeNirvana** shows the model, original OS, RAM and build SHA. Select a record and press [Menu] → **Properties** for the disk, folder and Ndless file status. Last boot identifies the most recent attempt, including one that failed.
 
 ## Files and optional guest Ndless
 
@@ -36,7 +36,7 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 - **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Both require room for the entire new disk.
 - **Reinstall Operating System...** refreshes resources from the same version and needs temporary room for another disk of the same size. **Upgrade Operating System...** selects another supported version, including an older one. The package provides one version per host.
-- **Delete...** removes the entire record folder, including documents, Ndless and queued files, after two confirmations. Choose [Yes] or [No] with Left/Right and [Enter], or press [Y] or [N].
+- **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
