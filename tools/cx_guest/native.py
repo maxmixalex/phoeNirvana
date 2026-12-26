@@ -9,13 +9,16 @@ from pathlib import Path
 
 from cx_guest.adc import adc
 from cx_guest.backlight import backlight
+from cx_guest.board_flags import flags
 from cx_guest.board_io import board_io
 from cx_guest.boot import BASE, HEADLESS, branch, calculate_keys, capacity, modules
-from cx_guest.close import storage_close
+from cx_guest.bootdata import bootdata
+from cx_guest.close import storage_close, verify_menu, verify_stock_return
 from cx_guest.early import SOURCE, assemble, cx_command
 from cx_guest.irq_delay import irq_delay
 from cx_guest.log_request import log_request
 from cx_guest.otg import usb
+from cx_guest.return_menu import menu_keys
 
 RECORD = 0xA4012EB0
 STOCK_DATA = 0x116C0000
@@ -101,7 +104,9 @@ def run(
     return run_model(work, gate, live, seed, out, start, calculate=calculate)
 
 
-def peripherals(work: Path, live: Path, gate: Path, out: Path) -> list[str]:
+def peripherals(
+    work: Path, live: Path, gate: Path, out: Path, *, menu: bool = False, return_stock: bool = False
+) -> list[str]:
     """Keep the same first-generation drivers for both storage transports."""
     return [
         *usb(work, out),
@@ -111,18 +116,29 @@ def peripherals(work: Path, live: Path, gate: Path, out: Path) -> list[str]:
         *irq_delay(work, out),
         *backlight(work, out, live),
         *board_io(work, out),
-        *storage_close(work, gate, out),
+        *flags(work, out),
+        *bootdata(work, out),
+        *storage_close(work, gate, out, menu=menu or return_stock, restart=return_stock),
     ]
 
 
 def run_model(
-    work: Path, gate: Path, live: Path, seed: Path, out: Path, start: list[str], *, calculate: bool
+    work: Path,
+    gate: Path,
+    live: Path,
+    seed: Path,
+    out: Path,
+    start: list[str],
+    *,
+    calculate: bool,
+    menu: bool = False,
+    return_stock: bool = False,
 ) -> int:
     args, _ = modules(work, out, capacity(seed), gate=gate)
     cmd = [
         *start,
         *args,
-        *peripherals(work, live, gate, out),
+        *peripherals(work, live, gate, out, menu=menu, return_stock=return_stock),
         "--load",
         "0x11540000",
         str(gate / "resident.bin"),
@@ -135,7 +151,11 @@ def run_model(
     ]
     for t in (4, 7, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 40, 50, 55):
         cmd += ["--frame-at-us", str(t * 1000000)]
-    if calculate:
+    if menu or return_stock:
+        cmd += menu_keys(10800000, interval_us=1000000)
+        for t in (11320000, 12320000):
+            cmd += ["--frame-at-us", str(t)]
+    elif calculate:
         cmd += calculate_keys()
     cmd += ["--dump", "0x1153ff00", "0x100", str(out / "adc-state.bin")]
     cmd += [
@@ -166,6 +186,12 @@ def run_model(
         result["unsupported_accesses"],
         result["machine_resets"],
     )
+    if return_stock:
+        verify_stock_return(out)
+        return ret.returncode
+    if menu:
+        verify_menu(out)
+        return ret.returncode
     if (
         result["stop_reason"] != "guest-time-limit"
         or result["unsupported_accesses"]

@@ -1,6 +1,6 @@
 """Bind a first-generation CX storage close to the exact paired gateway and resident.
 
-The output has no launcher, UI, watchdog control or reset routine. The logger
+The optional Settings UI can request the original restart after release. The logger
 close callback needs the guest's own pause/ack path before the entry is used.
 """
 
@@ -55,6 +55,7 @@ def bind(gate: Path) -> dict[str, int]:
     result = {}
     for key, name in {
         "CONFIG": "pnsg_config",
+        "DISK_COUNT": "pnsi_sectors",
         "BUSY": "pnsg_busy",
         "FAULT": "pnsg_fault",
         "CLOSED": "pnsg_closed",
@@ -85,6 +86,8 @@ def bind(gate: Path) -> dict[str, int]:
             core[5],
             core[11],
         )
+        or guest["pnsi_sectors"][1] != 4
+        or struct.unpack_from("<I", data, result["DISK_COUNT"] - SHARED)[0] != sectors
         or core[2:4] != (SHARED, SHARED + 0x4000)
         or core[12:] != (result["REQUEST"], guest["pnsg_payload"][0])
     ):
@@ -111,17 +114,36 @@ def bind(gate: Path) -> dict[str, int]:
     return result
 
 
-def build(gate: Path, output: Path) -> None:
+def build(gate: Path, output: Path, *, menu: bool = False, restart: bool = False) -> None:
+    if restart and not menu:
+        raise ValueError("a stock return requires explicit Settings confirmation")
     values = bind(gate)
     output.mkdir(mode=0o700)
     header = output / "outer_bindings.h"
     header.write_text(
         "#define PNOUT_INNER_RECEIPT ((uintptr_t)&pnret_cx64_inner_receipt)\n"
-        "#define PNOUT_RESTART 0\n"
+        f"#define PNOUT_RESTART {int(restart)}\n"
         + "".join(f"#define PNOUT_{k} {v:#x}u\n" for k, v in sorted(values.items()))
     )
     binary, elf = output / "close.bin", output / "close.elf"
     units = ("close_storage", "inner_return", "outer_return", "fs_sync", "namespace", "log_pause")
+    menu_flags = (
+        [
+            "-DPNRET_INNER_PROBE=1",
+            "-DPNRET_LINKED_STORAGE",
+            # The launcher binds both disk and gateway to the selected PNST
+            # extent. Check them against one another, not the build volume.
+            "-DPNOUT_CAPACITY_BIND=1",
+            f"-Wl,--defsym=pnret_cx64_outer_sectors={values['DISK_COUNT']:#x}",
+            f"-I{LIFE.parent}",
+            "-Wl,--undefined=pnret_cx64_settings",
+            str(LIFE / "cx64_return_menu.c"),
+            str(LIFE / "cx64_control.S"),
+            str(LIFE.parent / "native_return.c"),
+        ]
+        if menu
+        else []
+    )
     subprocess.run(
         [
             *ARM,
@@ -132,6 +154,7 @@ def build(gate: Path, output: Path) -> None:
             "-fdata-sections",
             f"-I{output}",
             f"-Wl,--gc-sections,--build-id=none,-T,{LIFE / 'cx64_close_storage.ld'}",
+            *menu_flags,
             *(LIFE / f"cx64_{unit}.c" for unit in units),
             "-o",
             elf,
@@ -149,6 +172,12 @@ def build(gate: Path, output: Path) -> None:
             "pnlog_cx64_close_stream",
         )
     }
+    if menu:
+        for name in ("pnret_cx64_settings", "pn_cx_close_complete"):
+            exported[name] = names[name][0]
+    if restart:
+        exported["pnret_cx64_native_restart"] = names["pnret_cx64_native_restart"][0]
+        exported["pnret_cx64_outer_failed"] = names["pnret_cx64_outer_failed"][0]
     if exported["pn_cx_close_storage"] != BASE or any("watchdog" in name for name in names):
         raise ValueError("unexpected storage-only close image")
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
@@ -165,5 +194,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("gate", type=Path)
     cli.add_argument("output", type=Path)
+    cli.add_argument("--menu", action="store_true")
     arguments = cli.parse_args()
-    build(arguments.gate, arguments.output)
+    build(arguments.gate, arguments.output, menu=arguments.menu)

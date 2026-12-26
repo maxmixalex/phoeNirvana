@@ -124,6 +124,20 @@ void do_cp15_mcr(uint32_t insn)
                 cpu_events |= EVENT_WAITING;
             }
             break;
+        case 0x0A0000: /* MCR p15, 0, <Rd>, c10, c0, 0: TLB lockdown */
+        case 0x0D0000: /* MCR p15, 0, <Rd>, c13, c0, 0: FCSE PID */
+            /* Unlocked, PID zero is the only map supported by this
+             * model. Drop old mappings even when launched from SRAM. */
+            if (value)
+                warn("Unsupported CP15 mapping state MCR %08X, value %08X", insn, value);
+            else
+                addr_cache_flush();
+            break;
+        case 0x070006: /* MCR p15, 0, <Rd>, c7, c6, 0: Invalidate DCache */
+            /* RAM is coherent in the interpreter. Retire the translated
+             * host pointers cached for accesses under the old tables. */
+            addr_cache_flush();
+            break;
         case 0x080005: /* MCR p15, 0, <Rd>, c8, c5, 0: Invalidate instruction TLB */
         case 0x080007: /* MCR p15, 0, <Rd>, c8, c7, 0: Invalidate TLB */
         case 0x080025: /* MCR p15, 0, <Rd>, c8, c5, 1: Invalidate instruction TLB entry */

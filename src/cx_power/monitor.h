@@ -37,6 +37,9 @@ int cx_read_levels(uint32_t signature, struct cx_levels* levels);
 /* One stock ADC result uses ten raw values, dropping one maximum and minimum.
  * ADC3 reference and ADC6 auxiliary measurements are independent of USB state. */
 int cx_adc_reduce(const int32_t samples[10], int32_t* raw);
+/* A provisional reference is local to one measurement until it succeeds. */
+int cx_adc_scaled(const struct cx_calibration* c, unsigned channel, int32_t raw, uint32_t reference,
+                  int32_t* mv);
 int cx_adc_voltage(const struct cx_calibration* c, unsigned channel, int32_t raw, int32_t* mv);
 int cx_reference(const struct cx_calibration* c, int32_t first_sys_raw, int32_t ref_raw,
                  int32_t second_sys_raw, uint32_t* reference);

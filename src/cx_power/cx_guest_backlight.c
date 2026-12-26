@@ -10,18 +10,57 @@
 __attribute__((section(".cx.panel"))) static struct cx_panel panel;
 _Static_assert(sizeof panel == 32, "panel handoff");
 
-static int wake(void) {
-    /* Stock CX briefly drives full duty on enable, for four 32k ticks.
-     * Always restore the requested level even if the clock is stopped. */
-    PWM = 0x1ff;
-    uint32_t start = TICK;
-    for (unsigned i = 0; i < 32768; ++i)
-        if ((uint16_t)(start - TICK) >= 4u) {
-            PWM = panel.duty;
+/* Dimming is transient. A second idle notification must never restart the
+ * fade from the saved user level, which could flash the backlight. */
+static uint32_t dimmed;
+
+static int wait_ticks(uint16_t ticks) {
+    uint16_t start = TICK, prev = start;
+    unsigned stalled = 0;
+    /* Also bound a counter that oscillates without reaching the deadline. */
+    for (unsigned left = 8192u + 1024u * ticks; left; --left) {
+        uint16_t now = TICK;
+        if ((uint16_t)(start - now) >= ticks)
             return 0;
-        }
-    PWM = panel.duty;
+        if (now != prev)
+            stalled = 0;
+        else if (++stalled == 8192)
+            return -50;
+        prev = now;
+    }
     return -50;
+}
+
+static int wake(void) {
+    /* The CM and first-generation CX power-on sequences both hold full
+     * duty for four 32 kHz ticks. Never leave full duty on a stopped clock. */
+    PWM = 0x1ff;
+    int rc = wait_ticks(4);
+    PWM = panel.duty;
+    dimmed = 0;
+    return rc;
+}
+
+static int dim(uint32_t target) {
+    /* Match the guest's six PWM counts every 10 ms. The physical endpoint
+     * and direction belong to the captured panel. Leave interrupts enabled
+     * and finish at the dim setting even if the timer has stopped. */
+    if (dimmed)
+        return 0;
+    int32_t distance = (int32_t)target - (int32_t)panel.duty;
+    int32_t step = distance < 0 ? -6 : 6;
+    int rc = 0;
+    for (int32_t v = (int32_t)panel.duty; v != (int32_t)target;) {
+        if ((rc = wait_ticks(327)))
+            break;
+        v += step;
+        if ((step > 0 && v >= (int32_t)target) || (step < 0 && v <= (int32_t)target))
+            break;
+        PWM = (uint32_t)v;
+    }
+    PWM = target;
+    dimmed = 1;
+    return rc;
 }
 
 __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owner, int32_t* req) {
@@ -43,6 +82,11 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
     switch (req[0]) {
     case 1:
     case 101:
+        /* A full PM suspend (100) may be followed by resume (101) without
+         * an explicit panel-on command (1002). Restore the physical output
+         * before declaring the driver active. Initial attach inherits PWM. */
+        if (req[0] == 101 && state[0])
+            req[2] = wake();
         state[0] = 0;
         state[2] = (uint32_t)span;
         state[3] = 0;
@@ -57,8 +101,10 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
     case 1002:
         if (state[0])
             req[2] = wake();
-        else
+        else {
             PWM = panel.duty;
+            dimmed = 0;
+        }
         state[0] = 0;
         break;
     case 1003:
@@ -69,6 +115,7 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
         }
         panel.duty = req[0] == 1003 ? panel.midpoint : (uint32_t)(v[1] - direction * req[3]);
         PWM = panel.duty;
+        dimmed = 0;
         break;
     case 1006:
     case 1007:
@@ -81,7 +128,12 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
                 req[2] = -110;
                 return;
             }
-            PWM = duty;
+            if (action == CX_LIGHT_DIM)
+                req[2] = dim(duty);
+            else {
+                PWM = duty;
+                dimmed = 0;
+            }
         }
         break;
     case 1004:

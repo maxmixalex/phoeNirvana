@@ -8,9 +8,12 @@ from cx_guest.boot import BASE, BUILD, ROOT, branch
 
 DISPLAY = 0x1153D000
 LIMIT = 0x1153EE00
-# Only these three hardware classes use the panel provider. Keep the original
+# The guest's read-only LOGO device uses its own embedded LDF resources.
+# As on CM, select it alongside the panel, using the real display probe.
+# Keep the original
 # display supervisor, row buffer, VCOMP interrupt and completion callback.
-PROBES = (0x10BF0170, 0x10BEFD68, 0x10BEFFB8)
+LDF = 0x10BF0354
+PROBES = (0x10BF0170, 0x10BEFD68, 0x10BEFFB8, LDF + 8)
 CONTROL = 0x10BF01D8
 CURSOR = 0x10BF0020
 VCOMP_TRANSFER = 0x10006BD4
@@ -21,6 +24,8 @@ def display(work: Path, out: Path) -> list[str]:
     with (work / "entry.bin").open("rb") as f:
         for address, expected in (
             *((probe, 0x1007546C) for probe in PROBES),
+            (LDF + 0x64, 30),
+            (LDF + 0x70, 0x10011160),
             (CONTROL, 0x10010348),
             (CURSOR, 0x10009D1C),
             (VCOMP_TRANSFER, branch(VCOMP_TRANSFER, 0x100401B8, True)),

@@ -137,7 +137,26 @@ static int task(struct pnl_live_context *c) {
         return fail(c,PNL_LIVE_TASK,t);
     if(c->task&&c->task!=t)return fail(c,PNL_LIVE_TASK,t);
     lo=word(c,t+0x24);hi=word(c,t+0x28);
+#ifdef PNL_CX_EXACT_ABI
+    /* Ndless expand_stack() maps 128 KiB below the GUI stack. It records
+     * the heap allocation's physical start in the TCB but preserves the
+     * virtual end and original byte count. Compare SP only with VAs and
+     * require every extension page to match that allocation. */
+    const uint32_t extra=128u*1024u;
+    uint32_t physical=0;
+    if(lo<hi&&hi-lo>extra) {
+        uint32_t bytes=word(c,t+0x30);
+        if(c->error||bytes<8192u||bytes>extra||hi>UINT32_MAX-8u||
+           hi+8u<bytes+extra||(lo&4095u)||!span(lo,extra,RAM_BASE,IDENTITY_END))
+            return fail(c,PNL_LIVE_STACK,now.sp);
+        physical=lo;
+        lo=hi+8u-bytes-extra;
+        if(lo&4095u)return fail(c,PNL_LIVE_STACK,lo);
+    }
+    if(lo>=hi||hi-lo<8192u||(now.sp&3u)||
+#else
     if(lo>=hi||hi-lo>128u*1024u||hi-lo<8192u||(now.sp&3u)||
+#endif
         now.sp<lo||now.sp>hi||now.sp-lo<8192u||
         !translate(&now,lo,&pa)||!translate(&now,hi,&pa)||
         !translate(&now,now.sp,&pa)||c->error)
@@ -145,10 +164,14 @@ static int task(struct pnl_live_context *c) {
     /* Count pages before iterating. Incrementing a highest-VA page would
      * wrap to zero and inspect unrelated addresses after the real stack. */
     uint32_t first=lo&~4095u,last=hi&~4095u;
-    uint32_t pages=((last-first)>>12)+1u; /* <=33 from the span bound above */
+    uint32_t pages=((last-first)>>12)+1u; /* <=33 plus 32 extension pages */
     for(uint32_t i=0;i<pages;i++) {
         uint32_t a=first+i*4096u; /* <=last, so this addition cannot wrap */
         if(!translate(&now,a,&pa))return fail(c,PNL_LIVE_STACK,a);
+#ifdef PNL_CX_EXACT_ABI
+        if(physical&&a-lo<extra&&pa!=physical+(a-lo))
+            return fail(c,PNL_LIVE_STACK,a);
+#endif
     }
     c->task=t;c->stack_low=lo;c->stack_high=hi;
     return 0;

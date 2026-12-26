@@ -86,18 +86,23 @@ def build(work: Path) -> Path:
             stderr=subprocess.STDOUT,
             check=True,
         )
-    for name, base, extra in (
-        ("disk", "src/si2_runtime/model_boot_disk", ["src/virtual_disk/pnvb_block.c"]),
-        ("log", "src/lifecycle/cx64/cx64_logfile", []),
-    ):
-        elf = work / (name + ".elf")
-        subprocess.run(
-            [*BUILD, "-Wl,-T," + base + ".ld", base + ".c", *extra, "-o", elf], cwd=ROOT, check=True
-        )
-        subprocess.run(
-            ["arm-none-eabi-objcopy", "-O", "binary", elf, work / (name + ".bin")], check=True
-        )
+    build_driver(work, "disk", "src/si2_runtime/model_boot_disk", ["src/virtual_disk/pnvb_block.c"])
+    build_log(work)
     return home / "phoe-harness"
+
+
+def build_log(work: Path) -> None:
+    build_driver(work, "log", "src/lifecycle/cx64/cx64_logfile", [])
+
+
+def build_driver(work: Path, name: str, base: str, extra: list[str]) -> None:
+    elf = work / (name + ".elf")
+    subprocess.run(
+        [*BUILD, "-Wl,-T," + base + ".ld", base + ".c", *extra, "-o", elf], cwd=ROOT, check=True
+    )
+    subprocess.run(
+        ["arm-none-eabi-objcopy", "-O", "binary", elf, work / (name + ".bin")], check=True
+    )
 
 
 def command(work: Path, out: Path) -> list[str]:

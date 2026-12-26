@@ -48,7 +48,15 @@ def verify(work: Path, out: Path, live: Path) -> None:
 
     cpu.hook_add(un.UC_HOOK_MEM_READ, tick, begin=TICK, end=TICK)
 
+    writes: list[int] = []
+
+    def observe(cpu: un.Uc, access: int, addr: int, size: int, value: int, ctx: object) -> None:
+        writes.append(value)
+
+    cpu.hook_add(un.UC_HOOK_MEM_WRITE, observe, begin=PWM, end=PWM)
+
     def command(op: int, value: int = 0, status: int = 0) -> int:
+        writes.clear()
         cpu.mem_write(REQUEST, struct.pack("<4i", op, 0, -99, value))
         cpu.reg_write(arm.UC_ARM_REG_CPSR, 0x13)
         cpu.reg_write(arm.UC_ARM_REG_R0, OWNER)
@@ -73,7 +81,10 @@ def verify(work: Path, out: Path, live: Path) -> None:
         assert word(PWM) == mid and word(STATE + 20) == step
         assert command(1006) == high - mid - step and word(PWM) == mid + step
         assert command(1007) == high - mid and word(PWM) == mid
+        cpu.mem_write(TICK, struct.pack("<I", 17))  # Counter wraps during the fade.
         assert command(1008) == high - mid and word(PWM) == low
+        assert writes == [*range(mid - 6, low, -6), low]
+        assert command(1008) == high - mid and not writes
         assert command(1004) == high - mid
         command(1005, high - mid)
         assert word(PWM) == mid
@@ -86,11 +97,37 @@ def verify(work: Path, out: Path, live: Path) -> None:
         command(1005, 1, -110)
         command(1002)
         assert word(PWM) == high
+        command(1005, high - mid)
+        command(1008)
+        command(100)
+        assert word(STATE) == 1 and word(PWM) == 0x100
+        command(101)
+        assert writes == [0x1FF, mid] and not word(STATE)
+        assert command(1004) == high - mid
+        command(1002)
+        assert writes == [mid]
         command(999, status=-6)
     running = False
+    command(1008, status=-50)
+    assert writes == [low]
+    command(100)
+    command(101, status=-50)
+    assert writes == [0x1FF, mid] and not word(STATE)
     command(1001)
     command(1002, status=-50)
     assert word(PWM) == word(PANEL + 4)
+    # A reverse-direction panel must move numerically upward when dimming.
+    running = True
+    cpu.mem_write(
+        PANEL, struct.pack("<4I4H", 0, mid, mid, (-step) & 0xFFFF, high, low, mid, (-step) & 0xFFFF)
+    )
+    command(1)
+    command(1002)
+    assert command(1008) == mid - low
+    assert writes == [*range(mid + 6, high, 6), high]
+    command(100)
+    command(101)
+    assert writes == [0x1FF, mid]
 
 
 if __name__ == "__main__":
@@ -100,4 +137,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         verify(args.work, Path(tmp), args.stock_ram)
-    print("CX PWM profile, stepping, dim/restore, bounds and timeout passed")
+    print("CX PWM profiles, dim cadence, selected duty, suspend/resume and timeout passed")

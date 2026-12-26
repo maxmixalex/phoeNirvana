@@ -82,27 +82,26 @@ static int voltage(unsigned ch, int32_t raw, int32_t* value) {
     struct cx_calibration* c = &cx_adc.source.calibration;
     if (ch != 2)
         return cx_adc_voltage(c, ch, raw, value);
-    uint32_t saved = c->reference;
-    c->reference = c->nominal;
-    if (cx_adc_voltage(c, 2, raw, value))
-        goto fail;
+    /* Interrupts are enabled between conversions. The last good reference
+     * must stay visible during the two provisional low-voltage reads. */
+    uint32_t candidate = c->nominal;
+    if (cx_adc_scaled(c, 2, raw, candidate, value))
+        return CX_MISSING;
     if (*value <= 3400) {
         int32_t reference;
         if (sample(3, &reference) || reference <= 0 || sample(2, &raw))
-            goto fail;
-        c->reference = (uint32_t)reference;
-        if (cx_adc_voltage(c, 2, raw, value))
-            goto fail;
+            return CX_MISSING;
+        candidate = (uint32_t)reference;
+        if (cx_adc_scaled(c, 2, raw, candidate, value))
+            return CX_MISSING;
         if (*value > 3400) {
-            c->reference = c->nominal;
-            if (cx_adc_voltage(c, 2, raw, value))
-                goto fail;
+            candidate = c->nominal;
+            if (cx_adc_scaled(c, 2, raw, candidate, value))
+                return CX_MISSING;
         }
     }
+    c->reference = candidate;
     return CX_OK;
-fail:
-    c->reference = saved;
-    return CX_MISSING;
 }
 
 ENTRY("control") void cx_adc_control(void* device, uint32_t* request) {

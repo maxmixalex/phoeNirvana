@@ -39,3 +39,23 @@ __attribute__((section(".text.close_storage"))) int32_t pn_cx_close_storage(void
         return result;
     return pn_cx_release_host();
 }
+
+#ifdef PNRET_LINKED_STORAGE
+#include "outer_bindings.h"
+/* The model stops here on a failed close, or after a storage-only run.
+ * A requested return goes through the guest's original restart service. */
+__attribute__((noinline, noreturn)) void pn_cx_close_complete(int32_t status) {
+    for (;;)
+        __asm__ volatile("nop" : : "r"(status));
+}
+
+void pn_cx_menu_detach(void) {
+    int32_t status = pn_cx_close_storage();
+#if PNOUT_RESTART
+    extern void pnret_cx64_native_restart(void) __attribute__((noreturn));
+    if (status == 0)
+        pnret_cx64_native_restart();
+#endif
+    pn_cx_close_complete(status);
+}
+#endif

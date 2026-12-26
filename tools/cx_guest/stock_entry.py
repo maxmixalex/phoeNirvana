@@ -139,7 +139,16 @@ def main() -> int:
         prep.add_argument(name, type=Path)
     for name in ("work", "gate", "stock", "live", "seed", "out"):
         run.add_argument(name, type=Path)
-    run.add_argument("--calculate", action="store_true")
+    action = run.add_mutually_exclusive_group()
+    action.add_argument("--calculate", action="store_true")
+    action.add_argument(
+        "--menu", action="store_true", help="Exercise the explicit return and stop after release"
+    )
+    action.add_argument(
+        "--return-stock",
+        action="store_true",
+        help="Select Settings and request the original OS after clean storage release",
+    )
     a = parser.parse_args()
     if a.action == "prepare":
         prepare(a.work.resolve(), a.boot1, a.flash, a.stock.resolve())
@@ -156,6 +165,8 @@ def main() -> int:
         out,
         handoff(work, a.stock.resolve(), out),
         calculate=a.calculate,
+        menu=a.menu,
+        return_stock=a.return_stock,
     )
 
 

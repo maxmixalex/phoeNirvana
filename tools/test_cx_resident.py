@@ -18,7 +18,9 @@ ENTRY = 0x13300000
 STOP = ENTRY + 0xFFF0
 
 
-def make_mmu(rows: list[dict[str, int]], size: int, extract: bool = False) -> bytes:
+def make_mmu(
+    rows: list[dict[str, int]], size: int, extract: bool = False, *, packed: int = PACKED
+) -> bytes:
     # The model is deliberately not allowed to read any full stock RAM image.
     data = bytearray(16384)
 
@@ -44,9 +46,9 @@ def make_mmu(rows: list[dict[str, int]], size: int, extract: bool = False) -> by
     for i, row in enumerate(rows):
         if row["offset"] != i * PAGE:
             raise ValueError("unexpected page offset")
-        small(row["va"], PACKED + i * PAGE, str(row["permissions"]) == "rw")
+        small(row["va"], packed + i * PAGE, str(row["permissions"]) == "rw")
     for n in range(4):
-        small(SHARED + n * PAGE, PACKED + (2 << 20) + n * PAGE, True)
+        small(SHARED + n * PAGE, packed + (2 << 20) + n * PAGE, True)
     for va, region_size in (*DEVICE, (ENTRY, 1 << 20)):
         if region_size == PAGE:
             small(va, va, True)

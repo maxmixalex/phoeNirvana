@@ -26,8 +26,9 @@ int cx_adc_reduce(const int32_t samples[10], int32_t* raw) {
     *raw = (sum - lo - hi) / 8;
     return CX_OK;
 }
-int cx_adc_voltage(const struct cx_calibration* c, unsigned channel, int32_t raw, int32_t* mv) {
-    if (!c || !mv || channel >= CX_ADC_COUNT || raw < 0 || !c->reference || !c->nominal ||
+int cx_adc_scaled(const struct cx_calibration* c, unsigned channel, int32_t raw, uint32_t reference,
+                  int32_t* mv) {
+    if (!c || !mv || channel >= CX_ADC_COUNT || raw < 0 || !reference || !c->nominal ||
         !c->gain[channel])
         return CX_MISSING;
     int32_t low = c->mv[channel][0], high = c->mv[channel][1];
@@ -38,7 +39,7 @@ int cx_adc_voltage(const struct cx_calibration* c, unsigned channel, int32_t raw
     uint64_t product = (uint64_t)(uint32_t)raw * c->nominal;
     if (product > UINT32_MAX)
         return CX_MISSING;
-    uint32_t norm = (uint32_t)product / c->reference;
+    uint32_t norm = (uint32_t)product / reference;
     product = (uint64_t)norm * c->gain[channel];
     if (product > UINT32_MAX)
         return CX_MISSING;
@@ -55,23 +56,25 @@ int cx_adc_voltage(const struct cx_calibration* c, unsigned channel, int32_t raw
     *mv = value;
     return CX_OK;
 }
+int cx_adc_voltage(const struct cx_calibration* c, unsigned channel, int32_t raw, int32_t* mv) {
+    return c ? cx_adc_scaled(c, channel, raw, c->reference, mv) : CX_MISSING;
+}
 int cx_reference(const struct cx_calibration* c, int32_t first_sys_raw, int32_t ref_raw,
                  int32_t second_sys_raw, uint32_t* reference) {
     if (!c || !reference)
         return CX_MISSING;
-    struct cx_calibration tmp = *c;
-    tmp.reference = tmp.nominal;
+    uint32_t candidate = c->nominal;
     int32_t sys;
-    if (cx_adc_voltage(&tmp, 2, first_sys_raw, &sys))
+    if (cx_adc_scaled(c, 2, first_sys_raw, candidate, &sys))
         return CX_MISSING;
     if (sys <= 3400) {
         if (ref_raw <= 0)
             return CX_MISSING;
-        tmp.reference = (uint32_t)ref_raw;
+        candidate = (uint32_t)ref_raw;
     }
-    if (cx_adc_voltage(&tmp, 2, second_sys_raw, &sys))
+    if (cx_adc_scaled(c, 2, second_sys_raw, candidate, &sys))
         return CX_MISSING;
-    *reference = sys > 3400 ? tmp.nominal : tmp.reference;
+    *reference = sys > 3400 ? c->nominal : candidate;
     return CX_OK;
 }
 int cx_sample_mv(const struct cx_power* p, const struct cx_raw* r, struct cx_sample* out) {
