@@ -37,8 +37,13 @@ class BoardTests(unittest.TestCase):
         m = manuf()
         d = bytearray(192)
         struct.pack_into("<4s7I", d, 0, b"PNBI", 1, 0x103B1860, 28, 2023, 0, 2, 0x101)
+        struct.pack_into("<3I", d, 32, 0x2632014C, 0x0402093F, 0x00EF7800)
         d[56:60], d[60:64], d[64:184] = m[:4], m[0x804:0x808], m[0x818:0x890]
-        self.assertEqual(inspect_report(bytes(d))["guest_model"], "cx2")
+        report = inspect_report(bytes(d))
+        self.assertEqual(report["guest_model"], "cx2")
+        self.assertEqual(report["device"]["scan"], [240, 320])
+        self.assertEqual(report["device"]["ppl"], 320)
+        self.assertEqual(report["device"]["layout"], "x*240+y")
         for image in (d[:-1], d + b"x", bytes(192)):
             with self.assertRaises(ValueError):
                 inspect_report(bytes(image))

@@ -25,9 +25,8 @@ static uint16_t color(Screen* s, uint16_t c) {
 static void rect(Screen* s, unsigned x, unsigned y, unsigned w, unsigned h, unsigned c) {
     uint16_t v = color(s, c);
     for (unsigned i = 0; i < h; i++) {
-        volatile uint16_t* p = s->pixels + s->stride * (y + i) + x;
         for (unsigned j = 0; j < w; j++)
-            p[j] = v;
+            s->pixels[pnba_index(s->stride, x + j, y + i)] = v;
     }
 }
 static const struct pn_boot_glyph* glyph(unsigned ch) {
@@ -136,10 +135,10 @@ static unsigned text(Screen* s, const char* label, unsigned x, unsigned y, unsig
                 unsigned row = terminal[ch - 32][i];
                 for (unsigned j = 0; j < 5; ++j)
                     if (row & (16u >> j)) {
-                        volatile uint16_t* p = s->pixels + (y + i) * s->stride + x + j + 1;
+                        volatile uint16_t* p = s->pixels + pnba_index(s->stride, x + j + 1, y + i);
                         *p = ink;
                         if (style == BOLD)
-                            p[1] = ink;
+                            p[pnba_columns(s->stride) ? PNBA_HEIGHT : 1] = ink;
                     }
             }
             x += 7;
@@ -151,7 +150,7 @@ static unsigned text(Screen* s, const char* label, unsigned x, unsigned y, unsig
         for (unsigned i = 0; i < 13; i++)
             for (unsigned j = 0; j < g->width; j++)
                 if (g->rows[i] & (128u >> j))
-                    s->pixels[(y + i) * s->stride + x + g->bearing + j] = ink;
+                    s->pixels[pnba_index(s->stride, x + g->bearing + j, y + i)] = ink;
         x += g->advance;
     }
     return x;
@@ -188,7 +187,7 @@ static void logo(Screen* s) {
         unsigned b = BLUE + (((shade & 31) * (32 - BLUE)) >> 5);
         uint16_t ink = color(s, (shade & 0xffe0) | b);
         while (count--) {
-            s->pixels[y * s->stride + PNBA_LOGO_X + x] = ink;
+            s->pixels[pnba_index(s->stride, PNBA_LOGO_X + x, y)] = ink;
             if (++x == PNBA_LOGO_WIDTH) {
                 x = 0;
                 y++;

@@ -19,7 +19,16 @@ static inline int pn_identity_matches(uint32_t profile, uint32_t product, uint32
 static inline uint32_t pn_identity_user_lo(uint32_t profile) {
     return profile == PN_CX_IDENTITY ? 0u : 2u;
 }
+/* The family and the silicon high byte are independent of the enclosure. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern uint32_t pn_cx_asic;
+#ifdef __cplusplus
+}
+#endif
 static inline uint32_t pn_cm_identity_asic(uint32_t profile) {
+    if (profile == PN_CX_IDENTITY) return pn_cx_asic;
     return profile==PN_CM_IDENTITY_OBSERVED ? 0x10000101u : 0x00000101u;
 }
 static inline uint32_t pn_cm_identity_user_hi(uint32_t profile) {

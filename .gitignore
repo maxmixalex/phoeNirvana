@@ -31,3 +31,6 @@ phoe-harness
 .mypy_cache/
 .ruff_cache/
 .venv/
+
+tools/nand/device/build/
+tools/nand/web/nand.html

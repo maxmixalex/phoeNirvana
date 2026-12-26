@@ -812,6 +812,7 @@ static void help() {
          "  --set32 ADDRESS N    initial memory word, repeatable\n"
          "  --boot1 FILE         optional actual BootROM; otherwise ROM is 0xff\n"
          "  --flash FILE         optional actual raw NAND; otherwise erased NAND\n"
+         "  --cx-asic N          CX silicon word observed at 0x900a0000 (default 0x101)\n"
          "  --features N         explicit hardware feature bits (default CM 0x05, CX 0x185)\n"
          "  --create-flash FILE  create Firebird NAND, then exit\n"
          "  --manuf FILE         manufacturing data for --create-flash\n"
@@ -875,6 +876,7 @@ int main(int argc, char **argv) {
     uint32_t base = 0x10000000, entry = 0, ram_mib = 0;
     bool have_entry = false;
     uint32_t custom_features = 0;
+    bool have_cx_asic = false;
     bool have_features = false;
     std::vector<Load> loads;
     std::vector<Store> stores, registers;
@@ -961,6 +963,7 @@ int main(int argc, char **argv) {
         else if (arg == "--trace-limit") trace_limit = number(next());
         else if (arg == "--trace-start") trace_start = number(next());
         else if (arg == "--io-trace-limit") io_trace_limit = number(next());
+        else if (arg == "--cx-asic") { pn_cx_asic = number(next()); have_cx_asic = true; }
         else if (arg == "--features") { custom_features = number(next()); have_features = true; }
         else if (arg == "--watch-read") { uint32_t a = number(next()), s = number(next()); watches.push_back({a, s}); }
         else if (arg == "--watch-pc") { uint32_t a = number(next());
@@ -980,6 +983,10 @@ int main(int argc, char **argv) {
     }
     if (!model || (!payload && loads.empty() && !boot1 && !create_flash && !snapshot_in)) { help(); return 2; }
     const bool cx = !strcmp(model, "cx");
+    if (have_cx_asic && (!cx || (pn_cx_asic & 0xffffffu) != 0x101u)) {
+        fprintf(stderr, "Expected a first-generation CX silicon word and --model cx\n");
+        return 2;
+    }
     if (cx && !identity_profile) pn_cm_identity_profile = PN_CX_IDENTITY;
     else if (!strcmp(model, "cm-cas") && identity_profile) {
         if (!strcmp(identity_profile, "baseline-cm-cas")) pn_cm_identity_profile = PN_CM_IDENTITY_BASELINE;
@@ -1105,7 +1112,10 @@ int main(int argc, char **argv) {
         if (!p || s.address & 3) { fprintf(stderr, "Invalid --set32 address\n"); return 2; }
         *p = s.value;
     }
-    if (!have_entry) entry = snapshot_in ? arm.reg[15] | ((arm.cpsr_low28 & 0x20) ? 1u : 0u) : base;
+    if (!have_entry) {
+        if (snapshot_in) entry = arm.reg[15] | ((arm.cpsr_low28 & 0x20) ? 1u : 0u);
+        else entry = boot1 && !payload && loads.empty() ? 0 : base;
+    }
     for (const auto &r : registers) arm.reg[r.address] = r.value;
     arm.reg[15] = entry & ~1u;
     if (entry & 1) arm.cpsr_low28 |= 0x20;

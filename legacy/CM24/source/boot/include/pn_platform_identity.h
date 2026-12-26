@@ -26,6 +26,13 @@ enum pn_board {
      : ((id) == PN_BOARD_CX || (id) == PN_BOARD_CX_CAS) ? 1u                                       \
                                                         : 0u)
 
+/* The same memory model can host either product. Match the guest family
+ * separately, before opening any payload or offering disk maintenance. */
+static inline int pn_board_matches_guest(uint32_t product, uint32_t cas) {
+    return (cas == 0 && (product == PN_BOARD_CX || product == PN_BOARD_CM)) ||
+           (cas == 1 && (product == PN_BOARD_CX_CAS || product == PN_BOARD_CM_CAS));
+}
+
 /* Signature, board, NAND read, ADC state, ADC and NAND (start, bytes, CRC).
  * Generate only the fields needed by each independently linked target. */
 #define PN_STOCK_PROFILES(X)                                                                       \
@@ -35,6 +42,8 @@ enum pn_board {
       4184, 0xfeb2ed8a)                                                                            \
     X(0x102f11a0, PN_BOARD_CX_CAS, 0x100715e8, 0x10b145e8, 0x100b35a0, 4464, 0x6e31eaaa,           \
       0x1006f57c, 4184, 0xd5e5c746)                                                                \
+    X(0x103b1860, PN_BOARD_CX, 0x1008e5f4, 0x11369a14, 0x100dc948, 5572, 0xb3dc52d5, 0x1008c39c,   \
+      4332, 0x6f0ce04b)                                                                            \
     X(0x103b18e0, PN_BOARD_CX, 0x1008ece8, 0x1136da14, 0x100dd318, 5572, 0x91b2f184, 0x1008ca90,   \
       4332, 0xfd39f9e9)                                                                            \
     X(0x103b1f80, PN_BOARD_CX_CAS, 0x1008e7cc, 0x113d1a14, 0x100dd200, 5572, 0x39783c42,           \

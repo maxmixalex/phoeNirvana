@@ -11,7 +11,7 @@ python build.py check
 python build.py model
 ```
 
-The first command group matches CI. Lupa supplies Lua 5.1 for the state writer tests. Without it, the host runner skips the Lua execution cases. The model target builds the interpreter in a disposable directory.
+The first command group matches CI. With Node.js installed, the host suite also runs the WebUSB protocol tests. Lupa supplies Lua 5.1 for the state writer tests. Without it, the host runner skips the Lua execution cases. The model target builds the interpreter in a disposable directory.
 
 | Command after python tools/project.py | Scope |
 | --- | --- |
@@ -21,7 +21,7 @@ The first command group matches CI. Lupa supplies Lua 5.1 for the state writer t
 | identity | Compile and execute the synthetic manufacturer and OS profile cases |
 | format | Rewrite formatting on the maintained list only |
 
-The lists live in tools/project.py. Add touched modules with their build flags as they become independent of generated headers. The standalone C checks use the host ABI. They exclude the optional Annex K replacement suggestion because the freestanding target has no Annex K library. ARM assembly, private build steps and third-party libraries need their own tests. Unicorn and pyelftools are optional for host checks and outside strict type analysis.
+The lists live in tools/project.py. Add touched modules with their build flags as they become independent of generated headers. The NAND sender uses the 32-bit ARM ABI in clang-tidy, with integer-to-pointer casts allowed for stock IO symbols. Other standalone C checks use the host ABI. They exclude the optional Annex K replacement suggestion because the freestanding target has no Annex K library. ARM assembly, private build steps and third-party libraries need their own tests. Unicorn and pyelftools are optional for host checks and outside strict type analysis.
 
 ## ARM decoder without a firmware image
 

@@ -486,9 +486,8 @@ static int capture_display(struct pn_legacy_lcd_boot *display, uint32_t ram) {
      * describe the manufacturer geometry. The active original display must
      * be single-panel color TFT RGB565, enabled and powered. Other proven
      * original timing/polarity/control bits are preserved without invention. */
-    if ((((display->timing[0] >> 2) & 0x3fu) + 1u) * 16u != display->width ||
-        (display->timing[1] & 0x3ffu) + 1u != display->height ||
-        ((display->timing[2] >> 16) & 0x3ffu) + 1u != display->width ||
+    if (display->width != 320u || display->height != 240u ||
+        !pn_lcd_stride(display->timing[0], display->timing[1], display->timing[2]) ||
         (display->control & 0x8bfu) != 0x82du) return 0;
     display->magic = PN_LCD_BOOT_MAGIC;
     display->version = PN_LCD_BOOT_VERSION;
@@ -565,6 +564,7 @@ int pn_main(int argc, char **argv) {
     for (unsigned n = 0; n < sizeof(hosts)/sizeof(hosts[0]); ++n)
         if (hosts[n].signature == signature) host = hosts + n;
     if (!host || host->model != PN_EXPECTED_MODEL ||
+        !pn_board_matches_guest(host->product, PN_GUEST_CAS) ||
         (*(volatile uint32_t *)0x900a0000u & 0x00ffffffu) != 0x101) {
         error_message("This launcher does not match the original OS or hardware model."); return 1;
     }

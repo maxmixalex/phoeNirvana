@@ -53,7 +53,7 @@ def build(runtime_path,payload_path,cycle_path,parent,cm,cx,compiler,output,sour
     pins=[pin(p)for p in sorted(set(sources))]
     identity=bytes.fromhex(storage['storage']['uuid'])+struct.pack('<4I',sectors,22528+2048*sectors,1,0)
     def array(name,data):return 'static const unsigned char '+name+'[]={'+','.join(hex(x)for x in data)+'};\n'
-    (out/'expected_image.h').write_text('#include <stdint.h>\n#define PN_EXPECTED_MODEL 1u\n#define PN_RESOURCE_BYTES '+str(22528+2048*sectors)+'u\n'+array('pn_expected_header',payload[:128])+array('pn_resource_sha',identity))
+    (out/'expected_image.h').write_text('#include <stdint.h>\n#define PN_GUEST_CAS 1u\n#define PN_EXPECTED_MODEL 1u\n#define PN_RESOURCE_BYTES '+str(22528+2048*sectors)+'u\n'+array('pn_expected_header',payload[:128])+array('pn_resource_sha',identity))
     tag=struct.unpack('<2I',hashlib.sha256(json.dumps(dict(sources=pins,payload=pin(payload_path),identity=identity.hex()),sort_keys=True).encode()).digest()[:8])
     (out/'pn_stage_build.h').write_text('#define PN_STAGE_RECORD_ADDRESS 0x90030f00\n#define PN_STAGE_BUILD_TAG0 0x%08x\n#define PN_STAGE_BUILD_TAG1 0x%08x\n'%tag)
     includes=[ROOT/'src/cx64_boot',boot/'include',boot/'compressed',boot/'compressed/freestanding',boot/'compressed/vendor/7zip',

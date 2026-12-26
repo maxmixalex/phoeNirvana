@@ -80,7 +80,7 @@ static void letter(struct pnba_state *s, unsigned glyph, unsigned x, unsigned y,
             if (glyphs[glyph][col] & (1u<<row))
                 for (unsigned dy=0; dy<scale; ++dy)
                     for (unsigned dx=0; dx<scale; ++dx)
-                        s->pixels[(y+row*scale+dy)*s->stride+x+col*scale+dx]=c;
+                        s->pixels[pnba_index(s->stride,x+col*scale+dx,y+row*scale+dy)]=c;
 }
 void pnba_pulse(volatile uint16_t *pixels, uint32_t stride, uint32_t format,
                 uint32_t sequence) {
@@ -116,21 +116,21 @@ void pnba_pulse(volatile uint16_t *pixels, uint32_t stride, uint32_t format,
                 if (y!=3u && (x==2u || x==157u)) {r>>=1;g>>=1;b>>=1;}
                 c=color(format,(uint16_t)((r<<11)|(g<<5)|b));
             }
-            pixels[(PNBA_BAR_Y+y)*stride+PNBA_BAR_X+x]=c;
+            pixels[pnba_index(stride,PNBA_BAR_X+x,PNBA_BAR_Y+y)]=c;
         }
     }
 }
 int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
                uint32_t stride, uint32_t format, uint32_t owner, uint32_t tick) {
-    if (!s || !pixels || ((uintptr_t)pixels & 1u) || stride<PNBA_WIDTH ||
+    if (!s || !pixels || ((uintptr_t)pixels & 1u) || pnba_storage_width(stride)<PNBA_WIDTH ||
         stride>4096u || format>PNBA_BGR565 || owner<1u || owner>3u ||
-        count<(size_t)stride*PNBA_HEIGHT ||
-        (uintptr_t)pixels>UINTPTR_MAX-(size_t)stride*PNBA_HEIGHT*sizeof(uint16_t)) return 0;
+        count<(size_t)pnba_storage_width(stride)*PNBA_HEIGHT ||
+        (uintptr_t)pixels>UINTPTR_MAX-(size_t)pnba_storage_width(stride)*PNBA_HEIGHT*sizeof(uint16_t)) return 0;
     if (s->active) return 0; /* No implicit takeover of a live owner. */
     s->pixels=pixels;s->stride=stride;s->owner=owner;s->format=format;
     s->last_tick=tick&0xffffu;s->frame=0;s->stage=0;s->error=0;s->updates=0;s->active=1;
     for (unsigned y=0; y<PNBA_HEIGHT; ++y)
-        for (unsigned x=0; x<PNBA_WIDTH; ++x) pixels[y*stride+x]=0;
+        for (unsigned x=0; x<PNBA_WIDTH; ++x) pixels[y*pnba_storage_width(stride)+x]=0;
     unsigned x=0,y=0;
     for (unsigned i=0; i<sizeof(pn_logo_runs); ++i) {
         unsigned token=pn_logo_runs[i],count=(token&15u)+1u;
@@ -138,7 +138,7 @@ int pnba_begin(struct pnba_state *s, volatile uint16_t *pixels, size_t count,
         uint16_t shade=pn_logo_gray[token>>4]; /* Neutral in RGB and BGR565. */
         while (count--) {
             if (y>=PNBA_LOGO_HEIGHT) return 0;
-            s->pixels[(PNBA_LOGO_Y+y)*stride+PNBA_LOGO_X+x]=shade;
+            s->pixels[pnba_index(stride,PNBA_LOGO_X+x,PNBA_LOGO_Y+y)]=shade;
             if (++x==PNBA_LOGO_WIDTH) {x=0;++y;}
         }
     }
@@ -207,7 +207,7 @@ int pnba_caption(volatile uint16_t *pixels,uint32_t stride,uint32_t stage) {
     /* One small line in the existing owner's frame. Glyph advances, signed
      * bearings and all 13 original rows are kept without scaling or smoothing. */
     for(unsigned y=0;y<PNBA_TEXT_HEIGHT;++y)
-        for(unsigned x=0;x<PNBA_WIDTH;++x)pixels[(PNBA_TEXT_Y+y)*stride+x]=0;
+        for(unsigned x=0;x<PNBA_WIDTH;++x)pixels[pnba_index(stride,x,PNBA_TEXT_Y+y)]=0;
     unsigned pen=(PNBA_WIDTH-width)/2u;
     for(unsigned i=0;i<used;++i) {
         const struct pn_boot_glyph *g=&pn_boot_font_glyphs[pn_boot_font_map[(unsigned char)text[i]-32u]];
@@ -217,7 +217,7 @@ int pnba_caption(volatile uint16_t *pixels,uint32_t stride,uint32_t stage) {
                 if(g->rows[y]&(0x80u>>x)) {
                     int pixel=left+(int)x;
                     if(pixel>=0 && pixel<(int)PNBA_WIDTH)
-                        pixels[(PNBA_TEXT_Y+y)*stride+(unsigned)pixel]=0xffffu;
+                        pixels[pnba_index(stride,(unsigned)pixel,PNBA_TEXT_Y+y)]=0xffffu;
                 }
         pen+=g->advance;
     }
@@ -259,12 +259,12 @@ int pnba_error(struct pnba_state *s, uint32_t owner, uint32_t error) {
     s->error=error;
     for (unsigned y=0; y<PNBA_BAR_HEIGHT; ++y)
         for (unsigned x=0; x<PNBA_BAR_WIDTH; ++x)
-            s->pixels[(PNBA_BAR_Y+y)*s->stride+PNBA_BAR_X+x]=color(s->format,0xb904u);
+            s->pixels[pnba_index(s->stride,PNBA_BAR_X+x,PNBA_BAR_Y+y)]=color(s->format,0xb904u);
     ++s->updates;
     for (unsigned y=134; y<170; ++y)
         for (unsigned x=y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?0u:79u;
              x<(y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?PNBA_WIDTH:239u); ++x)
-            s->pixels[y*s->stride+x]=0;
+            s->pixels[pnba_index(s->stride,x,y)]=0;
     stop_text(s,"STARTUP STOPPED",118u,136u);
     letter(s,14u,128u,148u,1u,0xe73cu); /* E followed by the exact hex code. */
     for (unsigned i=0; i<8; ++i) letter(s,(error>>(28u-i*4u))&15u,136u+i*6u,148u,1u,0xe73cu);

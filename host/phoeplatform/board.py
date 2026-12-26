@@ -201,7 +201,9 @@ def inspect_report(
         "layout": {0: "y*320+x", 2: "x*240+y"}.get(lcd, "unknown"),
         "pl111": [t0, t1, t2, t3, control],
         "brightness": pwm,
-        "scan": [(((t0 >> 2) & 63) + 1) * 16, (t1 & 1023) + 1],
+        # HW-W can report PPL=320 while the TFT clock counts 240 pixels per line.
+        "ppl": (((t0 >> 2) & 63) + 1) * 16,
+        "scan": [((t2 >> 16) & 1023) + 1, (t1 & 1023) + 1],
         "lcd_spi": list(struct.iter_unpack("<2I", data[112:176][: 8 * board.lcd_spi_count])),
         "backlight": struct.unpack_from("<3Hh", data, 176),
     }

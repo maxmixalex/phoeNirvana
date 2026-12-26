@@ -279,7 +279,7 @@ def main():
         '/* Verified existing paired PNCZ header; payload not rewritten. The legacy\n'
         ' * resource argument now carries UUID/capacity/protocol, never a SHA. */\n'
         '#ifndef PN_EXPECTED_IMAGE_H\n#define PN_EXPECTED_IMAGE_H\n'
-        '#include <stdint.h>\n#define PN_EXPECTED_MODEL 2u\n'
+        '#include <stdint.h>\n#define PN_GUEST_CAS 1u\n#define PN_EXPECTED_MODEL 2u\n'
         f'#define PN_RESOURCE_BYTES {container_bytes}u\n'+array('pn_expected_header',header)+
         array('pn_resource_sha',identity)+'#endif\n')
     if capacity_family:

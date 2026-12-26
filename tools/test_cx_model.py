@@ -30,6 +30,8 @@ def panel_payload() -> bytes:
 def exercise(harness: Path, work: Path) -> None:
     def run(*args: str, model: str = "cx", expect: int = 0) -> None:
         cmd = [str(harness), "--model", model]
+        if model == "cx":
+            cmd += ["--cx-asic", "0x10000101"]
         if model == "cm-cas":
             cmd += ["--cm-identity-profile", "baseline-cm-cas"]
         completed = subprocess.run(
@@ -74,6 +76,9 @@ def exercise(harness: Path, work: Path) -> None:
         offset = (x + 320 * y) * 3
         if pixels[offset : offset + 3].hex() != rgb:
             raise ValueError(f"unexpected HW-W pixel at {x}, {y}")
+    data = json.loads((work / "summary.json").read_text())
+    if data["cx_identity_profile"]["asic_900a0000"] != 0x10000101:
+        raise ValueError("model ignored the reported silicon revision")
     run("--snapshot-in", "snap", "--observe-only", "--frame", "restored.ppm")
     if frame != (work / "restored.ppm").read_bytes():
         raise ValueError("snapshot did not preserve the frame")

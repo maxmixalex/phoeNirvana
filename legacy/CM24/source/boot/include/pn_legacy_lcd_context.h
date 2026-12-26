@@ -9,6 +9,19 @@
 #include <stdint.h>
 
 #define PN_LCD_BOOT_MAGIC 0x444c4e50u /* bytes: P N L D */
+
+/* Logical size remains 320 x 240. Some W panels run a 240-clock TFT
+ * line even though TIM0.PPL retains the legacy 320-pixel setting. */
+static inline uint32_t pn_lcd_stride(uint32_t t0, uint32_t t1, uint32_t t2) {
+    uint32_t ppl = (((t0 >> 2) & 63u) + 1u) * 16u;
+    uint32_t lines = (t1 & 1023u) + 1u;
+    uint32_t clocks = ((t2 >> 16) & 1023u) + 1u;
+    if (ppl == 320u && lines == 240u && clocks == 320u)
+        return 320u;
+    if ((ppl == 320u || ppl == 240u) && lines == 320u && clocks == 240u)
+        return 240u;
+    return 0;
+}
 #define PN_LCD_BOOT_VERSION 1u
 #define PN_LCD_BOOT_BYTES 0x80u
 #define PN_LCD_BOOT_OFFSET 0x420u

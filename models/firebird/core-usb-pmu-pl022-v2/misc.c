@@ -10,6 +10,7 @@
 #include "mem.h"
 
 uint32_t pn_cm_identity_profile = PN_CM_IDENTITY_UNSET;
+uint32_t pn_cx_asic = 0x101u;
 
 // Miscellaneous hardware modules deemed too trivial to get their own files
 

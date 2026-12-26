@@ -28,10 +28,8 @@ static int animation_capture(void *owner,struct pnla_frame *frame) {
     uint32_t cfg=lcd[6],fb=lcd[4],bytes=PNBA_WIDTH*PNBA_HEIGHT*2u;
     /* Same enabled, powered, single TFT 565 contract as capture_display.
      * BEBO/BEPO are conservatively unsupported; BGR is handled by renderer. */
-    if ((cfg&0xebfu)!=0x82du ||
-        (((lcd[0]>>2)&0x3fu)+1u)*16u!=PNBA_WIDTH ||
-        (lcd[1]&0x3ffu)+1u!=PNBA_HEIGHT ||
-        ((lcd[2]>>16)&0x3ffu)+1u!=PNBA_WIDTH ||
+    uint32_t stride=pn_lcd_stride(lcd[0],lcd[1],lcd[2]);
+    if ((cfg&0xebfu)!=0x82du || !stride || pnba_storage_width(stride)!=PNBA_WIDTH ||
         (fb&3u) || !pn_range(fb,bytes,PN_RAM_BASE,h->ram) ||
         !pn_range((uint32_t)h->backup,bytes,PN_RAM_BASE,h->ram)) return 0;
     __asm__ volatile("mov %0,sp":"=r"(sp));
@@ -56,7 +54,7 @@ static int animation_capture(void *owner,struct pnla_frame *frame) {
     frame->pixels=(volatile uint16_t *)fb;frame->count=PNBA_WIDTH*PNBA_HEIGHT;
     /* PL111 RGB mode puts red at bits4:0. Bit8 swaps it to bits15:11,
      * which is the renderer's conventional PNBA_RGB565 representation. */
-    frame->stride=PNBA_WIDTH;frame->format=(cfg&0x100u)?PNBA_RGB565:PNBA_BGR565;
+    frame->stride=stride;frame->format=(cfg&0x100u)?PNBA_RGB565:PNBA_BGR565;
     frame->signature=cfg;return 1;
 }
 static void animation_prepare(void *owner) {
@@ -69,6 +67,18 @@ static void animation_prepare(void *owner) {
 static void animation_publish(void *owner,volatile uint16_t *pixels,
                                uint32_t stride,uint32_t y,uint32_t rows) {
     (void)owner;
+    if (pnba_columns(stride)) {
+        /* The logical dirty strip spans part of every physical column. */
+        for (unsigned x=0;x<PNBA_WIDTH;x++) {
+            uint32_t first=(uint32_t)(pixels+x*stride+y)&~31u;
+            uint32_t end=((uint32_t)(pixels+x*stride+y+rows)+31u)&~31u;
+            for (uint32_t p=first;p<end;p+=32u)
+                __asm__ volatile("mcr p15,0,%0,c7,c10,1"::"r"(p):"memory");
+        }
+        uint32_t zero=0;
+        __asm__ volatile("mcr p15,0,%0,c7,c10,4"::"r"(zero):"memory");
+        return;
+    }
     uint32_t first=(uint32_t)(pixels+y*stride)&~31u;
     uint32_t end=((uint32_t)(pixels+(y+rows)*stride)+31u)&~31u;
     for (uint32_t p=first;p<end;p+=32u)

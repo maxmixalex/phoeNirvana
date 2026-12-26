@@ -22,6 +22,23 @@
 #define PNBA_RGB565 0u
 #define PNBA_BGR565 1u
 
+/* A pitch of exactly 240 means packed columns on W displays.
+ * All other accepted pitches are in physical row-major pixels. */
+static inline unsigned pnba_columns(uint32_t stride) {
+#if defined(PNBA_COMPACT) || defined(PN_LAUNCH_CM31_SERVICE)
+    (void)stride;
+    return 0;
+#else
+    return stride==PNBA_HEIGHT;
+#endif
+}
+static inline uint32_t pnba_index(uint32_t stride,uint32_t x,uint32_t y) {
+    return pnba_columns(stride)?x*PNBA_HEIGHT+y:y*stride+x;
+}
+static inline uint32_t pnba_storage_width(uint32_t stride) {
+    return pnba_columns(stride)?PNBA_WIDTH:stride;
+}
+
 enum pnba_stage {
     PNBA_STAGE_NONE=0,
 #define PN_BOOT_STAGE(name, text) PNBA_STAGE_##name,

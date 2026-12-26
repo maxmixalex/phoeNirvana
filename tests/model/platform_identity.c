@@ -34,6 +34,13 @@ static void refused(struct pn_platform_identity* p, unsigned asic, unsigned sign
 int main(void) {
     struct pn_platform_identity p, cm;
     unsigned cases = 0;
+    assert(pn_board_matches_guest(PN_BOARD_CX, 0));
+    assert(!pn_board_matches_guest(PN_BOARD_CX, 1));
+    assert(pn_board_matches_guest(PN_BOARD_CM_CAS, 1));
+    assert(!pn_board_matches_guest(PN_BOARD_CM_CAS, 0));
+    assert(!pn_board_matches_guest(PN_BOARD_CM, 1));
+    assert(pn_board_matches_guest(PN_BOARD_CX_CAS, 1));
+    assert(!pn_board_matches_guest(0, 0));
     const unsigned products[] = {0x11, 0x10, 0x0f, 0x10, 0x0f};
     const unsigned signatures[] = {0x102dc6b0, 0x102f0a10, 0x102f11a0, 0x103b18e0, 0x103b1f80};
     for (unsigned i = 0; i < 5; i++) {
@@ -47,6 +54,17 @@ int main(void) {
             cm = p;
         ++cases;
     }
+    fixture(0x10);
+    word(0x81c, 0x185);
+    memcpy(b, a, sizeof a);
+    assert(capture(&p, 0x10000101, 0x103b1860));
+    assert(p.product == 0x100 && p.ram_profile_bytes == (64u << 20));
+    assert(capture(&p, 0x101, 0x103b1860));
+    refused(&p, 0x10000101, 0x103b1f80);
+    word(0x81c, 0x85);
+    memcpy(b, a, sizeof a);
+    assert(capture(&p, 0x101, 0x103b1860));
+    cases += 4;
     fixture(0x11);
     b[4095] = 1;
     refused(&p, 0x10000101, signatures[0]);

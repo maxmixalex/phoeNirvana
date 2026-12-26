@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build one private CX Firebird NAND from PolyDumper files and a stock .tco.
+"""Print a Firebird command for a first-generation non-CAS CX.
 
-Boot1 remains a separate ROM. The only output is a new local emulator image.
+Use an existing raw NAND as-is, or create a new private image from Boot2 and a
+stock .tco. Boot1 remains a separate ROM. The command does not save flash changes.
 """
 
 import argparse
@@ -13,42 +14,97 @@ import tempfile
 from pathlib import Path
 
 PAGE, RAW_PAGE, CAPACITY = 2048, 2112, 128 << 20
+RAW_SIZE = CAPACITY // PAGE * RAW_PAGE
 
 
-def dump(directory: Path, part: str) -> Path:
+def find_dump(directory: Path, part: str) -> Path | None:
     for suffix in (".img.tns", ".img"):
         path = directory / (part + suffix)
         if path.is_file():
             return path
-    raise ValueError(f"missing {part}.img.tns in {directory}")
+    return None
 
 
-def prepare(harness: Path, dumps: Path, tco: Path, output: Path) -> Path:
-    if os.path.lexists(output):
-        raise FileExistsError(f"output already exists: {output}")
-    boot1, boot2 = (dump(dumps, name) for name in ("boot1", "boot2"))
+def dump(directory: Path, part: str) -> Path:
+    path = find_dump(directory, part)
+    if path is None:
+        raise ValueError(f"missing {part}.img.tns in {directory}")
+    return path
+
+
+def boot_rom(dumps: Path) -> Path:
+    boot1 = dump(dumps, "boot1")
     if boot1.stat().st_size != 512 << 10:
         raise ValueError("expected a 512 KiB PolyDumper Boot1 image")
-    # Prefer the non-identifying board report even if a raw dump is present.
+    return boot1
+
+
+def board_report(dumps: Path) -> bytes:
     board = dumps / "board.tns"
-    manuf = None
-    if board.is_file():
-        with board.open("rb") as src:
-            data = src.read(193)
-        if len(data) != 192 or data[:8] != b"PNBI\1\0\0\0":
-            raise ValueError("expected the 192-byte boardinfo report")
-        header = data[56:60] + bytes([255]) * 0x800 + data[60:64] + bytes(16) + data[64:184]
-    else:
-        manuf = dump(dumps, "manuf")
-        with manuf.open("rb") as src:
-            header = src.read(0x890)
-    if len(header) < 0x844 or struct.unpack_from("<H", header, 0x804)[0] != 0x10:
+    if not board.is_file():
+        return b""
+    with board.open("rb") as src:
+        data = src.read(193)
+    if len(data) != 192 or data[:8] != b"PNBI\1\0\0\0":
+        raise ValueError("expected the 192-byte boardinfo report")
+    if struct.unpack_from("<I", data, 20)[0]:
+        raise ValueError("board.tns does not describe a CX")
+    return data
+
+
+def partitions(header: bytes) -> tuple[int, int, int]:
+    if (
+        len(header) < 0x844
+        or struct.unpack_from("<I", header)[0] != 0x796EB03C
+        or struct.unpack_from("<I", header, 0x818)[0] != 0x4C9E5F91
+        or struct.unpack_from("<H", header, 0x804)[0] != 0x10
+    ):
         raise ValueError("expected a CX non-CAS manufacturing partition")
     diags, start, bootdata, fs = struct.unpack_from("<4I", header, 0x82C)
     if not len(header) <= start < bootdata < diags < fs < CAPACITY or any(
         n % PAGE for n in (start, bootdata, diags, fs)
     ):
         raise ValueError("invalid CX partition layout")
+    return start, bootdata, fs
+
+
+def check_raw(dumps: Path, raw: Path, report: bytes) -> Path:
+    """Check the first two physical pages only. Never open the image for writing."""
+    if ".partial" in raw.suffixes or not raw.is_file() or raw.stat().st_size != RAW_SIZE:
+        raise ValueError("expected a complete 132 MiB raw NAND (65536 pages of 2048+64 bytes)")
+    with raw.open("rb") as src:
+        pages = src.read(2 * RAW_PAGE)
+    header = pages[:PAGE] + pages[RAW_PAGE : RAW_PAGE + PAGE]
+    start, _, _ = partitions(header)
+    # PNBI omits unit identifiers. Compare just the fields it actually captures.
+    if report and header[:4] + header[0x804:0x808] + header[0x818:0x890] != report[56:184]:
+        raise ValueError("raw NAND and board.tns describe different hardware")
+    manuf = find_dump(dumps, "manuf")
+    if manuf:
+        with manuf.open("rb") as src:
+            if manuf.stat().st_size != start or src.read(len(header)) != header:
+                raise ValueError("raw NAND and the supplied manufacturing partition do not match")
+    elif not report:
+        raise ValueError("supply board.tns or manuf.img.tns alongside Boot1")
+    return boot_rom(dumps)
+
+
+def prepare(
+    harness: Path, dumps: Path, tco: Path, output: Path, report: bytes | None = None
+) -> Path:
+    if os.path.lexists(output):
+        raise FileExistsError(f"output already exists: {output}")
+    boot1, boot2 = boot_rom(dumps), dump(dumps, "boot2")
+    # Prefer the non-identifying board report even if a raw dump is present.
+    data = board_report(dumps) if report is None else report
+    manuf = None
+    if data:
+        header = data[56:60] + bytes([255]) * 0x800 + data[60:64] + bytes(16) + data[64:184]
+    else:
+        manuf = dump(dumps, "manuf")
+        with manuf.open("rb") as src:
+            header = src.read(0x890)
+    start, bootdata, fs = partitions(header)
     if (manuf and manuf.stat().st_size != start) or boot2.stat().st_size != bootdata - start:
         raise ValueError("incomplete PolyDumper partitions or dumps from different devices")
     if not tco.is_file():
@@ -94,7 +150,7 @@ def prepare(harness: Path, dumps: Path, tco: Path, output: Path) -> Path:
             check=True,
             stdout=subprocess.DEVNULL,
         )
-        if not image.is_file() or image.stat().st_size != CAPACITY // PAGE * RAW_PAGE:
+        if not image.is_file() or image.stat().st_size != RAW_SIZE:
             raise ValueError("Firebird did not produce a complete image")
         # Some Firebird builds silently accept an unreadable preload file.
         with image.open("rb") as src, boot2.open("rb") as loader:
@@ -122,19 +178,39 @@ def main() -> None:
     parser.add_argument(
         "dumps",
         type=Path,
-        help="folder with boot1.img.tns, boot2.img.tns and board.tns or manuf.img.tns",
+        help="folder with Boot1 and board.tns or manuf.img.tns (also Boot2 for .tco)",
     )
-    parser.add_argument("tco", type=Path, help="original CX non-CAS OS package")
-    parser.add_argument("output", type=Path, help="new emulator image, e.g. cx.img")
+    parser.add_argument("--raw", type=Path, help="complete 132 MiB NAND including spare bytes")
+    parser.add_argument("--cx-asic", type=lambda s: int(s, 0), help="silicon word if no board.tns")
+    parser.add_argument("tco", nargs="?", type=Path, help="original CX non-CAS OS package")
+    parser.add_argument("output", nargs="?", type=Path, help="new emulator image, e.g. cx.img")
     args = parser.parse_args()
+    if args.raw and (args.tco or args.output):
+        parser.error("--raw takes no OS or output file")
+    if not args.raw and not (args.tco and args.output):
+        parser.error("supply --raw IMAGE or both OS.tco and OUTPUT")
     try:
-        boot1 = prepare(args.harness, args.dumps, args.tco, args.output)
+        report = board_report(args.dumps)
+        silicon = args.cx_asic
+        if report:
+            observed = struct.unpack_from("<I", report, 28)[0]
+            if silicon is not None and silicon != observed:
+                parser.error("--cx-asic conflicts with board.tns")
+            silicon = observed
+        if silicon is not None and not (0 <= silicon <= 0xFFFFFFFF and silicon & 0xFFFFFF == 0x101):
+            parser.error("expected a first-generation CX silicon word")
+        if args.raw:
+            boot1 = check_raw(args.dumps, args.raw, report)
+        else:
+            boot1 = prepare(args.harness, args.dumps, args.tco, args.output, report)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
-    print(
-        "Firebird arguments:",
-        shlex.join(["--model", "cx", "--boot1", str(boot1), "--flash", str(args.output)]),
-    )
+    command = [str(args.harness.resolve()), "--model", "cx"]
+    if silicon is not None:
+        command += ["--cx-asic", hex(silicon)]
+    flash = args.raw or args.output
+    command += ["--boot1", str(boot1.resolve()), "--flash", str(flash.resolve()), "--entry", "0"]
+    print(shlex.join(command))
 
 
 if __name__ == "__main__":

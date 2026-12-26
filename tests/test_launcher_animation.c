@@ -2,6 +2,7 @@
  * Actual renderer/session code with explicit host display/cache/IRQ fixtures.
  * No MMIO, firmware, framebuffer screenshot or guest qualification. */
 #include "pn_launcher_animation.h"
+#include "pn_legacy_lcd_context.h"
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
@@ -10,7 +11,7 @@
 struct fixture {
     uint32_t mask,tick,locks,unlocks,captures,prepares,publishes;
     uint32_t last_y,last_rows;
-    int available,changed;
+    int available,changed,columns;
     uint16_t guard0[16],pixels[320*240],guard1[16],backup[320*240];
 };
 static uint32_t lock(void *p) {
@@ -23,14 +24,14 @@ static uint32_t ticks(void *p) {return ((struct fixture *)p)->tick;}
 static int capture(void *p,struct pnla_frame *out) {
     struct fixture *f=p;assert(f->mask==0xc0);++f->captures;
     if (!f->available) return 0;
-    out->pixels=f->pixels;out->count=320*240;out->stride=320;
+    out->pixels=f->pixels;out->count=320*240;out->stride=f->columns?240:320;
     out->format=PNBA_RGB565;out->signature=(uint32_t)f->changed;return 1;
 }
 static void prepare(void *p) {
     struct fixture *f=p;assert(f->mask==0xc0);assert(f->prepares==f->publishes);++f->prepares;
 }
 static void publish(void *p,volatile uint16_t *pixels,uint32_t stride,uint32_t y,uint32_t rows) {
-    struct fixture *f=p;assert(f->mask==0xc0);assert(pixels==f->pixels && stride==320);
+    struct fixture *f=p;assert(f->mask==0xc0);assert(pixels==f->pixels && stride==(f->columns?240u:320u));
     assert(f->prepares==f->publishes+1 && rows && y+rows<=240);
     ++f->publishes;f->last_y=y;f->last_rows=rows;
 }
@@ -87,6 +88,29 @@ int main(void) {
     assert(!pnla_begin(&s,&ops,&f,0,320*240));
     assert(!pnla_begin(&s,&ops,&f,f.backup,320*240-1));
     assert(!f.prepares && !f.publishes);preserved(&f);
+    /* Logical 320 x 240 on both panels. One uses 240-word columns even
+     * though TIM0.PPL still reports 320 on the original driver. */
+    assert(pn_lcd_stride(0x2632014c,0x0402093f,0x00ef7800)==240);
+    assert(pn_lcd_stride(14u<<2,319,239u<<16)==240);
+    assert(!pn_lcd_stride(19u<<2,319,319u<<16));
+    assert(pn_lcd_stride(19u<<2,239,319u<<16)==320);
+    static struct fixture portrait;
+    struct pnla_state t;
+    initialize(&f,&s);initialize(&portrait,&t);portrait.columns=1;
+    for(unsigned i=0;i<320*240;i++)portrait.pixels[i]=old[i]=(uint16_t)(i+197u);
+    assert(pnla_begin(&s,&ops,&f,f.backup,320*240));
+    assert(pnla_begin(&t,&ops,&portrait,portrait.backup,320*240));
+    for(unsigned phase=0;phase<3;phase++) {
+        if(phase==1) {
+            pnla_progress(&s,PNLA_CONTAINER,59,100);
+            pnla_progress(&t,PNLA_CONTAINER,59,100);
+        }
+        if(phase==2) {pnla_failure(&s,0xf0123u);pnla_failure(&t,0xf0123u);}
+        for(unsigned y=0;y<240;y++)for(unsigned x=0;x<320;x++)
+            assert(f.pixels[y*320+x]==portrait.pixels[x*240+y]);
+    }
+    pnla_restore(&t);pnla_restore(&s);
+    assert(!memcmp(old,portrait.pixels,sizeof old));preserved(&portrait);
     /* Counter wrap is observed, never polled or treated as a delay. */
     initialize(&f,&s);f.tick=400;assert(pnla_begin(&s,&ops,&f,f.backup,320*240));
     f.tick=(400-PNBA_FRAME_TICKS)&65535u;pnla_progress(&s,0,0,0);

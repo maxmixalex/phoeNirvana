@@ -18,6 +18,21 @@ PYTHON = (
     "tools/test_cx64_raster_arm.py",
     "tools/test_cx_model.py",
     "tools/prepare_cx.py",
+    "tools/nand/page/nfc_binding.py",
+    "tools/nand/web/build_receiver.py",
+)
+NAND_TESTS = (
+    "tools/nand/device/check_capture.py",
+    "tools/nand/device/check_packet.py",
+    "tools/nand/page/check_raw.py",
+    "tools/nand/web/test_browser.py",
+)
+NAND_ARM = (
+    "tools/nand/device/capture.c",
+    "tools/nand/device/link_cm.c",
+    "tools/nand/device/link_cx.c",
+    "tools/nand/device/mem.c",
+    "tools/nand/page/cx_raw_read.c",
 )
 BOARD = "host/phoeplatform/board.py"
 IDENTITY = (f"{BOOT}/src/platform_identity.c", "tests/model/platform_identity.c")
@@ -31,6 +46,9 @@ C = (
     "src/launcher_v2/disk_grow.c",
 )
 FORMAT_ONLY = (
+    *NAND_ARM,
+    "tools/nand/device/link.h",
+    "tools/nand/device/raw_read.h",
     f"{BOOT}/include/pn_platform_identity.h",
     f"{CODEC}/pn_compressed.h",
     "src/launcher_v2/disk_ui.h",
@@ -62,9 +80,9 @@ def run(*args: str) -> None:
 def check(task: str) -> None:
     if task == "lint-check":
         run("ruff", "check", "--select", "E9,F821,F822,F823", ".")
-        run("ruff", "check", *PYTHON, BOARD)
+        run("ruff", "check", *PYTHON, BOARD, *NAND_TESTS)
     elif task == "format-check":
-        run("ruff", "format", "--check", *PYTHON, BOARD)
+        run("ruff", "format", "--check", *PYTHON, BOARD, *NAND_TESTS)
     elif task == "type-check":
         run("mypy", *PYTHON)
         # The parent package also imports the legacy, untyped CM catalog.
@@ -73,6 +91,22 @@ def check(task: str) -> None:
         run("clang-format", "--dry-run", "--Werror", *C, *FORMAT_ONLY)
     elif task == "c-tidy":
         run("clang-tidy", "--quiet", *C, "--", *FLAGS)
+        # The native IO request has 32-bit pointers. Its ABI uses absolute
+        # firmware addresses for the device table and service entry points.
+        for target in ("CX", "CM"):
+            run(
+                "clang-tidy",
+                "--quiet",
+                "--checks=-performance-no-int-to-ptr",
+                NAND_ARM[0],
+                *(NAND_ARM[1:] if target == "CX" else ()),
+                "--",
+                "--target=arm-none-eabi",
+                "-ffreestanding",
+                f"-DPN_{target}",
+                "-Itools/nand/device",
+                *FLAGS,
+            )
         with TemporaryDirectory() as folder:
             # Shape-only declarations for analysis without any private inputs.
             root = Path(folder)
@@ -108,8 +142,20 @@ def check(task: str) -> None:
             exe = str(Path(folder) / "identity")
             run("cc", *FLAGS, *IDENTITY, "-o", exe)
             run(exe)
+            for test in ("test_launcher_animation", "test_boot_animation"):
+                run(
+                    "cc",
+                    *FLAGS,
+                    "-Isrc/boot_display",
+                    f"tests/{test}.c",
+                    "src/boot_display/pn_boot_animation.c",
+                    "src/boot_display/pn_launcher_animation.c",
+                    "-o",
+                    exe,
+                )
+                run(exe)
     elif task == "format":
-        run("ruff", "format", *PYTHON)
+        run("ruff", "format", *PYTHON, BOARD, *NAND_TESTS)
         run("clang-format", "-i", *C, *FORMAT_ONLY)
     elif task == "static-check":
         for name in CHECKS:

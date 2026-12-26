@@ -81,7 +81,7 @@ def expected_header(container, resource):
     return ("/* Generated from fully validated paired inputs. */\n"
             "#ifndef PN_EXPECTED_IMAGE_H\n#define PN_EXPECTED_IMAGE_H\n"
             "#include <stdint.h>\n"
-            f"#define PN_EXPECTED_MODEL {info['model_mask']}u\n"
+            f"#define PN_GUEST_CAS 1u\n#define PN_EXPECTED_MODEL {info['model_mask']}u\n"
             f"#define PN_RESOURCE_BYTES {len(resource)}u\n" +
             array("pn_expected_header", container[:128]) +
             array("pn_resource_sha", hashlib.sha256(resource).digest()) +

@@ -56,8 +56,11 @@ int pn_platform_identity_capture(struct pn_platform_identity* out, const uint8_t
     uint32_t product = signature_product(signature), difference = 0;
     for (unsigned i = 0; i < 4096; i++)
         difference |= a[i] ^ b[i];
+    uint32_t flags = rd32(a + 0x81c);
+    int color_panel =
+        flags == 5u || (PN_BOARD_MODEL(product) == 1u && (flags == 0x85u || flags == 0x185u));
     if (difference || !product || (asic & 0x00ffffffu) != 0x101u || rd32(a) != 0x796eb03cu ||
-        rd32(a + 0x818) != 0x4c9e5f91u || rd16(a + 0x804) != product || rd32(a + 0x81c) != 5 ||
+        rd32(a + 0x818) != 0x4c9e5f91u || rd16(a + 0x804) != product || !color_panel ||
         rd32(a + 0x830) != 0x20000u || rd32(a + 0x834) != 0x2c0000u ||
         rd32(a + 0x82c) != 0x320000u || rd32(a + 0x838) != 0x400000u || rd16(a + 0x824) != 320 ||
         rd16(a + 0x826) != 240 || rd16(a + 0x828) != 16 || rd16(a + 0x82a) != 1 ||

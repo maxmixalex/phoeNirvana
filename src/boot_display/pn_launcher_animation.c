@@ -23,18 +23,18 @@ int pnla_begin(struct pnla_state *s,const struct pnla_ops *ops,void *owner,
     if (ok) {
         /* Reject renderer arguments before cache work or any pixel store. */
         const struct pnla_frame *f=&s->frame;
-        ok=f->pixels && !((uintptr_t)f->pixels&1u) && f->stride>=PNBA_WIDTH &&
+        ok=f->pixels && !((uintptr_t)f->pixels&1u) && pnba_storage_width(f->stride)>=PNBA_WIDTH &&
            f->stride<=4096u && f->format<=PNBA_BGR565 &&
-           f->count>=(size_t)f->stride*PNBA_HEIGHT &&
-           (uintptr_t)f->pixels<=UINTPTR_MAX-(size_t)f->stride*PNBA_HEIGHT*2u;
+           f->count>=(size_t)pnba_storage_width(f->stride)*PNBA_HEIGHT &&
+           (uintptr_t)f->pixels<=UINTPTR_MAX-(size_t)pnba_storage_width(f->stride)*PNBA_HEIGHT*2u;
         if (ok) ok=(uintptr_t)backup+PNBA_WIDTH*PNBA_HEIGHT*2u<=(uintptr_t)f->pixels ||
-                   (uintptr_t)f->pixels+(size_t)f->stride*PNBA_HEIGHT*2u<=(uintptr_t)backup;
+                   (uintptr_t)f->pixels+(size_t)pnba_storage_width(f->stride)*PNBA_HEIGHT*2u<=(uintptr_t)backup;
     }
     if (ok) {
         ops->prepare(owner);
         for(unsigned y=0;y<PNBA_HEIGHT;y++)
             for(unsigned x=0;x<PNBA_WIDTH;x++)
-                backup[y*PNBA_WIDTH+x]=s->frame.pixels[y*s->frame.stride+x];
+                backup[y*PNBA_WIDTH+x]=s->frame.pixels[y*pnba_storage_width(s->frame.stride)+x];
         s->backup=backup;
         ok=pnba_begin(&s->render,s->frame.pixels,s->frame.count,s->frame.stride,
                       s->frame.format,PNBA_OWNER_LAUNCHER,ops->ticks(owner));
@@ -85,7 +85,7 @@ void pnla_restore(struct pnla_state *s) {
             ops->prepare(s->owner);
             for(unsigned y=0;y<PNBA_HEIGHT;y++)
                 for(unsigned x=0;x<PNBA_WIDTH;x++)
-                    s->frame.pixels[y*s->frame.stride+x]=s->backup[y*PNBA_WIDTH+x];
+                    s->frame.pixels[y*pnba_storage_width(s->frame.stride)+x]=s->backup[y*PNBA_WIDTH+x];
             ops->publish(s->owner,s->frame.pixels,s->frame.stride,0,PNBA_HEIGHT);
         }
         ops->unlock(s->owner,mask);

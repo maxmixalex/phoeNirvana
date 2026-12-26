@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  />
+  <title>phoeNirvana · NAND 备份</title>
+  <style>
+    :root {
+      font:
+        16px/1.62 system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+      color: #1c2d41;
+      background: #f3f5f8;
+      --blue: #1857ae;
+      --muted: #536479;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 780px;
+      padding: 5vh 24px 26px;
+    }
+    header,
+    section,
+    .toolbar,
+    footer,
+    .metrics {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer,
+    .metrics {
+      justify-content: space-between;
+    }
+    header {
+      padding-bottom: 16px;
+      border-bottom: 1px solid #cbd4df;
+    }
+    header span,
+    small,
+    footer,
+    p {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .brand {
+      position: relative;
+      overflow: hidden;
+      width: 178px;
+      height: 29px;
+    }
+    .brand img {
+      width: 264px;
+      position: absolute;
+      left: -43px;
+      top: -73px;
+    }
+    h1 {
+      font-size: 1.9rem;
+      font-weight: 680;
+      letter-spacing: -0.02em;
+      margin: 1.2em 0 0;
+    }
+    p {
+      margin: 0.24em 0 1.45em;
+    }
+    ol {
+      font-size: 0.965rem;
+      padding-left: 1.6em;
+      margin: 0 0 1.6em;
+    }
+    li {
+      padding-left: 0.4em;
+      margin: 0.44em 0;
+    }
+    li::marker {
+      color: var(--blue);
+      font-weight: 650;
+    }
+    code {
+      font:
+        0.96em Consolas,
+        monospace;
+      background: #e3eaf4;
+      color: #174274;
+      border-radius: 4px;
+      padding: 0.05em 0.23em;
+    }
+    section {
+      display: block;
+      border: 1px solid #d3ddea;
+      background: white;
+      border-radius: 14px;
+      padding: 24px 27px;
+      box-shadow: 0 2px 3px #18355405;
+    }
+    .metrics {
+      font-size: 0.9em;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    #percent {
+      font-size: 1.65rem;
+      color: #172d4d;
+      line-height: 1.2;
+    }
+    progress {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 100%;
+      height: 0.65rem;
+      border: none;
+      border-radius: 4px;
+      overflow: hidden;
+      display: block;
+      margin: 14px 0;
+    }
+    progress::-webkit-progress-bar {
+      background: #e5eaf1;
+    }
+    progress::-webkit-progress-value {
+      background: var(--blue);
+    }
+    #status {
+      font-weight: 570;
+      overflow-wrap: anywhere;
+      margin-top: 16px;
+    }
+    #status.error {
+      color: #a2331d;
+    }
+    #speed {
+      display: block;
+      font-size: 0.85em;
+      margin: 0;
+      min-height: 1.55em;
+      font-variant-numeric: tabular-nums;
+    }
+    .toolbar {
+      margin-top: 22px;
+      gap: 10px;
+    }
+    button {
+      appearance: none;
+      line-height: 1.4;
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 0.94rem;
+      border-radius: 8px;
+      padding: 11px 18px;
+      background: #fff;
+      color: var(--blue);
+      border: 1px solid #b9c8dc;
+      cursor: pointer;
+    }
+    button.primary {
+      color: white;
+      background: var(--blue);
+      border-color: var(--blue);
+    }
+    button:not(:disabled):hover {
+      filter: brightness(0.91);
+    }
+    button:focus-visible {
+      outline: 3px solid #ee8123;
+      outline-offset: 3px;
+    }
+    button:disabled {
+      opacity: 0.53;
+      cursor: default;
+    }
+    button.text {
+      font-weight: 500;
+      border: none;
+      background: none;
+      padding: 0.25em 0;
+      font-size: 0.875rem;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    footer {
+      margin-top: 16px;
+    }
+    footer span {
+      flex: 1;
+      min-width: 65%;
+      font-size: 0.9em;
+    }
+    details {
+      margin-top: 21px;
+      padding-top: 16px;
+      border-top: 1px solid #ccd7e3;
+      font-size: 0.89em;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 550;
+    }
+    details p {
+      margin: 0.75em 0;
+      font-size: 0.98em;
+    }
+    @media (max-width: 480px) {
+      body {
+        padding: 17px;
+      }
+      section {
+        padding: 17px;
+      }
+      h1 {
+        font-size: 1.55rem;
+      }
+      .toolbar button {
+        flex-grow: 1;
+      }
+      header {
+        gap: 5px;
+      }
+      code {
+        word-break: break-word;
+      }
+    }
+  </style>
+  <header>
+    <div class="brand"><img alt="phoeNirvana" src="data:image/png;base64,__LOGO__" /></div>
+    <span>TI-Nspire · WebUSB</span>
+  </header>
+  <main>
+    <h1>备份 NAND</h1>
+    <p>整盘 132 MiB，包含每页的 64 字节 OOB。只读，数据留在这台电脑上。</p>
+    <ol>
+      <li>在原厂系统传入导出程序。CX 非 CAS 4.5.0 用 <code>nand.tns</code>，CM-C CAS 3.1.0 用 <code>nand-cm.tns</code>。</li>
+      <li>关闭 WebTILP，重新插拔 USB。点击下方连接按钮，选择 TI-Nspire。</li>
+      <li>看到“已连接”后，在计算器上打开导出程序。保持电脑唤醒，传输完成后保存文件。</li>
+    </ol>
+    <section aria-label="备份进度">
+      <div class="metrics"><strong id="percent">0%</strong><span id="count">0 / 65,536 页</span></div>
+      <progress id="progress" value="0" max="65536" aria-label="已接收页数"></progress>
+      <div id="status" role="status">正在打开本地缓存…</div>
+      <p id="speed"></p>
+      <div class="toolbar">
+        <button class="primary" id="start" disabled>连接计算器</button>
+        <button id="pause" hidden>暂停</button>
+        <button id="save" hidden>保存 RAW</button>
+        <button class="text" id="clear" hidden>清除缓存</button>
+      </div>
+    </section>
+    <footer>
+      <span>每 128 页自动保存进度。请用同一浏览器、同一用户和原机继续，避免使用无痕模式。</span>
+    </footer>
+    <details>
+      <summary>连接失败或中断了怎么办？</summary>
+      <p>
+        在电脑上用 Chrome 或 Edge 打开这个文件。Windows 需使用能正常运行 WebTILP 的 WinUSB
+        驱动。先关掉其他占用设备的页面或软件。
+      </p>
+      <p>
+        暂停或掉线后，先等计算器上的程序退出。CX 掉线后可能还要等约 1 分钟，无需按 Reset。
+        重新插拔 USB，点击“连接并继续”，看到“已连接”后再打开计算器上的导出程序。
+      </p>
+      <p>
+        强行关闭网页会丢失尚未提交的一批数据。取回文件前不要清理浏览器数据。
+      </p>
+      <p>
+        如果某一页反复报错，先保存部分数据并记下页号与返回码。部分文件以后缀 .partial.raw
+        标明。读取期间原厂系统仍可能更新文件，续传的结果不保证是同一时刻的快照。
+      </p>
+      <p>RAW 可能含私人文档和设备标识。保存后请妥善保管并清除本页缓存。此工具不提供刷写或还原功能。</p>
+    </details>
+  </main>
+  <script>
+    /*__PROTOCOL__*/
+  </script>
+  <script>
+    /*__STORAGE__*/
+  </script>
+  <script>
+    /*__USB__*/
+  </script>
+  <script>
+    /*__UI__*/
+  </script>
+</html>

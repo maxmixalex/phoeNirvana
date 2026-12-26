@@ -74,7 +74,7 @@ def main():
         '/* Paired hypothetical PNCZ header; payload not emitted. The legacy\n'
         ' * resource argument now carries UUID/capacity/protocol, never a SHA. */\n'
         '#ifndef PN_EXPECTED_IMAGE_H\n#define PN_EXPECTED_IMAGE_H\n'
-        '#include <stdint.h>\n#define PN_EXPECTED_MODEL 2u\n'
+        '#include <stdint.h>\n#define PN_GUEST_CAS 1u\n#define PN_EXPECTED_MODEL 2u\n'
         '#define PN_RESOURCE_BYTES 31879168u\n'+array('pn_expected_header',header)+
         array('pn_resource_sha',identity)+'#endif\n')
     build_id=hashlib.sha256(json.dumps(dict(sources=sources,header=header.hex(),identity=identity.hex()),sort_keys=True).encode()).digest()
