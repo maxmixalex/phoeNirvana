@@ -102,6 +102,10 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
     if (!cx_input(bytes) || source < CX_RAM || source > CX_TOP - sizeof(transfer) ||
         (source & 4095u) || model != 1 || !n || n > PN_BOOT_CONTEXT_DRAM - PN_FINAL_TRAMPOLINE)
         pn_watchdog_reset_original();
+    /* The CX slot is first probed here, under physical addressing. It is
+     * optional and has no bearing on the success or failure of launch. */
+    if (pn_stage_begin())
+        pn_stage_note(PN_STAGE_SRAM_BSS_READY, bytes, source);
     uint32_t control = pn_compressed_icache_enable();
     memcpy(&transfer, (const void*)source, sizeof(transfer));
     pnda_move_input(gather(bytes), bytes);
@@ -119,9 +123,12 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
     table[0xa40] = 0xa400041eu;
     table[0x900] = 0x90000412u;
     table[0xc00] = 0xc0000412u;
+    pn_stage_note(PN_STAGE_LZMA, bytes, CX_LENGTH);
     int rc = pn_cm_decode_cached(header, bytes, (void*)CX_RAM, CX_LENGTH);
-    if (rc || !bind_guest(&transfer.bindings) || !pnda_handoff())
+    if (rc || !bind_guest(&transfer.bindings) || !pnda_handoff()) {
+        pn_stage_failure(rc ? PN_STAGE_ERROR_DECODE : PN_STAGE_ERROR_RUNTIME_BINDING, rc, bytes);
         pn_watchdog_reset_original();
+    }
     pn_compressed_icache_restore(control);
     memcpy((void*)PN_FINAL_TRAMPOLINE, pn_compressed_final_begin, n);
     memcpy((void*)PN_BOOT_CONTEXT_DRAM, (const void*)PN_BOOT_CONTEXT_SRAM, PN_BOOT_CONTEXT_BYTES);

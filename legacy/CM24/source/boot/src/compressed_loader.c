@@ -383,6 +383,16 @@ static int journal_mmio_mapping(uint32_t address, uint32_t ram) {
     const volatile uint32_t *l2 = (const volatile uint32_t *)(d & 0xfffffc00u);
     return !(l2[(address >> 12) & 255u] & 8u);
 }
+#ifdef PN_UNIFIED
+int pn_last_boot_words(unsigned int words[14]) {
+    struct pn_stage_record record;
+    if (!journal_mmio_mapping(PN_STAGE_RECORD_ADDRESS, PN_CX_RAM_BYTES)) return 0;
+    pn_stage_read(&record);
+    if (!pn_stage_record_valid(&record)) return 0;
+    for (unsigned i = 0; i < 14; ++i) words[i] = record.word[i];
+    return 1;
+}
+#endif
 /* Snapshot the original firmware handoff before the first allocation can reuse
  * its DRAM records. ROM entry values are checked after switching to physical
  * addressing; old OS virtual address zero can refer to SRAM instead of ROM. */

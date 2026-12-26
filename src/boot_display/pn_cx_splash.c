@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Run only after the stock guest has registered its own display and relayed
- * the first storage request. Do not change LCD ownership, stride or timing.
+ * Require an active guest display. Do not change LCD ownership, stride
+ * or timing.
  */
 #include "pn_boot_animation.h"
 #include "pn_boot_logo.h"
@@ -16,6 +16,37 @@ static struct progress progress;
 static void clean(uintptr_t start, unsigned bytes) {
     for (uintptr_t p = start & ~31u; p < start + bytes; p += 32)
         __asm__ volatile("mcr p15,0,%0,c7,c10,1" ::"r"(p) : "memory");
+}
+
+static void publish(uint32_t fb, uint32_t stride, unsigned first, unsigned end) {
+    if (pnba_columns(stride)) {
+        for (unsigned x = 0; x < PNBA_WIDTH; x++)
+            clean(fb + 2 * (stride * x + first), 2 * (end - first));
+    } else
+        clean(fb + 2 * stride * first, 2 * stride * (end - first));
+    __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
+}
+
+static int active(uint32_t fb, uint32_t ctl, uint32_t stride) {
+    return (ctl & 0xebfu) == 0x82du && stride && !(fb & 3u) && fb >= 0x11700000u &&
+           fb <= 0x14000000u - PNBA_WIDTH * PNBA_HEIGHT * 2u;
+}
+
+/* Called with interrupts masked from a terminal filesystem failure. */
+void pn_cx_stop_screen(uint32_t error) {
+    const volatile uint32_t* lcd = (const volatile uint32_t*)0xc0000000u;
+    uint32_t fb = lcd[4], ctl = lcd[6], stride = pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
+    if (!active(fb, ctl, stride))
+        return;
+    struct pnba_state plate;
+    plate.pixels = (void*)(uintptr_t)fb;
+    plate.stride = stride;
+    plate.owner = PNBA_OWNER_RUNTIME;
+    plate.format = ctl & 256u ? PNBA_RGB565 : PNBA_BGR565;
+    plate.active = 1;
+    plate.updates = 0;
+    if (pnba_error(&plate, PNBA_OWNER_RUNTIME, error))
+        publish(fb, stride, PNBA_BAR_Y, 170u);
 }
 
 __attribute__((section(".start"))) void pnna_tick(void) {
@@ -37,8 +68,7 @@ __attribute__((section(".start"))) void pnna_tick(void) {
                      : "=&r"(old), "=&r"(tmp)::"memory");
     const volatile uint32_t* lcd = (const volatile uint32_t*)0xc0000000u;
     uint32_t fb = lcd[4], ctl = lcd[6], stride = pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
-    if ((ctl & 0xebfu) == 0x82du && stride && !(fb & 3u) && fb >= 0x11700000u &&
-        fb <= 0x14000000u - PNBA_WIDTH * PNBA_HEIGHT * 2u) {
+    if (active(fb, ctl, stride)) {
         volatile uint16_t* dst = (void*)(uintptr_t)fb;
         int redraw = progress.stage != stage || progress.buffer != fb;
         if (redraw) {
@@ -46,18 +76,15 @@ __attribute__((section(".start"))) void pnna_tick(void) {
             progress.buffer = fb;
             progress.tick = now;
             pnba_logo(dst, stride);
+#ifdef PN_BOOT_FONT_HEADER
             pnba_caption(dst, stride, stage);
+#endif
         }
         pnba_advance(&progress.tick, &progress.frame, now);
         pnba_pulse(dst, stride, (ctl & 256u) ? PNBA_RGB565 : PNBA_BGR565, progress.frame);
         unsigned first = redraw ? PNBA_LOGO_Y : PNBA_BAR_Y;
         unsigned end = redraw ? PNBA_TEXT_Y + PNBA_TEXT_HEIGHT : PNBA_BAR_Y + PNBA_BAR_HEIGHT;
-        if (pnba_columns(stride)) {
-            for (unsigned x = 0; x < PNBA_WIDTH; x++)
-                clean(fb + 2 * (stride * x + first), 2 * (end - first));
-        } else
-            clean(fb + 2 * stride * first, 2 * stride * (end - first));
-        __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
+        publish(fb, stride, first, end);
     }
     __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
 }

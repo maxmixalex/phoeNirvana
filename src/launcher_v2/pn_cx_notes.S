@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Do not write the CM-only fastboot journal on a CX. Recoverable failures
- * are displayed by the original desktop after it owns the disk again. */
+ * Only linked into the reversible CX desktop preflight. The SRAM loader
+ * starts the shared journal after switching to physical addressing. */
 .syntax unified
 .cpu arm926ej-s
 .arm

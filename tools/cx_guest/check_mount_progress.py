@@ -1,0 +1,207 @@
+"""Exercise the stock CX IRQ window and watchdog call on the local private 6.4 image."""
+
+import struct
+import sys
+import zlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import unicorn as un
+from boot_layers import apply
+from unicorn import arm_const as arm
+
+from cx_guest.diagnostics import install
+from cx_guest.mount_progress import MOUNT
+
+BASE = 0x10000000
+NATIVE = 0xA4004000
+WINDOW = 0x1153B08C
+REQUEST = 0x1153B000
+START = 0x1153B3A8
+WD = 0x90060000
+TICK = 0x116C9000
+POLL = 0x10337EC4
+STOP = 0x11700100
+STACK = 0x1170F000
+TASK = 0x11702000
+
+
+def verify(image: bytes) -> None:
+    cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
+    cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
+    cpu.mem_map(BASE, 0x1800000)
+    cpu.mem_write(BASE, image)
+    for port in (WD, 0x900B0000, 0x900D0000, 0xC0000000):
+        cpu.mem_map(port, 4096)
+    cpu.mem_map(0x12800000, 0x26000)
+    slot = 0x90030F00
+    cpu.mem_map(0x90030000, 4096)
+    cpu.mem_write(slot, b"?" * 64)
+
+    def put(addr: int, *values: int) -> None:
+        cpu.mem_write(addr, struct.pack(f"<{len(values)}I", *values))
+
+    def word(addr: int) -> int:
+        return int.from_bytes(cpu.mem_read(addr, 4), "little")
+
+    put(0x900B0024, 0x1A1002)
+    put(0x900D0024, 65535)
+    put(0xC0000000, 14 << 2, 319, 239 << 16, 0, 0x12800000, 0x12800000, 0x92D)
+    put(0x116E8A80, 0x52424E50, 1)  # PNBR mounting
+    put(WINDOW, 1, 0, NATIVE, 3, 0x5107F, TASK, 10, 0)
+    put(0x1153B07C, 0, 1)
+    put(0x11430858, TASK, 0, TASK)
+    put(0x11430C98, 0)
+    put(0x11430D50, 0, 0)
+    put(TASK + 12, 0x5441534B)
+    ticks = []
+    writes = []
+
+    def tick(c: un.Uc, pc: int, size: int, user: object) -> None:
+        assert c.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0xD3
+        assert c.reg_read(arm.UC_ARM_REG_SP) & 7 == 0
+        assert c.reg_read(arm.UC_ARM_REG_CP_REG, (15, 0, 0, 2, 0, 0, 0)) == NATIVE
+        ticks.append(pc)
+
+    def write(c: un.Uc, kind: int, a: int, n: int, v: int, user: object) -> None:
+        writes.append((a, n, v))
+
+    for site in (POLL, TICK):
+        cpu.hook_add(un.UC_HOOK_CODE, tick, begin=site, end=site)
+    cpu.hook_add(un.UC_HOOK_MEM_WRITE, write, begin=WD, end=WD + 4095)
+
+    def run(op: int = 5, ttbr: int = NATIVE) -> None:
+        put(REQUEST + 8, op)
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, 0xD3)
+        cpu.reg_write(arm.UC_ARM_REG_CP_REG, (15, 0, 0, 2, 0, 0, 0, ttbr))
+        cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+        cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
+        cpu.reg_write(arm.UC_ARM_REG_R4, WINDOW)
+        old = [
+            cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)
+        ]
+        cpu.emu_start(START if ttbr == NATIVE else MOUNT, STOP, count=500000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP
+        assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
+        assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0xD3
+        assert old == [
+            cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)
+        ]
+        assert word(WINDOW + 40) == 0
+
+    put(WD, 390000000, 100000000, 3, 0, 0)
+    for op in (1, 2, 3, 4, 6, 7, 8, 9):
+        run(op)
+    run(ttbr=0x116B0000)
+    assert not ticks and not writes
+    assert word(WINDOW + 36) == 8
+    for left, control, expired in ((195000000, 3, 0), (1, 0, 0), (0, 3, 0), (1, 3, 1)):
+        put(WD, 390000000, left, control, 0, expired)
+        for _ in range(8):
+            run()
+    assert ticks == [TICK] * 4 and not writes
+    assert word(0x116CA310) == 12
+    ticks.clear()
+    put(MOUNT + 248, 0, 0)
+    put(WD, 390000000, 194999999, 3, 0, 0)
+    for _ in range(623):
+        run()
+    assert ticks.count(TICK) == 78 and ticks.count(POLL) == 4
+    assert word(MOUNT + 248) == 623 and word(MOUNT + 252) == 4
+    assert (
+        writes
+        == [(WD + 0xC00, 4, 0x1ACCE551), (WD, 4, 390000000), (WD + 0xC00, 4, 0)] * 4
+    )
+    assert word(WINDOW + 36) == 663
+
+    # Exercise the real filesystem call site with nonzero arguments. A draw
+    # clobbers caller-saved registers. The callee must still see all four.
+    def sample(stage: int) -> None:
+        raw = struct.pack(
+            "<14I",
+            0x54534E50,
+            0x00400001,
+            1,
+            1,
+            0x1D064074,
+            0x4358002A,
+            stage,
+            *([0] * 7),
+        )
+        crc = zlib.crc32(raw)
+        cpu.mem_write(slot, raw + struct.pack("<II", crc, crc ^ 0xFFFFFFFF | 1))
+
+    def read() -> tuple[int, ...]:
+        raw = bytes(cpu.mem_read(slot, 64))
+        r: tuple[int, ...] = struct.unpack("<16I", raw)
+        assert r[14] == zlib.crc32(raw[:56]) and r[15] == (r[14] ^ 0xFFFFFFFF | 1)
+        return r
+
+    def execute(begin: int, end: int, mode: int = 0xD3) -> None:
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, mode)
+        cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
+        cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+        cpu.emu_start(begin, end, count=900000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == end
+        assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
+
+    assert bytes(cpu.mem_read(slot, 64)) == b"?" * 64
+    sample(59)
+    values = (0x789A, 0xBAAC, 0x1267, 0x10492B34)
+    for reg, value in enumerate(values):
+        cpu.reg_write(arm.UC_ARM_REG_R0 + reg, value)
+    put(0x116CA310, 0)
+    put(MOUNT + 248, 0, 0)
+    execute(0x116E0950, values[3])
+    assert tuple(cpu.reg_read(arm.UC_ARM_REG_R0 + reg) for reg in range(4)) == values
+    assert read()[6] == 60
+    cpu.reg_write(arm.UC_ARM_REG_R0, 0xFFFFFFFF)
+    execute(cpu.reg_read(arm.UC_ARM_REG_LR), 0x116E0954)
+    assert read()[6] == 63
+    put(0x116E8A80 + 20, 0xFFFFFFFF, 0xFFFFE889)
+    execute(0x116E08A4, 0x116E08A8)
+    assert read()[6:8] == (57, 0x5501) and read()[11:13] == (0xFFFFFFFF, 0xFFFFE889)
+    assert (
+        struct.unpack("<H", cpu.mem_read(0x12800000 + 2 * (240 * 79 + 120), 2))[0] != 0
+    )
+    execute(0x103A26E4, 0x103A26E8)
+    assert read()[6:8] == (57, 0x5501)  # retain first fatal error
+    sample(62)
+    put(0x113AA7D4, STOP, 0x10000C00, 0xD)
+    cpu.reg_write(arm.UC_ARM_REG_CPSR, 0xD7)
+    cpu.reg_write(arm.UC_ARM_REG_SPSR, 0x60000013)
+    cpu.reg_write(arm.UC_ARM_REG_R0, 13)
+    cpu.reg_write(arm.UC_ARM_REG_R3, 0xFEED)
+    cpu.reg_write(arm.UC_ARM_REG_R4, 0xABCD)
+    execute(0x103A26E4, 0x103A26E8, 0xD7)
+    assert read()[6:14] == (
+        56,
+        0x540D,
+        0xD,
+        0x10000C00,
+        0xFEED,
+        0xABCD,
+        STOP,
+        0x60000013,
+    )
+
+
+if __name__ == "__main__":
+    inputs = Path(sys.argv[1])
+    target = bytearray((inputs / "cx.bin").read_bytes())
+    part = inputs / "noncas"
+    apply(target, (part / "guest.edits").read_bytes())
+    for f in ("guest-prefix.bin", "resident.bin", "guest-suffix.bin"):
+        target.extend((part / f).read_bytes())
+    with TemporaryDirectory() as folder:
+        install(target, Path(folder))
+        try:
+            install(target, Path(folder))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("double installation")
+    verify(bytes(target))
+    print(
+        "CX mount arguments, bounded watchdog, W-panel error and retained diagnostics passed"
+    )

@@ -55,7 +55,9 @@ static int animation_capture(void *owner,struct pnla_frame *frame) {
     /* PL111 RGB mode puts red at bits4:0. Bit8 swaps it to bits15:11,
      * which is the renderer's conventional PNBA_RGB565 representation. */
     frame->stride=stride;frame->format=(cfg&0x100u)?PNBA_RGB565:PNBA_BGR565;
-    frame->signature=cfg;return 1;
+    /* A VCOMP interrupt phase change leaves the pixel layout and owner
+     * intact. Match the PL111 comparison used by the guest display. */
+    frame->signature=cfg&~0x3000u;return 1;
 }
 static void animation_prepare(void *owner) {
     (void)owner;

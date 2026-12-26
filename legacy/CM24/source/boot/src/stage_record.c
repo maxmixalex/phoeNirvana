@@ -3,10 +3,14 @@
  * No allocation, mutable globals, firmware-prefix writes or clock changes.
  */
 #include "pn_stage_record.h"
+#ifdef PN_CX_RETAINED
+#include "pn_cx_stage.h"
+#else
 #include "pn_stage_build.h"
+#endif
 
 _Static_assert(sizeof(struct pn_stage_record) == PN_STAGE_BYTES, "stage ABI");
-_Static_assert(PN_STAGE_RECORD_ADDRESS == 0x90030f00u, "only audited CM slot");
+_Static_assert(PN_STAGE_RECORD_ADDRESS == 0x90030f00u, "only retained slot");
 
 static void drain(void) {
     uint32_t zero = 0;
@@ -33,7 +37,7 @@ int pn_stage_record_matches_build(const struct pn_stage_record *r) {
     return pn_stage_record_valid(r) && r->word[4] == PN_STAGE_BUILD_TAG0 &&
            r->word[5] == PN_STAGE_BUILD_TAG1;
 }
-static void read_record(struct pn_stage_record *r) {
+void pn_stage_read(struct pn_stage_record *r) {
     const volatile uint32_t *slot = (const volatile uint32_t *)PN_STAGE_RECORD_ADDRESS;
     for (unsigned n = 0; n != PN_STAGE_WORDS; ++n) r->word[n] = slot[n];
 }
@@ -54,24 +58,40 @@ static void commit(struct pn_stage_record *r) {
     slot[15] = r->word[15];
     drain();
 }
+#ifdef PN_CX_RETAINED
+void pn_stage_publish(struct pn_stage_record *r) {
+    if (++r->word[3] == 0) r->word[3] = 1;
+    commit(r);
+}
+#endif
 int pn_stage_begin(void) {
     struct pn_stage_record old, r;
-    read_record(&old);
-    uint32_t attempt = pn_stage_record_valid(&old) ? old.word[2] + 1u : 1u;
+    pn_stage_read(&old);
+    int known = pn_stage_record_valid(&old);
+#ifdef PN_CX_RETAINED
+    /* Fastboot belongs to the original OS. Never claim unknown contents,
+     * even when the marker resembles ours but its checksum is damaged. */
+    if (!known) {
+        if (old.word[0] != 0 && old.word[0] != ~0u) return 0;
+        for (unsigned i = 1; i < PN_STAGE_WORDS; i++)
+            if (old.word[i] != old.word[0]) return 0;
+    }
+#endif
+    uint32_t attempt = known ? old.word[2] + 1u : 1u;
     if (!attempt) attempt = 1;
     for (unsigned n = 0; n != PN_STAGE_WORDS; ++n) r.word[n] = 0;
     r.word[0] = PN_STAGE_MAGIC; r.word[1] = PN_STAGE_FORMAT;
     r.word[2] = attempt; r.word[3] = 1;
     r.word[4] = PN_STAGE_BUILD_TAG0; r.word[5] = PN_STAGE_BUILD_TAG1;
     r.word[6] = PN_STAGE_PREPARED;
-    sample(&r); commit(&r); read_record(&old);
+    sample(&r); commit(&r); pn_stage_read(&old);
     for (unsigned n = 0; n != PN_STAGE_WORDS; ++n)
         if (r.word[n] != old.word[n]) return 0;
     return 1;
 }
 static void update(uint32_t stage, uint32_t error, uint32_t d0, uint32_t d1) {
     struct pn_stage_record r;
-    read_record(&r);
+    pn_stage_read(&r);
     /* A damaged/uninitialized record is never used to steer boot behavior. */
     if (!pn_stage_record_matches_build(&r)) return;
     if (++r.word[3] == 0) r.word[3] = 1;

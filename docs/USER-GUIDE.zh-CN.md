@@ -1,8 +1,8 @@
 # phoeNirvana · CM 和 CX 使用说明
 
-**从 W39 或 W40 更新**，只覆盖原厂“我的文档”里的 `phoe/launcher.tns`。保留 `boot/`、`os/` 和 `runtime/`。之前遇到 `14BA` 或 `98A18015 (0070)` 时，直接重试原来的记录。若仍弹窗，请拍下整段提示，保留原盘。
+**从 W39、W40 或 W41 更新**，在原厂“我的文档”中覆盖 `phoe/launcher.tns` 和 `phoe/runtime/guest.pnrt.tns`。两个文件要一起换。保留其余文件，拔线后直接启动原来的记录，无需重新建盘。
 
-W41 已在模拟器测试，实机结果待确认。两种机型共用一个安装包，原厂系统需装好 Ndless。
+W42 已在模拟器测试，CX 实机结果待确认。两种机型共用一个安装包，原厂系统需装好 Ndless。
 
 | 计算器和原厂系统 | 启动菜单可选的系统 |
 | --- | --- |
@@ -18,7 +18,7 @@ W41 已在模拟器测试，实机结果待确认。两种机型共用一个安�
 
 按下触摸板上、下缘移动选项。[Tab] 下一项，[Shift]+[Tab] 上一项，[Enter] 确认，[Esc] 返回，[On] 退出启动器。下次打开会选中上次启动的记录，默认 5 秒后启动。按键可打断倒计时，[Scratchpad] → **Auto Boot Delay...** 可修改或关闭倒计时。
 
-按 [Scratchpad] 打开设置。选 **Operating Systems** 查看可用系统，列表较长时按上下键滚动，按 [Esc] 返回。选 **About phoeNirvana** 查看机型、原厂版本、内存和构建 SHA。选中记录按 [Menu] → **Properties** 可查虚拟盘、目录和 Ndless 资源。Last boot 表示上次选择启动的记录，不能据此判断是否启动成功。
+按 [Scratchpad] 打开设置。选 **Operating Systems** 查看系统列表。按上下键滚动，按 [1] 到 [9] 定位，按 [Esc] 返回。列表只供查看。选 **About phoeNirvana** 查看机型、原厂版本、内存和构建 SHA。选中记录按 [Menu] → **Properties** 可查虚拟盘、目录和 Ndless 资源。属性中的 Last boot 仅表示上次选中的启动记录。
 
 ## 传文件和启用客体 Ndless
 
@@ -39,6 +39,12 @@ W41 已在模拟器测试，实机结果待确认。两种机型共用一个安�
 - **Delete...** 先确认记录名，再确认要永久删除的目录。两次都选 [Yes] 会连同磁盘、文档、Ndless 和 Nest 中的文件一起删除。按 [Esc] 或 [N] 可在确认时取消。出现 **Deleting Boot Record** 后请等它回到列表。
 
 电脑上的 `phoeNirvana.html` 可选。打开后先选 `phoe/os/` 中对应的 `.pnos.tns`，再选示例和 Python 库。需补回缺失资源时提供同版同类型的原厂更新包。把生成的文件放到 `phoe/os/`。同版只显示资源较多的一份，改用精简版前先移走完整版。已有盘不会自动重装。
+
+## 如果黑屏后重启
+
+回到原厂后再打开 `launcher.tns`，在倒计时结束前按 **[Scratchpad] → [4] → [Enter]**。拍下 **Last Boot** 整页，按 [On] 退出。先别再启动 6.4，下一次启动可能覆盖记录。
+
+这里显示最近一次留下的诊断。S 是内部编号，和启动动画的 16 步不同。若显示 `No saved boot diagnostics.`，直接报告这句话即可。若屏幕停在 `STARTUP STOPPED`，先拍下 E 开头的错误码。
 
 ## 遇到问题或卸载
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Exact CM diagnostic ABI. Records are observations, never boot authority.
+ * Retained boot diagnostic ABI. Records are observations, never boot authority.
  */
 #ifndef PN_STAGE_RECORD_H
 #define PN_STAGE_RECORD_H
@@ -63,7 +63,17 @@
 #define PN_STAGE_RUNTIME_NATIVE_ERROR 55
 #define PN_STAGE_RUNTIME_NATIVE_DATA_ABORT 56
 #define PN_STAGE_RUNTIME_FS_FAILURE 57
-#define PN_STAGE_MAX 57
+#define PN_STAGE_GUEST_START 58
+#define PN_STAGE_GUEST_WATCH 59
+#define PN_STAGE_GUEST_MOUNT 60
+#define PN_STAGE_GUEST_IO 61
+#define PN_STAGE_GUEST_WINDOW 62
+#define PN_STAGE_GUEST_MOUNT_RETURN 63
+#define PN_STAGE_GUEST_SAVES 64
+#define PN_STAGE_GUEST_DOCUMENTS 65
+#define PN_STAGE_GUEST_NEST 66
+#define PN_STAGE_GUEST_UI 67
+#define PN_STAGE_MAX 67
 /* Stage56, matching build only: error0x540d encodes native error13.
  * word8=DFSR, word9=FAR, word10=saved r3, word11=saved r4,
  * word12=incoming ABT LR, word13=SPSR_abt (faulting execution status).
@@ -125,6 +135,10 @@ uint32_t pn_stage_crc32(const struct pn_stage_record *record);
 int pn_stage_record_valid(const struct pn_stage_record *record);
 int pn_stage_record_matches_build(const struct pn_stage_record *record);
 int pn_stage_begin(void);
+void pn_stage_read(struct pn_stage_record *record);
+#ifdef PN_CX_RETAINED
+void pn_stage_publish(struct pn_stage_record *record);
+#endif
 void pn_stage_note(uint32_t stage, uint32_t detail0, uint32_t detail1);
 void pn_stage_failure(uint32_t error, uint32_t detail0, uint32_t detail1);
 #endif

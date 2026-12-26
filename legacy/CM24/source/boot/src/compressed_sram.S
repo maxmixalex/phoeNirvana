@@ -4,12 +4,14 @@
 #include "pn_sram_layout.h"
 .syntax unified
 .macro STAGE_NOTE value
+#ifndef PN_CX_RETAINED
     push {r0-r3,r12,lr}
     mov r0, #\value
     mov r1, #0
     mov r2, #0
     bl pn_stage_note
     pop {r0-r3,r12,lr}
+#endif
 .endm
 .cpu arm926ej-s
 .arm

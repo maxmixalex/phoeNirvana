@@ -52,8 +52,24 @@ void pnla_progress(struct pnla_state *s,uint32_t stage,uint32_t done,uint32_t to
         uint32_t tick=ops->ticks(s->owner)&0xffffu;
         if (s->render.stage!=stage || ((s->render.last_tick-tick)&0xffffu)>=PNBA_FRAME_TICKS) {
             ops->prepare(s->owner);
+            /* During a native filesystem wait the desktop can redraw into
+             * the same scanout. Its contents are now stale even though the
+             * mapping is unchanged. Our bar always has a lit centre and a
+             * black margin. Repair the plate only if that pattern is gone. */
+            const struct pnla_frame *f=&s->frame;
+            unsigned x=PNBA_BAR_X+PNBA_BAR_WIDTH/2u;
+            int repair=f->pixels[pnba_index(f->stride,x,PNBA_BAR_Y)] ||
+                       !f->pixels[pnba_index(f->stride,x,PNBA_BAR_Y+PNBA_BAR_HEIGHT/2u)];
+            if (repair) {
+                uint32_t frame=s->render.frame,last=s->render.last_tick;
+                pnba_release(&s->render,PNBA_OWNER_LAUNCHER);
+                pnba_begin(&s->render,f->pixels,f->count,f->stride,f->format,PNBA_OWNER_LAUNCHER,last);
+                s->render.frame=frame;
+            }
             int changed=pnba_step(&s->render,PNBA_OWNER_LAUNCHER,tick,stage,done,total);
-            if (changed)
+            if (repair)
+                ops->publish(s->owner,f->pixels,f->stride,0,PNBA_HEIGHT);
+            else if (changed)
                 ops->publish(s->owner,s->frame.pixels,s->frame.stride,PNBA_BAR_Y,
                     changed&PNBA_DIRTY_TEXT?PNBA_TEXT_Y+PNBA_TEXT_HEIGHT-PNBA_BAR_Y:PNBA_BAR_HEIGHT);
         }

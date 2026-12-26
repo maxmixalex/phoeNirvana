@@ -104,6 +104,10 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         if len(target) != start or len(welcome) != (0x5000 if cx else 0x4000):
             raise ValueError("unexpected Welcome slot geometry")
         target.extend(welcome)
+        if cx:
+            from cx_guest.diagnostics import install
+
+            install(target, out)
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)
         hosts.append((key, host, 0))

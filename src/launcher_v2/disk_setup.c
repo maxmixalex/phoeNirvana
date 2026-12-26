@@ -662,12 +662,53 @@ static int about(struct browser* b) {
     rows[11] = PN_BUILD_SHA;
     return information(b, "About phoeNirvana", "github.com/zyf722/phoeNirvana", rows, 12);
 }
+static void hex_word(char* out, uint32_t value) {
+    for (unsigned i = 0; i < 8; i++)
+        out[i] = "0123456789ABCDEF"[(value >> (28 - 4 * i)) & 15u];
+    out[8] = 0;
+}
+#if defined(PN_UNIFIED) && !defined(__arm__) && !defined(__thumb__)
+/* The native file-backed manager has no retained hardware slot. */
+__attribute__((weak)) int pn_last_boot_words(unsigned int words[14]) {
+    (void)words;
+    return 0;
+}
+#endif
+static int last_boot(struct browser* b) {
+#ifdef PN_UNIFIED
+    unsigned int w[14];
+    if (pn_last_boot_words(w) == 1) {
+        /* Keep the reader's D/T/A/B order. Their meanings vary by stage. */
+        static const uint8_t indexes[][2] = {{11, 12}, {4, 5}, {8, 9}, {10, 13}, {2, 3}};
+        char values[6][18];
+        const char* rows[12];
+        rows[0] = "Stage/Error";
+        rows[2] = "D  Details";
+        rows[4] = "T  Build tag";
+        rows[6] = "A  Context";
+        rows[8] = "B  Context";
+        rows[10] = "Attempt/Seq";
+        put(values[0], "S00     E");
+        values[0][1] += w[6] / 10;
+        values[0][2] += w[6] % 10;
+        hex_word(values[0] + 9, w[7]);
+        rows[1] = values[0];
+        for (unsigned i = 0; i < 5; ++i) {
+            char* pair = values[i + 1];
+            hex_word(pair, w[indexes[i][0]]);
+            pair[8] = ' ';
+            hex_word(pair + 9, w[indexes[i][1]]);
+            rows[2 * i + 3] = pair;
+        }
+        return information(b, "Last Boot", "Only the stage number is decimal.", rows, 12);
+    }
+#endif
+    return alert(b, "Last Boot", "No saved boot diagnostics.");
+}
 static int properties(struct browser* b, const struct instance* d) {
     char size[7] = "00 MiB", id[9], path[128], root[128];
     digits(size, d->disk.slot);
-    for (unsigned i = 0; i < 8; i++)
-        id[i] = "0123456789ABCDEF"[(d->disk.id >> (28 - 4 * i)) & 15u];
-    id[8] = 0;
+    hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
         return alert(b, "Properties", "Invalid record path.");
     int missing = 0;
@@ -695,9 +736,10 @@ static int properties(struct browser* b, const struct instance* d) {
     return information(b, "Record Properties", path, rows, 12);
 }
 static int global_settings(struct browser* b) {
-    const char* options[3];
+    const char* options[4];
     options[1] = "Operating Systems";
     options[2] = "About phoeNirvana";
+    options[3] = "Last Boot";
     struct pn_disk_progress* ui = b->ui;
     for (;;) {
         char delay[36] = "Auto Boot Delay...     ";
@@ -707,7 +749,7 @@ static int global_settings(struct browser* b) {
         } else
             put(delay + 23, "Off");
         options[0] = delay;
-        int rc = ui->menu(ui, "Settings", "", options, 3);
+        int rc = ui->menu(ui, "Settings", "", options, 4);
         if (rc <= 0)
             return rc;
         if (rc == 1) {
@@ -739,7 +781,7 @@ static int global_settings(struct browser* b) {
             ui->mode = PN_MENU_LIST;
             if (rc < 0)
                 return -1;
-        } else if (about(b) < 0)
+        } else if ((rc == 3 ? about(b) : last_boot(b)) < 0)
             return -1;
     }
 }

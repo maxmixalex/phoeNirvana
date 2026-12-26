@@ -46,4 +46,8 @@ struct pn_disk_progress {
 int pn_disk_select(const char*, uint8_t*, const struct pnnest_handoff*, struct pn_disk_progress*);
 /* Call only after validating the selected payload, before the boot handoff. */
 int pn_disk_remember(struct pn_disk_progress*);
+#ifdef PN_UNIFIED
+/* Copy words 0..13 of a valid retained PNST record. Return 0 if unavailable. */
+int pn_last_boot_words(unsigned int words[14]);
+#endif
 #endif

@@ -165,7 +165,8 @@ def build(
             f"-I{SRC}/stock_container",
             CM / "src/compressed_sram.S",
             APP / "pn_cx_flat.c",
-            APP / "pn_cx_notes.S",
+            "-DPN_CX_RETAINED",
+            CM / "src/stage_record.c",
             SRC / "cx64_boot/decoder.c",
             SRC / "boot_display/pn_boot_animation.c",
             # Use the CX memory limits in the shared frame mover too.

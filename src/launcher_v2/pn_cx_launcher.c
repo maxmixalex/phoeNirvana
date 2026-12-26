@@ -13,6 +13,7 @@
 #include "pn_cx_nest.h"
 #include "pn_cx_record.h"
 #include "pn_cx_storage.h"
+#include "pn_launcher_animation.h"
 #include "pn_legacy_lcd_context.h"
 #include "pn_unified.h"
 #include "transfer.h"
@@ -126,10 +127,14 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
         return -50;
 
     struct cx_bindings* b = &t->bindings;
+    /* pnla_state is the first member of the common launcher display owner. */
+    struct pnla_state* animation = ui->owner;
+    pnla_progress(animation, PNLA_CONTAINER, 0, 0);
     (void)cx_capture_power(&b->platform, work);
     if (pnnest_cx_queues(roots, ui->disk_name) || pnnest_cx_capture(&b->nest, b->authority, roots))
         return -59;
     (void)pn_disk_remember(ui);
+    pnla_progress(animation, PNLA_MEMORY, 0, 0);
     if (pn_cx_record_slots((uint8_t*)h.boot_context, b->records))
         return -52;
     /* Reuse the disk binder against a 152-byte projection of the two
@@ -147,6 +152,7 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
         return rc;
     /* Interrupts are masked. Snapshot calibration and brightness on this unit
      * only, immediately before the peripheral owner changes. */
+    pnla_progress(animation, PNLA_DISPLAY, 0, 0);
     uint32_t fb = *(volatile const uint32_t*)0xc0000010u;
     struct cx_power power;
     struct pn_legacy_lcd_boot* lcd = (void*)(h.boot_context + PN_LCD_BOOT_OFFSET);
@@ -165,6 +171,7 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
         rc = -57;
     else {
         struct pn_quiesce_diagnostic* diagnostic = (void*)work;
+        pnla_progress(animation, PNLA_HANDOFF, 1, 1);
         int reason = pn_compressed_enter(&h, diagnostic);
         rc = reason ? -100 - (int)diagnostic->reason : -58;
         if (diagnostic->reason == PN_QREASON_NAND_ID && (diagnostic->valid_mask & PN_QDIAG_NAND_ID))
@@ -260,7 +267,9 @@ int pn_cx_roots(const char* argv0, char path[128], struct pnnest_handoff* roots)
 int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
                  struct pnnest_handoff* roots, uint32_t* detail) {
     struct cx_stage descriptor = {0};
-    uint32_t mask = pnl_live_interrupts(0);
+    /* Keep the Ndless entry mask during ordinary file I/O, as in the menu.
+     * Unmasking here lets the stock busy screen overwrite our live frame.
+     * pnl_live_begin opens its own IRQ windows for logger close and unmount. */
     unsigned bytes = pn_boot_length(ui);
     int rc = CX_STAGE_LENGTH;
     if (cx_input(bytes))
@@ -272,12 +281,14 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
         if (!rc) {
             pn_image_begin(ui, t->part[0].data, t->part[0].size);
             rc = pn_read_boot_scatter(ui, t, segment, bytes);
-            if (!rc)
+            if (!rc) {
+                pnla_progress(ui->owner, PNLA_PAYLOAD_HASH, bytes, bytes);
                 for (unsigned i = 0; i < PNCP_HEADER_BYTES; ++i)
                     if (t->part[0].data[i] != pn_cx_header[i]) {
                         rc = -51;
                         break;
                     }
+            }
             if (!rc)
                 rc = handoff(t, bytes, work, path, detail, ui, roots);
         }
@@ -285,6 +296,5 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
             cx_stage_release(&t->part[--t->count]);
         cx_stage_release(&descriptor);
     }
-    pnl_live_interrupts(mask);
     return rc;
 }
