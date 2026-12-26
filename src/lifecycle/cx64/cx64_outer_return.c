@@ -3,7 +3,7 @@
  * outer operation. The optional restart uses the original watchdog service;
  * no host Reset and no replacement watchdog programming is supplied here.
  */
-#include "../../save_service/pn_guest_64.h"
+#include "../../save_service/pn_guest_lifecycle64.h"
 #include "cx64_outer_return.h"
 #include "cx64_inner_return.h"
 #include "outer_bindings.h"
@@ -11,7 +11,7 @@
 #define WORD(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define BYTE(a) (*(volatile uint8_t *)(uintptr_t)(a))
 #define INNER ((const struct pnret_cx64_inner_receipt *)(uintptr_t)PNOUT_INNER_RECEIPT)
-#define WD 0x11406ee4u
+#define WD PNGL_WATCHDOG
 #define MAGIC 0x34524f50u
 
 struct pnret_cx64_outer_receipt pnret_cx64_outer_receipt;
@@ -31,16 +31,16 @@ static int context(void){
     uint32_t v;__asm__ volatile("mrs %0,cpsr":"=r"(v));
     const struct pnret_cx64_inner_receipt *r=INNER;
     if(((v&31u)!=0x13u&&(v&31u)!=0x1fu)||(v&0xc0u)||r->magic!=0x34524950u||r->stage!=6||r->result||
-       !ram(r->task,0x1cu)||WORD(0x1149a060)!=r->task||WORD(0x1149a068)!=r->task||BYTE(r->task+0x1b)||
+       !ram(r->task,0x1cu)||WORD(PNGL_CURRENT)!=r->task||WORD(PNGL_EXECUTE)!=r->task||BYTE(r->task+0x1b)||
        r->logger.state!=2||r->logger.result||r->lease.active||!r->lease.teardown_transferred||r->lease.release_fault||
-       r->sync.result||r->release_fault||WORD(0x11415f24)||WORD(0x114fb63c)||WORD(0x114fb640))return 0;
-    for(uint32_t i=0;i<20;i++)if(WORD(0x114cc7d8u+40*i+12)&1u)return 0;
-    for(uint32_t i=0;i<40;i++)if(WORD(0x114cb478u+44*i+24)||WORD(0x114cb478u+44*i+28))return 0;
+       r->sync.result||r->release_fault||WORD(PNGL_DRIVE)||WORD(PNGL_LOG_BACKING)||WORD(PNGL_LOG_PREPARED))return 0;
+    for(uint32_t i=0;i<20;i++)if(WORD(PNGL_MOUNT+40*i+12)&1u)return 0;
+    for(uint32_t i=0;i<40;i++)if(WORD(PNGL_DEVICES+44*i+24)||WORD(PNGL_DEVICES+44*i+28))return 0;
     for(uint32_t i=0;i<8;i++){
-        uint32_t a=0x114ccaf8u+40*i;
+        uint32_t a=PNGL_VFS+40*i;
         if(WORD(a+12)!=0x53454d41u||WORD(a+24)!=1||WORD(a+32)||WORD(a+36))return 0;
     }
-    return WORD(0x113d6670)==1&&!(WORD(0x1147fa58)&1u)&&BYTE(0x114aeca8)==7;
+    return WORD(PNGL_LOG_CLOSED)==1&&!(WORD(PNGL_LOG_EVENTS)&1u)&&BYTE(PNGL_LOGGER_STATE)==7;
 }
 static int32_t failed(struct pnret_cx64_outer_receipt *r,int32_t error){r->result=error;r->stage|=0x80000000u;return error;}
 static int heap_consistent(void){
@@ -89,12 +89,15 @@ int32_t pnret_cx64_outer_close(struct pnret_cx64_outer_receipt *r){
        WORD(PNOUT_REQUEST+28)!=r->sequence+1||WORD(PNOUT_REQUEST+32)||WORD(PNOUT_REQUEST+36))return failed(r,PNOUT_ERR_GATEWAY);
     r->physical_state=WORD(PNOUT_PHYSICAL);r->heap_live=WORD(PNOUT_STATS+52);r->locks_live=WORD(PNOUT_STATS+68);
     r->controller=WORD(PNOUT_CONTROLLER);r->nand=WORD(PNOUT_NAND);
+    /* CX PL350 bit 5 is a raw interrupt event. A normal AXI read can
+     * acknowledge it before release. Check active power (bit 0 clear),
+     * completed release and the resident's final NAND STATUS together. */
     if(WORD(PNOUT_STATS)||WORD(PNOUT_STATS+4)||WORD(PNOUT_STATS+8)||WORD(PNOUT_STATS+12)||
        WORD(PNOUT_STATS+16)!=r->sequence+1||WORD(PNOUT_LIFECYCLE)!=3||r->physical_state!=4||
        WORD(PNOUT_PHYSICAL+4)||WORD(PNOUT_PHYSICAL+8)||WORD(PNOUT_PHYSICAL+12)||WORD(PNOUT_PHYSICAL+16)||
        WORD(PNOUT_PHYSICAL+32)||WORD(PNOUT_RELEASE)!=1||WORD(PNOUT_RELEASE+4)!=4||
        WORD(PNOUT_RELEASE+20)||WORD(PNOUT_RELEASE+24)||WORD(PNOUT_RELEASE+28)||
-       !(r->controller&0x20u)||(r->nand&0xc1u)!=0x40u)return failed(r,PNOUT_ERR_RELEASE);
+       (r->controller&1u)||(r->nand&0xc1u)!=0x40u)return failed(r,PNOUT_ERR_RELEASE);
     if(!heap_consistent())return failed(r,PNOUT_ERR_HEAP);
     if(!locks_idle())return failed(r,PNOUT_ERR_LOCKS);
     r->proof=0x7fu;r->stage=3;return 0;
@@ -131,7 +134,7 @@ int32_t pnret_cx64_watchdog_delete(uint32_t task){
     if(r->stage==4&&(task!=WD+0x60u||r->cleanup_mask!=1||WORD(task+12)!=0x5441534bu||BYTE(task+0x18)!=12)){
         failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();
     }
-    int32_t result=FN(int32_t (*)(uint32_t),0x1042a850)(task);
+    int32_t result=FN(int32_t (*)(uint32_t),PNGL_DELETE_TASK)(task);
     if(r->stage==4){
         r->delete_status=result;
         if(result||task!=WD+0x60u||WORD(task+12)||r->cleanup_mask!=1){failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();}
@@ -157,13 +160,13 @@ __attribute__((noinline,noreturn)) void pnret_cx64_native_restart(void){
     uint32_t stack=WORD(WD+0x108);
     if(r->stage!=3||r->result||r->proof!=0x7f||!context()||ttbr()!=r->ttbr||
        BYTE(WD+0x5c)!=2||WORD(WD+0x6c)!=0x5441534bu||BYTE(WD+0x78)!=2||
-       WORD(WD+0xbc)!=0x10338f14u||!ram(stack,2048)||WORD(WD+0x84)!=stack||
+       WORD(WD+0xbc)!=PNGL_WATCHDOG_ENTRY||!ram(stack,2048)||WORD(WD+0x84)!=stack||
        WORD(WD+0x88)!=stack+2040){failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();}
     r->watchdog_stack=stack;r->restart_requested=1;r->stage=4;
     FN(uint32_t (*)(int32_t),PNG_TCT_LOCAL_CONTROL_INTERRUPTS)(-1);
     /* Original high-level restart's direct branch at100fbe7c targets this
      * service. The class15/event route is uninitialized in this CX64 profile. */
-    FN(void (*)(void),0x10339074)();
+    FN(void (*)(void),PNGL_WATCHDOG_RESTART)();
     failed(r,PNOUT_ERR_RESTART);pnret_cx64_outer_failed();
 }
 __attribute__((section(".text.entry"),noreturn)) void pnret_cx64_outer_entry(void){

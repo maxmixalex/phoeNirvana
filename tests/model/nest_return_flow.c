@@ -2,6 +2,7 @@
  * Host control-flow fixture. The included definitions are copied verbatim
  * from the product source by test_nest.py. No native address is executed and
  * the transfer boundary does not model files, NAND or durable recovery. */
+#include "pn_guest_ui64.h"
 #include "pn_nest_native_cm24.h"
 #include "pn_guest_64.h"
 #include "pn_nest_cm24.h"
@@ -102,9 +103,9 @@ static void notice(void *parent,const uint16_t *title,const uint16_t *body,
 }
 static void (*native_callback(uint32_t address))(void) {
     switch(address) {
-    case 0x1004b704u:return (void (*)(void))current_document;
-    case 0x10061c3cu:return (void (*)(void))language;
-    case 0x10041044u:return (void (*)(void))dialog;
+    case PNGUI_CURRENT_DOCUMENT:return (void (*)(void))current_document;
+    case PNGUI_LANGUAGE:return (void (*)(void))language;
+    case PNGUI_CONFIRM:return (void (*)(void))dialog;
     case PNG_SHOW_DIALOG_BOX2:return (void (*)(void))notice;
     default:assert(0);return 0;
     }

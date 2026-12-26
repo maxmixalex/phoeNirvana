@@ -91,10 +91,12 @@ def build(runtime_path, compiler, output, teardown_menu=False, outer_close=False
                  'cx64_log_pause.c', 'cx64_log_pause.h'] if kind == 'menu' else [
                  'cx64_inner_return.c', 'cx64_inner_return.h', 'cx64_inner_return.ld', 'cx64_namespace.c',
                  'cx64_namespace.h', 'cx64_log_pause.h', 'cx64_fs_sync.h']
-        abi = out/'source/save_service/pn_guest_64.h'
-        abi.parent.mkdir()
-        shutil.copyfile(ROOT/'src/save_service/pn_guest_64.h', abi)
-        sources = [pin(abi)]
+        headers = out/'source/save_service'
+        headers.mkdir()
+        sources = []
+        for name in ('pn_guest_64.h', 'pn_guest_lifecycle64.h', 'pn_guest_ui64.h'):
+            shutil.copyfile(ROOT/'src/save_service'/name, headers/name)
+            sources.append(pin(headers/name))
         for name in names:
             dst = saved/name; shutil.copyfile(ROOT/'src/lifecycle/cx64'/name, dst); sources.append(pin(dst))
         if kind == 'menu':

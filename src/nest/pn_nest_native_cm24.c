@@ -3,6 +3,8 @@
  * replacement filesystem. Root/build integration must map/link this module,
  * both resident Nest ops and the matched versioned launcher context together.
  * No real-device qualification or strong lower barrier is asserted here. */
+#include "../save_service/pn_guest_ui64.h"
+#include "../save_service/pn_guest_lifecycle64.h"
 #include "../save_service/pn_guest_64.h"
 #include "pn_nest_native_cm24.h"
 #include "pn_nest_cm24.h"
@@ -89,7 +91,7 @@ static void copy(void *a,const void *b,uint32_t n){uint8_t *p=a;const uint8_t *q
 static int held(void *unused) {
     (void)unused;struct pnns_cm24_lease *l=active_lease;
     if(!l||!l->active||l->release_fault||l->teardown_transferred||!l->task||
-       l->task!=word(0x1149a060u)||l->task!=word(0x1149a068u)||
+       l->task!=word(PNGL_CURRENT)||l->task!=word(PNGL_EXECUTE)||
        l->task!=FN(uint32_t (*)(void),PNG_CURRENT_TASK)()||
        !l->mount||!l->drive||!l->table)return PNNEST_BUSY;
     return 0;
@@ -113,7 +115,7 @@ static int poll(void *unused) {
     (void)unused;int rc=held(0);if(rc)return rc;
     /* Preemption is disabled by the actual lease. Reuse the same original
      * watchdog feed as boot recovery; no clock/scheduler/power fiction. */
-    FN(void (*)(void),0x10338ee4u)();
+    FN(void (*)(void),PNGL_WATCHDOG_POLL)();
 #ifdef PN_NEST_POWER_ADAPTER
     extern int pnnest_cm24_power_poll(void);
     rc=pnnest_cm24_power_poll();
@@ -283,7 +285,7 @@ NATIVE_ARM void pnnest_cm24_directory_event(uint32_t kind,int32_t status) {
 static int cursor_valid(void) {
     return guest_cursor[0x124/4]==active_lease->mount&&
         guest_cursor[0x12c/4]==word(active_lease->mount+0x1c)&&
-        guest_cursor[0x128/4]>=0x10000000u&&guest_cursor[0x128/4]<=0x11fffc98u&&
+        guest_cursor[0x128/4]>=0x10000000u&&guest_cursor[0x128/4]<=(PN_GUEST_RAM_END-0x368u)&&
         !(guest_cursor[0x128/4]&3u);
 }
 static int scan_status(int32_t native,uint32_t before) {
@@ -300,7 +302,7 @@ static int guest_next(uint32_t index,uint32_t *size,uint32_t *kind) {
     rc=scan_status(native,before);
     for(uint32_t i=0;!rc&&i<index;i++) {
         if((rc=held(0)))break;
-        FN(void (*)(void),0x10338ee4u)();
+        FN(void (*)(void),PNGL_WATCHDOG_POLL)();
         before=pnnest_native_cm24.lower_calls;pnnest_native_cm24.lower_expected=2;
         native=FN(int32_t (*)(void *),PNG_NU_GET_NEXT)(guest_cursor);
         rc=held(0);if(rc)break;
@@ -358,7 +360,7 @@ __attribute__((noinline)) static int soft_result(int rc) {
         (pnnest_native_cm24.admission_refused&&(rc==PNNEST_NO_SPACE||rc==PNNEST_NO_MEMORY));
 }
 static int guest_native_path(const char *path) {
-    if(FN(int32_t (*)(void),0x104952e4u)()!=0)return PNNEST_UNSUPPORTED;
+    if(FN(int32_t (*)(void),PNGL_FILE_STATE)()!=0)return PNNEST_UNSUPPORTED;
     uint32_t n=length(path);if(!n||n>CM24_CANONICAL_PATH_MAX_BYTES||path[0]!='/')return PNNEST_LIMIT;
     guest_pattern[0]='A';guest_pattern[1]=':';
     for(uint32_t i=0;i<n;i++)guest_pattern[i+2]=path[i]=='/'?'\\':path[i];
@@ -366,18 +368,18 @@ static int guest_native_path(const char *path) {
 }
 static int capacity_identity(uint32_t sectors) {
     if(held(0)||!sectors||sectors>59008u||pnsi_sectors!=sectors||pnsg_config.sectors!=sectors||
-       pnsg_config.magic!=0x33475350u||word(active_lease->mount)!=0x114cc29cu||
+       pnsg_config.magic!=0x33475350u||word(active_lease->mount)!=PNGL_A_OPS||
        active_lease->handle>65535u||
        *(volatile uint16_t *)(uintptr_t)(active_lease->mount+0x16)!=active_lease->handle||
        *(volatile uint16_t *)(uintptr_t)(active_lease->drive+0x21c)!=active_lease->handle||
-       word(0x114cc29cu+23u*4u)!=0x104caed4u||FN(int32_t (*)(void),0x104952e4u)()!=0)return PNNEST_IO;
+       word(PNGL_A_OPS+23u*4u)!=PNGUI_DISK_SPACE||FN(int32_t (*)(void),PNGL_FILE_STATE)()!=0)return PNNEST_IO;
     return 0;
 }
 static int capacity_gate(uint32_t direction,uint32_t bytes,uint32_t files,uint32_t directories) {
     pnnest_native_cm24.admission_refused=0;
     uint32_t sectors=pnsi_sectors;int rc=capacity_identity(sectors);if(rc)return rc;
     rc=guest_native_path(pnnest_cm24_documents());if(rc)return rc;
-    rc=pnnest_capacity_check((pnnest_capacity_api *)(uintptr_t)0x104caed4u,(uint16_t)active_lease->handle,guest_pattern,sectors*2048u,
+    rc=pnnest_capacity_check((pnnest_capacity_api *)(uintptr_t)PNGUI_DISK_SPACE,(uint16_t)active_lease->handle,guest_pattern,sectors*2048u,
         direction==PNNEST_INBOUND?bytes:0,direction==PNNEST_INBOUND?files:0,direction==PNNEST_INBOUND?directories:0);
     int identity=capacity_identity(sectors);if(identity)return identity;
     if(rc)return admission_result(rc);
@@ -488,7 +490,7 @@ static int outbound_run(uint32_t route) {
     if(queue_kind!=PNNEST_DIRECTORY)return PNNEST_CONFLICT;
     /* The original current-drive getter and acquired lease pin mounted drive0.
      * This is the same native path conversion proven by boot recovery. */
-    if(FN(int32_t (*)(void),0x104952e4u)()!=0)return PNNEST_UNSUPPORTED;
+    if(FN(int32_t (*)(void),PNGL_FILE_STATE)()!=0)return PNNEST_UNSUPPORTED;
     if(n+7>=256)return PNNEST_LIMIT;
     guest_pattern[0]='A';guest_pattern[1]=':';
     for(uint32_t i=0;i<n;i++)guest_pattern[i+2]=guest_root[i]=='/'?'\\':guest_root[i];
@@ -560,7 +562,7 @@ static int joined(const char *root,const char *relative,char *out,uint32_t limit
 }
 static int tree_poll(void *unused){
     (void)unused;int rc=held(0);
-    if(!rc){FN(void (*)(void),0x10338ee4u)();boot_progress();}return rc;
+    if(!rc){FN(void (*)(void),PNGL_WATCHDOG_POLL)();boot_progress();}return rc;
 }
 static int tree_next(void *unused,const char *directory,uint32_t index,char *name,uint32_t *kind,uint32_t *bytes) {
     (void)unused;int rc=held(0);if(rc)return rc;
@@ -608,7 +610,7 @@ static int tree_admit(void *unused,const char *path,uint32_t kind,uint32_t bytes
 static int guest_mkdir(const char *path) {
     int rc=poll(0);if(rc)return rc;
     rc=guest_native_path(path);if(rc)return rc;
-    int32_t native=FN(int32_t (*)(const char *),0x104cbfdcu)(guest_pattern);
+    int32_t native=FN(int32_t (*)(const char *),PNGUI_DISK_MKDIR)(guest_pattern);
     rc=held(0);if(rc)return rc;
     return !native?0:native==-3025?PNNEST_CONFLICT:PNNEST_IO;
 }
@@ -622,7 +624,7 @@ static int setup_kind(void *unused,const char *path,uint32_t *kind) {
     rc=guest_native_path(path);if(rc)return rc;uint8_t attributes=0;
     /* Original REL slot12 preserves mapped lower errors. POSIX stat/first
      * collapse some failures to ENOENT and cannot authorize a new write. */
-    int32_t native=FN(int32_t (*)(uint8_t *,const char *),0x104cca6cu)(&attributes,guest_pattern);
+    int32_t native=FN(int32_t (*)(uint8_t *,const char *),PNGUI_DISK_ATTRIBUTES)(&attributes,guest_pattern);
     rc=held(0);if(rc)return rc;
     if(native)return native==-3024?PNNEST_ABSENT:PNNEST_IO;
     *kind=(attributes&14)?PNNEST_OTHER:(attributes&16)?PNNEST_DIRECTORY:PNNEST_REGULAR;
@@ -692,9 +694,9 @@ static int guest_prune(const char *relative,uint32_t kind,uint32_t bytes){
        (kind==PNNEST_REGULAR&&st.bytes!=bytes))return PNNEST_CONFLICT;
     rc=poll(0);if(rc)return rc;
     if(kind==PNNEST_DIRECTORY){
-        if(word(0x114cc29cu+16u*4u)!=0x104cc1a4u)return PNNEST_UNSUPPORTED;
+        if(word(PNGL_A_OPS+16u*4u)!=PNGUI_DISK_RMDIR)return PNNEST_UNSUPPORTED;
         rc=guest_native_path(guest_path);if(rc)return rc;
-        native=FN(int32_t (*)(const char*),0x104cc1a4u)(guest_pattern);
+        native=FN(int32_t (*)(const char*),PNGUI_DISK_RMDIR)(guest_pattern);
     }else native=cm24_native_file_api.unlink(guest_path);
     rc=held(0);if(rc)return rc;if(native)return PNNEST_IO;
     rc=setup_kind(0,guest_path,&found);if(rc!=PNNEST_ABSENT)return rc?rc:PNNEST_CORRUPT;
@@ -987,7 +989,7 @@ const uint16_t*pnnest_cm24_english(uint16_t out[192],const char*ascii){
 }
 static void show_status(void *parent) {
     if(pnnest_native_cm24.active||active_lease||status_visible||!pnnest_native_cm24.notice_pending)return;
-    const char *language=FN(const char *(*)(void),0x10061c3cu)();
+    const char *language=FN(const char *(*)(void),PNGUI_LANGUAGE)();
     int zh=language&&language[0]=='z'&&language[1]=='h';uint16_t body[192];uint32_t at=0;body[0]=0;
     /* Success is visible in the files' new location. A partial cleanup may
      * leave both a complete target and only part of its source tree; never
@@ -1037,8 +1039,8 @@ static void show_status(void *parent) {
  * the original component API to apply the same narrow INFO policy from boot.
  * This wrapper has no Nest/session state, storage calls or allocated memory. */
 NATIVE_ARM void pnnest_cm24_log_levels(uint32_t levels) {
-    FN(void (*)(uint32_t),0x100ad8a8u)(levels);
-    FN(void (*)(uint32_t,uint32_t),0x100ad878u)(6u,2u);
+    FN(void (*)(uint32_t),PNGUI_LOG_MASK)(levels);
+    FN(void (*)(uint32_t,uint32_t),PNGUI_LOG_LEVEL)(6u,2u);
 }
 /* Exact WS_IO_StreamListen log call, after its error-name lookup. The original
  * caller keeps its listener in r4 and the canonical error-name argument at
@@ -1080,13 +1082,13 @@ __attribute__((naked,noinline,target("arm"))) void pnnest_cm24_stream_log(void) 
  * recovery hook and never retries or mutates the queue.  The builder admits
  * only the one original callsite after the loop has set its first-UI flag. */
 NATIVE_ARM void pnnest_cm24_home_ready(void) {
-    FN(void (*)(void),0x1002e0a0u)();
+    FN(void (*)(void),PNGUI_HOME_ENTER)();
     /* Native component 6 emits informational connection traffic at level bit
      * 0x2. On the retained storage path its per-record log flush can delay
      * input long after an ordinary USB transfer. Use the initialized native
      * component-level API, which clears only these bits before enqueueing.
      * Error bit 0x1, all other components, log files and sync remain intact. */
-    FN(void (*)(uint32_t,uint32_t),0x100ad878u)(6u,2u);
+    FN(void (*)(uint32_t,uint32_t),PNGUI_LOG_LEVEL)(6u,2u);
     if(!pnnest_native_cm24.active&&!active_lease&&home_notice){
         void (*notice)(void)=home_notice;home_notice=0;notice();
     }
@@ -1105,11 +1107,11 @@ __attribute__((noreturn)) static void storage_stop(int result) {
     pnnest_native_cm24.result=result;
     /* An uncertain lease/storage failure cannot resume writable UI. Retain
      * receipts and the original interrupt state for the explicit stop path. */
-    for(;;)FN(void (*)(void),0x10338ee4u)();
+    for(;;)FN(void (*)(void),PNGL_WATCHDOG_POLL)();
 }
 __attribute__((noinline)) static int stage_selection(const char *relative,uint32_t kind,uint32_t bytes) {
     if(pnnest_native_cm24.active||active_lease||
-       FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
+       FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)())return PNNEST_BUSY;
     if(!pnnest_path_valid(relative)||(kind!=PNNEST_REGULAR&&kind!=PNNEST_DIRECTORY))
         return PNNEST_INVALID;
     if(!pnnest_retained_valid((const struct pnnest_retained *)(uintptr_t)PNNEST_RETAINED_ADDRESS,
@@ -1185,7 +1187,7 @@ NATIVE_ARM int pnnest_cm24_stage_selection(const char*relative,uint32_t kind,uin
 }
 static int confirm_return_without_transfer(void *parent) {
     if(pnnest_native_cm24.active||active_lease)return 0;
-    const char *language=FN(const char *(*)(void),0x10061c3cu)();
+    const char *language=FN(const char *(*)(void),PNGUI_LANGUAGE)();
     int zh=language&&language[0]=='z'&&language[1]=='h';
     static const char id[]="DLG PHOE - Nest return choice";
     const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
@@ -1196,14 +1198,14 @@ static int confirm_return_without_transfer(void *parent) {
         append(body,&at,zh?u"可用空间不足。":0,"Insufficient storage space. ");
     else append(body,&at,zh?u"可用内存不足。":0,"Insufficient memory. ");
     append(body,&at,zh?u"是否跳过剩余传输并返回原厂系统？":0,"Skip the remaining transfer and return to the original system?");
-    int rc=FN(int32_t (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),0x10041044u)
+    int rc=FN(int32_t (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),PNGUI_CONFIRM)
         (parent,zh?u"Nest 传输已暂停":u"Nest transfer paused",body,config);
     pnnest_native_cm24.return_choice=rc;pnnest_native_cm24.notice_pending=0;
     return rc;
 }
 static void retry_queue_setup(void) {
     if(!pnnest_native_cm24.setup_pending||pnnest_native_cm24.active||active_lease||
-       FN(uint32_t (*)(void),0x1004b704u)())return;
+       FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)())return;
     struct pnlog_cm24_receipt logger={0};struct pnns_cm24_lease lease={0};
     int rc=pnlog_cm24_pause(&logger);if(rc)storage_stop(rc);
     rc=pnns_cm24_acquire(&lease);if(rc)storage_stop(rc);
@@ -1231,14 +1233,14 @@ NATIVE_ARM int pnnest_cm24_startup_transfer(void){return paused_transfer(PNNEST_
 __attribute__((noinline)) static int review_pending(void *parent){
     if(status_visible)return PNNEST_BUSY;
     if(pnnest_native_cm24.recovery_pending&&!pnnest_native_cm24.active&&!active_lease&&
-       !FN(uint32_t (*)(void),0x1004b704u)()){
-        const char*language=FN(const char*(*)(void),0x10061c3cu)();
+       !FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)()){
+        const char*language=FN(const char*(*)(void),PNGUI_LANGUAGE)();
         int zh=language&&language[0]=='z'&&language[1]=='h';
         static const char id[]="DLG PHOE - Resume Nest files";
         const uint32_t config[2]={(uint32_t)(uintptr_t)id,0};
         uint16_t english[192];
         status_visible=1;
-        int choice=FN(int32_t(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),0x10041044u)
+        int choice=FN(int32_t(*)(void*,const uint16_t*,const uint16_t*,const uint32_t*),PNGUI_CONFIRM)
             (parent,zh?u"继续传输":u"Resume transfer",
              zh?u"传输曾被中断。是否核对文件并继续移交？取消将保留当前文件。":
                 pnnest_cm24_english(english,"The transfer was interrupted. Check the files and resume moving them? Cancel keeps the current files."),config);
@@ -1253,7 +1255,7 @@ __attribute__((noinline)) static int review_pending(void *parent){
 __attribute__((noinline)) static int return_transfer(void *parent) {
     pnnest_native_cm24.return_ready=0;
     /* The caller has completed the original unsaved-document pipeline. */
-    if(FN(uint32_t (*)(void),0x1004b704u)())return PNNEST_BUSY;
+    if(FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)())return PNNEST_BUSY;
     int rc=paused_transfer(PNNEST_OUTBOUND);
     /* A cold boot only discovers inbound recovery. Review newly discovered
      * outbound records after releasing the lease and resuming the logger. */
@@ -1267,7 +1269,7 @@ __attribute__((noinline)) static int return_transfer(void *parent) {
     if(rc!=PNNEST_LOW_BATTERY&&rc!=PNNEST_NO_SPACE&&rc!=PNNEST_NO_MEMORY)show_status(parent);
     rc=pnnest_cm24_return_outcome(rc,pnnest_native_cm24.admission_refused,confirm_return_without_transfer,parent,
         &pnnest_native_cm24.return_ready);
-    if(!rc&&FN(uint32_t (*)(void),0x1004b704u)()) {
+    if(!rc&&FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)()) {
         pnnest_native_cm24.return_ready=0;return PNNEST_CANCELLED;
     }
     return rc;

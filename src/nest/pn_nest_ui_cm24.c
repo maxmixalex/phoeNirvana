@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT
- * Bounded native browser action for CM32. The original whole-file clipboard
+ * Bounded native browser action for a 6.4 guest. The original whole-file clipboard
  * keeps its memory protection. This action only queues a same-volume move. */
+#include "../save_service/pn_guest_ui64.h"
+#include "../save_service/pn_guest_lifecycle64.h"
 #include "../save_service/pn_guest_64.h"
 #include "pn_nest_native_cm24.h"
 #include "pn_nest.h"
@@ -8,21 +10,21 @@
 #define MOVE_COMMAND 0x35u
 #define NATIVE_ARM __attribute__((target("arm")))
 static uint32_t word(uint32_t a){return *(const volatile uint32_t *)(uintptr_t)a;}
-static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=0x12000000u-n;}
-static int text_ram(uint32_t a){return a>=0x10000000u&&a<=0x12000000u-256;}
+static int ram(uint32_t a,uint32_t n){return !(a&3u)&&a>=0x10000000u&&a<=PN_GUEST_RAM_END-n;}
+static int text_ram(uint32_t a){return a>=0x10000000u&&a<=PN_GUEST_RAM_END-256;}
 static uint32_t length(const char *s){if(!s)return 256;for(uint32_t n=0;n<256;n++)if(!s[n])return n;return 256;}
-static int chinese(void){const char *s=FN(const char *(*)(void),0x10061c3cu)();return s&&s[0]=='z'&&s[1]=='h';}
+static int chinese(void){const char *s=FN(const char *(*)(void),PNGUI_LANGUAGE)();return s&&s[0]=='z'&&s[1]=='h';}
 static uint32_t browser(void) {
-    uint32_t root=word(0x113d0eccu);if(!ram(root,0x6e8))return 0;
+    uint32_t root=word(PNGUI_APP_ROOT);if(!ram(root,0x6e8))return 0;
     uint32_t frame=word(root+0x6e4);if(!ram(frame,0x20))return 0;
     uint32_t b=word(frame+0x10);
-    return ram(b,0x3c0)&&word(b)==0x10b8b3e4u?b:0;
+    return ram(b,0x3c0)&&word(b)==PNGUI_BROWSER_VTABLE?b:0;
 }
 static int selection(char relative[256],uint32_t *kind,uint32_t *bytes,uint32_t *owner) {
     uint32_t b=browser();if(!b||pnnest_native_cm24.active||
-       FN(uint32_t (*)(void),0x1004b704u)()||word(b+0x364)||word(b+0x37c))return PNNEST_BUSY;
+       FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)()||word(b+0x364)||word(b+0x37c))return PNNEST_BUSY;
     int32_t index=(int32_t)word(b+0x374);if(index<=0)return PNNEST_INVALID;
-    uint32_t item=FN(uint32_t (*)(uint32_t,void *),0x105fb58cu)(b,0);
+    uint32_t item=FN(uint32_t (*)(uint32_t,void *),PNGUI_BROWSER_SELECTED)(b,0);
     uint32_t container=word(b+0x378);
     if(!ram(item,28)||!ram(container,24))return PNNEST_INVALID;
     uint32_t address=word(item),rootlist=word(container+20);
@@ -31,7 +33,7 @@ static int selection(char relative[256],uint32_t *kind,uint32_t *bytes,uint32_t 
     uint32_t n=length(name);if(!n||n==256||!pnnest_path_valid(name))return PNNEST_INVALID;
     for(uint32_t i=0;i<n;i++)if(name[i]=='/')return PNNEST_INVALID;
     for(uint32_t i=0;i<256;i++)relative[i]=0;
-    if(FN(int32_t (*)(uint32_t,uint32_t,void *,char *),0x103249b0u)
+    if(FN(int32_t (*)(uint32_t,uint32_t,void *,char *),PNGUI_BROWSER_PARENT_PATH)
        (rootlist,item,0,relative)!=1)return PNNEST_INVALID;
     uint32_t p=length(relative);if(p==256||p+n>=256)return PNNEST_LIMIT;
     /* The original tree resolver returns a relative parent ending in '/'. */
@@ -65,7 +67,7 @@ __attribute__((noinline)) static void move_activate(void *parent,uint32_t comman
         /* Selecting this command is an explicit move request. No modal UI
          * intervenes between resolving selection and the guarded operation. */
         rc=pnnest_cm24_stage_selection(relative,kind,bytes);
-        if(!rc&&browser()==b)FN(void (*)(uint32_t),0x1030feb0u)(b);
+        if(!rc&&browser()==b)FN(void (*)(uint32_t),PNGUI_BROWSER_REFRESH)(b);
     }
     status(parent,rc);
 }
@@ -73,11 +75,11 @@ NATIVE_ARM void pnnest_cm24_move_activate(void *parent,uint32_t command,uint32_t
     move_activate(parent,command,event);
 }
 NATIVE_ARM void pnnest_cm24_context_menu(void *context,void *menu) {
-    FN(void (*)(void *,void *),0x105fc460u)(context,menu);
+    FN(void (*)(void *,void *),PNGUI_BROWSER_MENU)(context,menu);
     if(!menu||!browser())return;
-    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNG_TI_DM_POPUPMENU_ADD)
+    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNGUI_MENU_CREATE)
         (chinese()?u"移到 Nest":u"Move to Nest",MOVE_COMMAND,(void *)pnnest_cm24_move_activate,0);
     if(!item)return;
-    FN(void (*)(void *,uint32_t),0x1025ea14u)(item,1);
-    FN(void (*)(void *,void *),0x1025eabcu)(menu,item);
+    FN(void (*)(void *,uint32_t),PNGUI_MENU_ENABLE)(item,1);
+    FN(void (*)(void *,void *),PNGUI_MENU_APPEND)(menu,item);
 }

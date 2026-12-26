@@ -2,17 +2,18 @@
  * Exact CX64 inner filesystem teardown candidate. Ordinary-model observation
  * is required before enabling this as a complete return backend.
  */
-#include "../../save_service/pn_guest_64.h"
+#include "../../save_service/pn_guest_lifecycle64.h"
+#include "../../save_service/pn_guest_ui64.h"
 #include "cx64_inner_return.h"
 #define FN(type,address) ((type)(uintptr_t)(address))
-#define VFS 0x114ccaf8u
-#define MOUNTS 0x114cc7d8u
-#define DEVICES 0x114cb478u
+#define VFS PNGL_VFS
+#define MOUNTS PNGL_MOUNT
+#define DEVICES PNGL_DEVICES
 #define MAGIC 0x34524950u
-#define A_OPS 0x114cc29cu
-#define ZIP_OPS 0x114cc324u
-#define LOG_OPS 0x114cc3acu
-#define DAF_OPS 0x114cc434u
+#define A_OPS PNGL_A_OPS
+#define ZIP_OPS PNGL_ZIP_OPS
+#define LOG_OPS PNGL_LOG_OPS
+#define DAF_OPS PNGL_DAF_OPS
 #ifndef PNRET_OUTER_RETURN
 #define PNRET_OUTER_RETURN 0
 #endif
@@ -37,18 +38,18 @@ static int32_t lock(struct pnret_cx64_inner_receipt *r,uint32_t i){
     if(!sem_idle(i))return PNINNER_LOCK;
     /* Explicit no-wait obtain, unlike the original VFS wrapper's infinite
      * timeout. A busy lock cannot suspend and let another writer run. */
-    return call_result(r,FN(int32_t (*)(uint32_t,uint32_t),0x103a7aac)(VFS+40*i,0));
+    return call_result(r,FN(int32_t (*)(uint32_t,uint32_t),PNGL_SEM_TAKE)(VFS+40*i,0));
 }
 static int32_t unlock(struct pnret_cx64_inner_receipt *r,uint32_t i){
-    int32_t result=FN(int32_t (*)(uint32_t),0x103a7964)(VFS+40*i);
+    int32_t result=FN(int32_t (*)(uint32_t),PNGL_SEM_RELEASE)(VFS+40*i);
     if(result||!sem_idle(i)){r->native_status=result;r->release_fault=1;return PNINNER_RELEASE;}
     return 0;
 }
 static int context(struct pnret_cx64_inner_receipt *r){
     uint32_t cpsr;__asm__ volatile("mrs %0,cpsr":"=r"(cpsr));
-    return r&&r->magic==MAGIC&&r->task&&word(0x1149a060)==r->task&&word(0x1149a068)==r->task&&
+    return r&&r->magic==MAGIC&&r->task&&word(PNGL_CURRENT)==r->task&&word(PNGL_EXECUTE)==r->task&&
         ((cpsr&31u)==0x13u||(cpsr&31u)==0x1fu)&&!(cpsr&0xc0u)&&!byte(r->task+0x1b)&&
-        word(0x113d6670)==1&&!(word(0x1147fa58)&1u)&&byte(0x114aeca8)==7&&
+        word(PNGL_LOG_CLOSED)==1&&!(word(PNGL_LOG_EVENTS)&1u)&&byte(PNGL_LOGGER_STATE)==7&&
         r->logger.state==2&&!r->logger.result&&!pnlog_cx64_closes.sticky_error;
 }
 static int32_t failed(struct pnret_cx64_inner_receipt *r,int32_t error){r->result=error;r->stage|=0x80000000u;return error;}
@@ -56,7 +57,7 @@ static int32_t failed(struct pnret_cx64_inner_receipt *r,int32_t error){r->resul
 int32_t pnret_cx64_inner_quiesce(struct pnret_cx64_inner_receipt *r){
     if(!r||r->magic||r->stage)return PNINNER_CONTEXT;
     r->magic=MAGIC;r->stage=1;
-    if(FN(uint32_t (*)(void),0x1004b704)())return failed(r,PNINNER_FILES);
+    if(FN(uint32_t (*)(void),PNGUI_CURRENT_DOCUMENT)())return failed(r,PNINNER_FILES);
     int32_t result=pnlog_cx64_pause(&r->logger);
     if(result)return failed(r,result);
     r->task=r->logger.task;
@@ -79,10 +80,10 @@ int32_t pnret_cx64_inner_sync(struct pnret_cx64_inner_receipt *r){
 static int32_t driver_unmount(struct pnret_cx64_inner_receipt *r,uint32_t ops,uint16_t h){
     if(ops!=ZIP_OPS&&ops!=LOG_OPS)
         return call_result(r,FN(int32_t (*)(uint16_t),word(ops+8))(h));
-    uint32_t object=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *),0x10496010)(h,&object);
+    uint32_t object=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *),PNGL_VOLUME_GET)(h,&object);
     if(result)return call_result(r,result);
     if(!ram(object,ops==ZIP_OPS?0x28:0x10))return PNINNER_IDENTITY;
-    if(ops==ZIP_OPS)FN(void (*)(uint32_t),0x100fd99c)(word(object+0x1c));
+    if(ops==ZIP_OPS)FN(void (*)(uint32_t),PNGL_ARCHIVE_RELEASE)(word(object+0x1c));
     uint32_t offset=ops==ZIP_OPS?0x24:0xc;
     if(word(object+offset)){
         result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(word(object+offset));
@@ -92,7 +93,7 @@ static int32_t driver_unmount(struct pnret_cx64_inner_receipt *r,uint32_t ops,ui
     put(object,0);*(volatile uint16_t *)(uintptr_t)(object+4)=0;
     result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(object);
     if(result)return call_result(r,result);
-    return call_result(r,FN(int32_t (*)(uint16_t,uint32_t),0x1049607c)(h,0));
+    return call_result(r,FN(int32_t (*)(uint16_t,uint32_t),PNGL_VOLUME_SET)(h,0));
 }
 
 /* 10499a70 drops the array deallocation result and only retains the last
@@ -100,15 +101,15 @@ static int32_t driver_unmount(struct pnret_cx64_inner_receipt *r,uint32_t ops,ui
  * every release. A missing array has no allocation to release. The REL CWD
  * callback also discards its allocator result; expand that two-call adapter. */
 static int32_t clear_users(struct pnret_cx64_inner_receipt *r,uint16_t h,uint32_t ops){
-    uint32_t d=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *),0x104960e4)(h,&d);
+    uint32_t d=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *),PNGL_USERS_GET)(h,&d);
     if(result)return call_result(r,result);
-    if(h>=40||d!=0x114cbb58u+36u*h)return PNINNER_IDENTITY;
+    if(h>=40||d!=PNGL_USERS+36u*h)return PNINNER_IDENTITY;
     uint32_t array=word(d+8);if(!array)return 0;
     if(!ram(array,256))return PNINNER_IDENTITY;
     for(uint32_t i=0;i<64;i++)if(word(array+4*i)){
         if(ops==A_OPS){
-            result=FN(int32_t (*)(void),0x104cfe50)();
-            if(!result)result=FN(int32_t (*)(uint32_t),0x104e8590)(word(array+4*i));
+            result=FN(int32_t (*)(void),PNGL_REL_USER_RELEASE)();
+            if(!result)result=FN(int32_t (*)(uint32_t),PNGL_USER_RELEASE)(word(array+4*i));
         }else result=FN(int32_t (*)(uint16_t,uint32_t),word(ops+0x64))(h,word(array+4*i));
         if(result)return call_result(r,result);
         put(array+4*i,0);
@@ -120,7 +121,7 @@ static int32_t clear_users(struct pnret_cx64_inner_receipt *r,uint16_t h,uint32_
 
 static int32_t unmount(struct pnret_cx64_inner_receipt *r,char letter,uint32_t expected_ops){
     if(!context(r)||!vfs_idle())return PNINNER_CONTEXT;
-    uint32_t m=FN(uint32_t (*)(int32_t),0x1049abe8)(letter-'A');
+    uint32_t m=FN(uint32_t (*)(int32_t),PNGL_MOUNT_LOOKUP)(letter-'A');
     if(!m)return 0; /* An absent optional resource mount needs no operation. */
     if(!slot(m,MOUNTS,40,20)||word(m)!=expected_ops||
        word(m+12)!=1||word(m+16)!=1||half(m+20)!=(uint32_t)(letter-'A'))return PNINNER_IDENTITY;
@@ -140,24 +141,24 @@ static int32_t unmount(struct pnret_cx64_inner_receipt *r,char letter,uint32_t e
 release:
     if(unlock(r,2))return PNINNER_RELEASE;
     if(result)return result;
-    result=call_result(r,FN(int32_t (*)(uint32_t,uint32_t,uint32_t),0x103a3948)(0x114cb454,8,0));
+    result=call_result(r,FN(int32_t (*)(uint32_t,uint32_t,uint32_t),PNGL_SET_EVENTS)(PNGL_VOLUME_EVENTS,8,0));
     if(result||!vfs_idle())return result?result:PNINNER_RELEASE;
-    if(FN(uint32_t (*)(int32_t),0x1049abe8)(letter-'A'))return PNINNER_IDENTITY;
+    if(FN(uint32_t (*)(int32_t),PNGL_MOUNT_LOOKUP)(letter-'A'))return PNINNER_IDENTITY;
     r->unmounted|=1u<<(letter-'A');return 0;
 }
 
 static int32_t device_close(struct pnret_cx64_inner_receipt *r,uint32_t d,uint16_t h){
     uint32_t close=word(d+4);
-    if(close!=0x100821f8u&&close!=0x100812f8u)
-        return call_result(r,FN(int32_t (*)(uint16_t),0x104958cc)(h));
-    uint32_t object=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *,uint32_t),0x10496140)(h,&object,0);
+    if(close!=PNGL_DEVICE_ARCHIVE_CLOSE&&close!=PNGL_DEVICE_LOG_CLOSE)
+        return call_result(r,FN(int32_t (*)(uint16_t),PNGL_DEVICE_CLOSE)(h));
+    uint32_t object=0;int32_t result=FN(int32_t (*)(uint16_t,uint32_t *,uint32_t),PNGL_DEVICE_OBJECT)(h,&object,0);
     if(result)return call_result(r,result);
-    if(!ram(object,close==0x100821f8u?0x10c:0x428))return PNINNER_IDENTITY;
-    if(close==0x100821f8u&&!byte(object)){
+    if(!ram(object,close==PNGL_DEVICE_ARCHIVE_CLOSE?0x10c:0x428))return PNINNER_IDENTITY;
+    if(close==PNGL_DEVICE_ARCHIVE_CLOSE&&!byte(object)){
         result=FN(int32_t (*)(uint32_t),PNG_FCLOSE)(word(object+0x108));
         if(result)return call_result(r,result);
     }
-    if(close==0x100812f8u&&word(object+0x424)){
+    if(close==PNGL_DEVICE_LOG_CLOSE&&word(object+0x424)){
         result=FN(int32_t (*)(uint32_t),PNG_DMC_DEALLOCATE_MEMORY)(word(object+0x424));
         if(result)return call_result(r,result);
     }
@@ -168,16 +169,16 @@ static int32_t remove_device(struct pnret_cx64_inner_receipt *r,const char *name
     if(!context(r)||!vfs_idle())return PNINNER_CONTEXT;
     int32_t result=lock(r,3);if(result)return result;
     uint32_t d=0;
-    result=call_result(r,FN(int32_t (*)(const char *,uint32_t *),0x10495abc)(name,&d));
+    result=call_result(r,FN(int32_t (*)(const char *,uint32_t *),PNGL_DEVICE_FIND)(name,&d));
     if(result)goto release;
     if(!slot(d,DEVICES,44,40)||word(d+24)!=1||word(d+28)||word(d+4)!=expected_close){result=PNINNER_IDENTITY;goto release;}
     r->last_object=d;
     result=device_close(r,d,half(d+20));if(result)goto release;
-    result=call_result(r,FN(int32_t (*)(uint32_t),0x10495a54)(d));
+    result=call_result(r,FN(int32_t (*)(uint32_t),PNGL_DEVICE_REMOVE)(d));
 release:
     if(unlock(r,3))return PNINNER_RELEASE;
     if(result)return result;
-    result=call_result(r,FN(int32_t (*)(uint32_t,uint32_t,uint32_t),0x103a3948)(0x114cb454,2,0));
+    result=call_result(r,FN(int32_t (*)(uint32_t,uint32_t,uint32_t),PNGL_SET_EVENTS)(PNGL_VOLUME_EVENTS,2,0));
     if(result||!vfs_idle()||word(d+24)||word(d+28))return result?result:PNINNER_IDENTITY;
     r->removed|=bit;return 0;
 }
@@ -189,26 +190,32 @@ int32_t pnret_cx64_inner_detach(struct pnret_cx64_inner_receipt *r){
     r->stage=4;
     if(!context(r)||!vfs_idle())return failed(r,PNINNER_CONTEXT);
     /* Reject any mount outside the observed resource/log/inner-A graph. */
-    const uint32_t allowed=(1u<<0)|(1u<<4)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11);
+    const uint32_t allowed=(1u<<0)|(1u<<4)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11)|(1u<<12);
     for(uint32_t i=0;i<20;i++){
         uint32_t m=MOUNTS+40*i;
         if(word(m+12)&1u){uint32_t n=half(m+20);if(n>=26||!(allowed&(1u<<n)))return failed(r,PNINNER_IDENTITY);}
     }
     result=unmount(r,'L',LOG_OPS);if(result)return failed(r,result);
-    result=remove_device(r,"pnlog",0x100812f8,1);if(result)return failed(r,result);
-    result=remove_device(r,"pnraw",0x114f9f90,2);if(result)return failed(r,result);
-    if(word(0x114fb63c)||word(0x114fb640))return failed(r,PNINNER_IDENTITY);
+    result=remove_device(r,"pnlog",PNGL_DEVICE_LOG_CLOSE,1);if(result)return failed(r,result);
+    result=remove_device(r,"pnraw",PNGL_RAW_CLOSE,2);if(result)return failed(r,result);
+    if(word(PNGL_LOG_BACKING)||word(PNGL_LOG_PREPARED))return failed(r,PNINNER_IDENTITY);
+    /* The logo service may keep an in-memory ZIP mounted on M:.
+     * Its zrm device shares the native ZIP driver and has no file to close. */
+    if(FN(uint32_t (*)(int32_t),PNGL_MOUNT_LOOKUP)('M'-'A')){
+        result=unmount(r,'M',ZIP_OPS);if(result)return failed(r,result);
+        result=remove_device(r,"zrm12",PNGL_DEVICE_ARCHIVE_CLOSE,1u<<10);if(result)return failed(r,result);
+    }
     const char letters[]={'I','J','H','E'};
     const char *const devices[]={"zfl08","zfl09","zfl07","zfl04"};
     for(uint32_t i=0;i<4;i++){
-        uint32_t exists=FN(uint32_t (*)(int32_t),0x1049abe8)(letters[i]-'A');
+        uint32_t exists=FN(uint32_t (*)(int32_t),PNGL_MOUNT_LOOKUP)(letters[i]-'A');
         if(!exists&&i==0)continue;
         result=unmount(r,letters[i],ZIP_OPS);if(result)return failed(r,result);
-        result=remove_device(r,devices[i],0x100821f8,4u<<i);if(result)return failed(r,result);
+        result=remove_device(r,devices[i],PNGL_DEVICE_ARCHIVE_CLOSE,4u<<i);if(result)return failed(r,result);
     }
     result=unmount(r,'K',DAF_OPS);if(result)return failed(r,result);
-    result=remove_device(r,"dfa00",0x100ad604,64);if(result)return failed(r,result);
-    result=remove_device(r,"dfa",0x100ad604,128);if(result)return failed(r,result);
+    result=remove_device(r,"dfa00",PNGL_DEVICE_DFA_CLOSE,64);if(result)return failed(r,result);
+    result=remove_device(r,"dfa",PNGL_DEVICE_DFA_CLOSE,128);if(result)return failed(r,result);
     r->stage=5;
     result=pnfs_cx64_sync(&r->sync);if(result)return failed(r,result);
     result=unmount(r,'A',A_OPS);if(result)return failed(r,result);
@@ -216,7 +223,7 @@ int32_t pnret_cx64_inner_detach(struct pnret_cx64_inner_receipt *r){
      * time from its pinned gateway ELF; both registered aliases must close. */
     result=remove_device(r,"fx000",PNRET_FX_CLOSE,256);if(result)return failed(r,result);
     result=remove_device(r,"fx0",PNRET_FX_CLOSE,512);if(result)return failed(r,result);
-    if(word(0x11415f24)||!vfs_idle())return failed(r,PNINNER_IDENTITY);
+    if(word(PNGL_DRIVE)||!vfs_idle())return failed(r,PNINNER_IDENTITY);
     for(uint32_t i=0;i<20;i++)if(word(MOUNTS+40*i+12)&1u)return failed(r,PNINNER_IDENTITY);
     r->stage=6;r->result=0;return 0;
 }

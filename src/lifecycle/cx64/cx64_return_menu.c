@@ -3,6 +3,7 @@
  * UI engine. No restart is admitted until a complete native shutdown backend
  * is qualified; the initial module deliberately leaves that backend absent.
  */
+#include "../../save_service/pn_guest_ui64.h"
 #include "../../save_service/pn_guest_64.h"
 #include <stdint.h>
 #include "native_return.h"
@@ -47,7 +48,7 @@ static const uint16_t unavailable_zh[] = u"目前无法返回。系统未重启�
 static const char dialog_id[] = "DLG PHOE - Return Original";
 
 static int chinese(void) {
-    const char *language=FN(const char *(*)(void),0x10061c3c)();
+    const char *language=FN(const char *(*)(void),PNGUI_LANGUAGE)();
     return language && language[0]=='z' && language[1]=='h';
 }
 
@@ -55,7 +56,7 @@ int32_t pnret_cx64_confirm(void *parent) {
     const uint32_t config[2]={(uint32_t)(uintptr_t)dialog_id,0};
     int zh=chinese();
     int32_t result=FN(int32_t (*)(void *,const uint16_t *,const uint16_t *,const uint32_t *),
-        0x10041044)(parent,zh?title_zh:title_en,zh?confirm_zh:confirm_en,config);
+        PNGUI_CONFIRM)(parent,zh?title_zh:title_en,zh?confirm_zh:confirm_en,config);
     pnret_cx64_dialog_result=result;
     /* Original factory-default confirmation compares exactly 0x13ef.
      * This dialog renders OK/Cancel; Esc and Cancel preserve runtime/docs. */
@@ -64,7 +65,7 @@ int32_t pnret_cx64_confirm(void *parent) {
 
 int32_t pnret_cx64_close_documents(void *unused) {
     typedef void *(*document_fn)(void);
-    document_fn current=FN(document_fn,0x1004b704);
+    document_fn current=FN(document_fn,PNGUI_CURRENT_DOCUMENT);
     (void)unused;
     void *before=current();
     if(!before) return 0;
@@ -72,7 +73,7 @@ int32_t pnret_cx64_close_documents(void *unused) {
      * Yes/No/Cancel dialog, native Save As, writer error handling and close.
      * Its return value is not Boolean; verify actual current-document state.
      */
-    pnret_cx64_close_result=FN(int32_t (*)(void),0x10028684)();
+    pnret_cx64_close_result=FN(int32_t (*)(void),PNGUI_CLOSE_DOCUMENT)();
     void *after=current();
     if(!after) return 0;
     return after==before?1:PNRET_DOCUMENT_FAILED;
@@ -123,11 +124,11 @@ void pnret_cx64_activate(void *parent,uint32_t command,uint32_t event) {
 void *pnret_cx64_settings(void) {
     void *menu=pnret_original_settings();
     if(!menu) return menu;
-    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNG_TI_DM_POPUPMENU_ADD)
+    void *item=FN(void *(*)(const uint16_t *,uint32_t,void *,uint32_t),PNGUI_MENU_CREATE)
         (chinese()?label_zh:label_en,PNRET_COMMAND,(void *)pnret_cx64_activate,0);
     if(item) {
-        FN(void (*)(void *,uint32_t),0x1025ea14)(item,1);
-        FN(void (*)(void *,void *),0x1025eabc)(menu,item);
+        FN(void (*)(void *,uint32_t),PNGUI_MENU_ENABLE)(item,1);
+        FN(void (*)(void *,void *),PNGUI_MENU_APPEND)(menu,item);
         ++pnret_cx64_menu_builds;
     }
     return menu;

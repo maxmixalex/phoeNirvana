@@ -1,0 +1,168 @@
+/* SPDX-License-Identifier: MIT
+ * CX II 6.4.0.74 guest filesystem and return services. The kernel objects
+ * follow different alignments across editions. Select the guest explicitly,
+ * independently of the host OS and the size of the exposed memory window.
+ * Each log backend has a separate link contract for its close and state symbols.
+ */
+#ifndef PHOE_GUEST_LIFECYCLE64_H
+#define PHOE_GUEST_LIFECYCLE64_H
+#include "pn_guest_64.h"
+
+#ifndef PN_GUEST_RAM_MIB
+#define PN_GUEST_RAM_MIB 32
+#endif
+#if PN_GUEST_RAM_MIB != 32 && PN_GUEST_RAM_MIB != 64
+#error "Choose a supported guest RAM size"
+#endif
+#define PN_GUEST_RAM_END (0x10000000u + (PN_GUEST_RAM_MIB << 20))
+
+#if defined(PN_GUEST_CAS) && PN_GUEST_CAS == 0
+/* Guest service entries. */
+#define PNGL_RAW_CLOSE 0x1153c500u
+#define PNGL_LOG_BACKING 0x1153cff0u
+#define PNGL_LOG_PREPARED 0x1153cff4u
+#define PNGL_DEVICE_LOG_CLOSE 0x100816b4u
+#define PNGL_DEVICE_ARCHIVE_CLOSE 0x100825b4u
+#define PNGL_DEVICE_DFA_CLOSE 0x100ad9c0u
+#define PNGL_LOG_PAUSE 0x100adf70u
+#define PNGL_LOG_RESUME 0x100ae068u
+#define PNGL_LOG_ENTRY 0x100b14b4u
+#define PNGL_ARCHIVE_RELEASE 0x100fd770u
+#define PNGL_WATCHDOG_POLL 0x10337ec4u
+#define PNGL_WATCHDOG_ENTRY 0x10337ef4u
+#define PNGL_WATCHDOG_RESTART 0x10338054u
+#define PNGL_SET_EVENTS 0x103a2928u
+#define PNGL_SEM_RELEASE 0x103a6944u
+#define PNGL_SEM_TAKE 0x103a6a8cu
+#define PNGL_SET_PREEMPTION 0x103a7480u
+#define PNGL_DELETE_TASK 0x10429830u
+#define PNGL_FILE_STATE 0x104942c4u
+#define PNGL_DEVICE_CLOSE 0x104948acu
+#define PNGL_DEVICE_REMOVE 0x10494a34u
+#define PNGL_DEVICE_FIND 0x10494a9cu
+#define PNGL_VOLUME_GET 0x10494ff0u
+#define PNGL_VOLUME_SET 0x1049505cu
+#define PNGL_USERS_GET 0x104950c4u
+#define PNGL_DEVICE_OBJECT 0x10495120u
+#define PNGL_FS_READY 0x104985d4u
+#define PNGL_MOUNT_LOOKUP 0x10499bc8u
+#define PNGL_VFS_RELEASE 0x10499eb8u
+#define PNGL_VFS_TAKE 0x10499eccu
+#define PNGL_REL_INIT 0x104c991cu
+#define PNGL_REL_MOUNT 0x104c9a04u
+#define PNGL_REL_UNMOUNT 0x104c9aa8u
+#define PNGL_REL_SYNC 0x104cab04u
+#define PNGL_REL_COMMIT 0x104cea3cu
+#define PNGL_REL_USER_RELEASE 0x104cee30u
+#define PNGL_TABLE_TAKE 0x104cf390u
+#define PNGL_TABLE_RELEASE 0x104cf3d4u
+#define PNGL_FILE_COUNT 0x104cf610u
+#define PNGL_USER_RELEASE 0x104e7570u
+#define PNGL_LIST_TAKE 0x104e8220u
+#define PNGL_LIST_RELEASE 0x104e8248u
+#define PNGL_DRIVE_TAKE 0x104e848cu
+#define PNGL_DRIVE_RELEASE 0x104e859cu
+#define PNGL_OWNER_ENTER 0x104e868cu
+#define PNGL_OWNER_EXIT 0x104e8724u
+#define PNGL_DRIVE_FIND 0x104e89e0u
+
+/* Guest kernel objects and filesystem tables. */
+#define PNGL_LOG_CLOSED 0x1136ce70u
+#define PNGL_WATCHDOG 0x1139d6e4u
+#define PNGL_FILE_TABLE 0x113ac61cu
+#define PNGL_LIST_MUTEX 0x113ac71cu
+#define PNGL_SERIAL_MUTEX 0x113ac720u
+#define PNGL_DRIVE 0x113ac724u
+#define PNGL_NEXT_DRIVE 0x113ac728u
+#define PNGL_LOG_STREAM 0x113efc8cu
+#define PNGL_LOG_EVENTS 0x11416250u
+#define PNGL_CURRENT 0x11430858u
+#define PNGL_EXECUTE 0x11430860u
+#define PNGL_PROTECT 0x11430d50u
+#define PNGL_LOGGER 0x11445488u
+#define PNGL_LOGGER_STATE 0x114454a0u
+#define PNGL_VOLUME_EVENTS 0x11461c4cu
+#define PNGL_DEVICES 0x11461c70u
+#define PNGL_USERS 0x11462350u
+#define PNGL_A_OPS 0x11462a94u
+#define PNGL_ZIP_OPS 0x11462b1cu
+#define PNGL_LOG_OPS 0x11462ba4u
+#define PNGL_DAF_OPS 0x11462c2cu
+#define PNGL_MOUNT 0x11462fd0u
+#define PNGL_VFS 0x114632f0u
+#else
+/* Guest service entries. */
+#define PNGL_RAW_CLOSE 0x114f9f90u
+#define PNGL_LOG_BACKING 0x114fb63cu
+#define PNGL_LOG_PREPARED 0x114fb640u
+#define PNGL_DEVICE_LOG_CLOSE 0x100812f8u
+#define PNGL_DEVICE_ARCHIVE_CLOSE 0x100821f8u
+#define PNGL_DEVICE_DFA_CLOSE 0x100ad604u
+#define PNGL_LOG_PAUSE 0x100adbb4u
+#define PNGL_LOG_RESUME 0x100adcacu
+#define PNGL_LOG_ENTRY 0x100b10f8u
+#define PNGL_ARCHIVE_RELEASE 0x100fd99cu
+#define PNGL_WATCHDOG_POLL 0x10338ee4u
+#define PNGL_WATCHDOG_ENTRY 0x10338f14u
+#define PNGL_WATCHDOG_RESTART 0x10339074u
+#define PNGL_SET_EVENTS 0x103a3948u
+#define PNGL_SEM_RELEASE 0x103a7964u
+#define PNGL_SEM_TAKE 0x103a7aacu
+#define PNGL_SET_PREEMPTION 0x103a84a0u
+#define PNGL_DELETE_TASK 0x1042a850u
+#define PNGL_FILE_STATE 0x104952e4u
+#define PNGL_DEVICE_CLOSE 0x104958ccu
+#define PNGL_DEVICE_REMOVE 0x10495a54u
+#define PNGL_DEVICE_FIND 0x10495abcu
+#define PNGL_VOLUME_GET 0x10496010u
+#define PNGL_VOLUME_SET 0x1049607cu
+#define PNGL_USERS_GET 0x104960e4u
+#define PNGL_DEVICE_OBJECT 0x10496140u
+#define PNGL_FS_READY 0x104995f4u
+#define PNGL_MOUNT_LOOKUP 0x1049abe8u
+#define PNGL_VFS_RELEASE 0x1049aed8u
+#define PNGL_VFS_TAKE 0x1049aeecu
+#define PNGL_REL_INIT 0x104ca93cu
+#define PNGL_REL_MOUNT 0x104caa24u
+#define PNGL_REL_UNMOUNT 0x104caac8u
+#define PNGL_REL_SYNC 0x104cbb24u
+#define PNGL_REL_COMMIT 0x104cfa5cu
+#define PNGL_REL_USER_RELEASE 0x104cfe50u
+#define PNGL_TABLE_TAKE 0x104d03b0u
+#define PNGL_TABLE_RELEASE 0x104d03f4u
+#define PNGL_FILE_COUNT 0x104d0630u
+#define PNGL_USER_RELEASE 0x104e8590u
+#define PNGL_LIST_TAKE 0x104e9240u
+#define PNGL_LIST_RELEASE 0x104e9268u
+#define PNGL_DRIVE_TAKE 0x104e94acu
+#define PNGL_DRIVE_RELEASE 0x104e95bcu
+#define PNGL_OWNER_ENTER 0x104e96acu
+#define PNGL_OWNER_EXIT 0x104e9744u
+#define PNGL_DRIVE_FIND 0x104e9a00u
+
+/* Guest kernel objects and filesystem tables. */
+#define PNGL_LOG_CLOSED 0x113d6670u
+#define PNGL_WATCHDOG 0x11406ee4u
+#define PNGL_FILE_TABLE 0x11415e1cu
+#define PNGL_LIST_MUTEX 0x11415f1cu
+#define PNGL_SERIAL_MUTEX 0x11415f20u
+#define PNGL_DRIVE 0x11415f24u
+#define PNGL_NEXT_DRIVE 0x11415f28u
+#define PNGL_LOG_STREAM 0x11459494u
+#define PNGL_LOG_EVENTS 0x1147fa58u
+#define PNGL_CURRENT 0x1149a060u
+#define PNGL_EXECUTE 0x1149a068u
+#define PNGL_PROTECT 0x1149a558u
+#define PNGL_LOGGER 0x114aec90u
+#define PNGL_LOGGER_STATE 0x114aeca8u
+#define PNGL_VOLUME_EVENTS 0x114cb454u
+#define PNGL_DEVICES 0x114cb478u
+#define PNGL_USERS 0x114cbb58u
+#define PNGL_A_OPS 0x114cc29cu
+#define PNGL_ZIP_OPS 0x114cc324u
+#define PNGL_LOG_OPS 0x114cc3acu
+#define PNGL_DAF_OPS 0x114cc434u
+#define PNGL_MOUNT 0x114cc7d8u
+#define PNGL_VFS 0x114ccaf8u
+#endif
+#endif

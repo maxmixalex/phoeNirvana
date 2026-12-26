@@ -216,6 +216,15 @@ typedef struct led_state {
     uint32_t regs[5];
 } led_state;
 
+/* Standalone first-generation CX LED controller. A zeroed device starts
+ * with its write gate closed. Preserve the legacy B00 bank independently. */
+typedef struct pn_cx_led_state {
+    uint32_t command;
+    uint32_t enabled;
+} pn_cx_led_state;
+const pn_cx_led_state *pn_observe_cx_led(void);
+bool pn_cx_led_suspend(emu_snapshot *snapshot);
+bool pn_cx_led_resume(const emu_snapshot *snapshot, bool extended);
 void led_reset(void);
 uint32_t led_read_word(uint32_t addr);
 void led_write_word(uint32_t addr, uint32_t value);

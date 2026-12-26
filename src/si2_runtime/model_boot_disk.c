@@ -5,6 +5,20 @@
  */
 #include "pnvb_block.h"
 
+#if defined(PN_GUEST_CAS) && !PN_GUEST_CAS
+#define PN_DISK_SET_PRIVATE 0x10495204u
+#define PN_DISK_REGISTER 0x10494c0cu
+
+/* Reuse the native ZIPFS helper also used to mount H and J. */
+int pnsi_mount_resources(void) {
+    typedef int (*mount_zip_fn)(const char *, const char *);
+    return ((mount_zip_fn)0x1007d600u)("E", "A:/phoe-os.tco2");
+}
+#else
+#define PN_DISK_SET_PRIVATE 0x10496224u
+#define PN_DISK_REGISTER 0x10495c2cu
+#endif
+
 #ifdef PN_SI3_RESIDENT
 extern int pnsi_resident_transfer(void *, uint32_t, uint32_t, void *, uint32_t);
 #endif
@@ -40,7 +54,7 @@ static int disk_open(uint16_t h, const void *name, const void *init) {
      * The original FX open allocates two bytes and registers the disk index;
      * our single disk keeps that index in static storage for the boot life.
      */
-    if (!r) r = ((set_private_fn)0x10496224u)(h, &logical_index, 0);
+    if (!r) r = ((set_private_fn)PN_DISK_SET_PRIVATE)(h, &logical_index, 0);
     if (!r) registered_handles[slot] = h;
     return r;
 }
@@ -75,19 +89,19 @@ int pnsi_register_disk(const char *unused_name) {
     registered_handles[0] = registered_handles[1] = 0xffffffffu;
     logical_index = 0;
     pnsi_stage = 1;
-    /* The real RTOS uses a virtual stack near0x18010000. The model transport
-     * checks each translated physical page against32MiB RAM; this broad VA
+    /* The real RTOS uses a virtual stack near 0x18010000. The model transport
+     * checks each translated physical page against installed RAM; this broad VA
      * interval is not a physical mapping or a hardware permission boundary. */
     int r = pnvb_init(&device, pnsi_model_transfer, 0, pnsi_sectors,
                      0x10000000u, 0x20000000u);
     if (!r) r = pnvb_bind(&device);
     if (!r) {
         pnsi_stage = 2;
-        r = ((register_fn)0x10495c2cu)("fx0", callbacks, &logical_index);
+        r = ((register_fn)PN_DISK_REGISTER)("fx0", callbacks, &logical_index);
         /* The original startup mount table requests the partition alias.
          * Both names refer to the same logical disk, with native VFS handles.
          */
-        if (!r) r = ((register_fn)0x10495c2cu)("fx000", callbacks, &logical_index);
+        if (!r) r = ((register_fn)PN_DISK_REGISTER)("fx000", callbacks, &logical_index);
     }
     pnsi_result = r;
     pnsi_stage = r ? 0x80000003u : 3;

@@ -76,6 +76,33 @@ static void span(volatile uint16_t* to, const uint16_t* from, int step, unsigned
     }
 }
 
+/* CX II scanout is row-major even when its timing is 240 x 320.  Group
+ * four adjacent source columns and two rows, publishing one aligned word
+ * per destination column. This avoids revisiting every source cache line
+ * for each successive column. No temporary image or padding writes. */
+typedef uint32_t pair32 __attribute__((may_alias));
+static void transpose(volatile uint16_t* dst, const uint16_t* src, struct pncx_rect a, int cached) {
+    unsigned limit = a.x + a.width;
+    for (unsigned x = a.x; x < limit; x += 4) {
+        const pair32* in = (const pair32*)(src + a.y * WIDTH + x);
+        volatile pair32* out = (volatile pair32*)(dst + x * HEIGHT + a.y);
+        for (unsigned y = 0; y < a.height; y += 2) {
+            uint32_t ab = in[0], cd = in[1], ef = in[WIDTH / 2], gh = in[WIDTH / 2 + 1];
+            out[0] = (ab & 65535u) | (ef << 16);
+            out[HEIGHT / 2] = (ab >> 16) | (ef & 0xffff0000u);
+            out[HEIGHT] = (cd & 65535u) | (gh << 16);
+            out[HEIGHT * 3 / 2] = (cd >> 16) | (gh & 0xffff0000u);
+            if (y + 2 < a.height)
+                in += WIDTH;
+            ++out;
+        }
+        if (cached)
+            for (unsigned i = 0; i < 4; ++i)
+                clean(dst + (x + i) * HEIGHT + a.y, a.height);
+    }
+    drain();
+}
+
 static int present(const struct pncx_scanout* s, const uint16_t* src, enum pncx_pixels order,
                    struct pncx_rect a, int cached) {
     if (!mapped(src) || (unsigned)order > PNCX_ROTATED || a.x >= WIDTH || a.y >= HEIGHT ||
@@ -91,6 +118,11 @@ static int present(const struct pncx_scanout* s, const uint16_t* src, enum pncx_
         if (cached)
             clean(s->pixels, WIDTH * HEIGHT);
         drain();
+        return 1;
+    }
+    if (columns && order == PNCX_ROWS && !swap && !((dst | from | a.width) & 3u) &&
+        !((a.x | a.y | a.height) & 1u)) {
+        transpose(s->pixels, src, a, cached);
         return 1;
     }
     const int dx = order == PNCX_ROWS ? 1 : HEIGHT;
@@ -196,5 +228,39 @@ int pncx_cursor(const struct pncx_scanout* s, int x, int y, const uint8_t* tile,
     if (tile)
         r[CUR_CTRL] = ctl;
     drain();
+    return 1;
+}
+
+/* CX II stores 32-pixel cursor tiles with (u,v) increasing up and right.
+ * A HW-W CX instead scans down and right. Clip at the logical screen edges
+ * before handing the tile to the hardware. A null tile only moves a cursor. */
+int pncx_cx2_cursor(const struct pncx_scanout* s, const struct pncx_cx2_pointer* p,
+                    const uint8_t* tile) {
+    if (!p || !live(s) || s->stride != HEIGHT)
+        return 0;
+    volatile uint32_t* r = s->lcd;
+    unsigned u = p->xy & 4095u, v = (p->xy >> 16) & 4095u;
+    unsigned cu = p->clip & 63u, cv = (p->clip >> 8) & 63u;
+    if (!(p->control & 1u) || u >= HEIGHT || v >= WIDTH || cu >= 32 || cv >= 32) {
+        r[CUR_CTRL] &= ~1u;
+        drain();
+        return 1;
+    }
+    /* The supported guest clips only when its origin is pinned to an edge. */
+    if ((p->config & 1u) || (cu && u) || (cv && v))
+        return 0;
+    int x = (int)v - (int)cv;
+    int y = (int)(HEIGHT - 32u) - (int)u + (int)cu;
+    if (tile) {
+        r[CUR_CFG] = p->config & 2u;
+        r[0xc08 / 4] = p->palette[0];
+        r[0xc0c / 4] = p->palette[1];
+    }
+    if (!pncx_cursor(s, x, y, tile, PNCX_ROTATED))
+        return 0;
+    if (!(r[CUR_CTRL] & 1u)) {
+        r[CUR_CTRL] |= 1u;
+        drain();
+    }
     return 1;
 }

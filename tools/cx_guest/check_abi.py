@@ -53,7 +53,6 @@ SYMBOLS = (
     "DMC_Create_Memory_Pool",
     "IOC_Request_Driver",
     "show_dialog_box2_",
-    "TI_DM_PopupMenu_add",
     "refresh_docbrowser",
     "log_system_vaarg",
     "TI_SR_NewArchive",
@@ -138,13 +137,63 @@ def verify(idc: Path, cas: bool) -> dict[str, int]:
     return expected
 
 
+def check_settings(calls: bytes, settings: int, targets: tuple[int, int, int]) -> None:
+    """Compare the first native Settings action to our create/enable/append calls."""
+    if len(set(targets)) != 3:
+        raise ValueError("menu calls alias one another")
+    for offset, expected in zip((0xAC, 0xBC, 0xC8), targets, strict=True):
+        branch = int.from_bytes(calls[offset : offset + 4], "little")
+        distance = (branch & 0x7FFFFF) - (branch & 0x800000)
+        if branch >> 24 != 0xEB or settings + offset + 8 + 4 * distance != expected:
+            raise ValueError(f"Settings call mismatch at +{offset:#x}")
+
+
+def check_menu_image(image: Path, cas: bool) -> None:
+    # Only the first action of the native Settings builder is read.
+    macros = subprocess.check_output(
+        [
+            "cc",
+            "-dM",
+            "-E",
+            f"-DPN_GUEST_CAS={int(cas)}",
+            "-x",
+            "c",
+            ROOT / "src/save_service/pn_guest_ui64.h",
+        ],
+        text=True,
+    )
+    values = {
+        name: int(site, 16)
+        for name, site in re.findall(r"^#define PNGUI_(\w+) (0x\w+)u$", macros, re.MULTILINE)
+    }
+    settings = values["SETTINGS"]
+    with image.open("rb") as stream:
+        stream.seek(settings - 0x10000000)
+        check_settings(
+            stream.read(0xCC),
+            settings,
+            (values["MENU_CREATE"], values["MENU_ENABLE"], values["MENU_APPEND"]),
+        )
+    print("Original Settings menu calls agree", "CAS" if cas else "non-CAS")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("idc", type=Path)
     parser.add_argument(
         "--compare", action="store_true", help="show individually bound guest entries"
     )
+    parser.add_argument(
+        "--noncas-ram", type=Path, help="local CX II 6.4 RAM starting at 0x10000000"
+    )
+    parser.add_argument(
+        "--cas-ram", type=Path, help="local CX II CAS 6.4 RAM starting at 0x10000000"
+    )
     args = parser.parse_args()
+    if args.noncas_ram:
+        check_menu_image(args.noncas_ram, False)
+    if args.cas_ram:
+        check_menu_image(args.cas_ram, True)
     noncas = verify(args.idc.resolve() / "OS_ncascx2-6.4.0.74.idc", False)
     cas = verify(args.idc.resolve() / "OS_cascx2-6.4.0.74.idc", True)
     if args.compare:

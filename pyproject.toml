@@ -11,9 +11,14 @@ ignore = ["E501"]
 python_version = "3.11"
 strict = true
 show_error_codes = true
-mypy_path = "tools"
+mypy_path = ["tools", "host"]
 
 [[tool.mypy.overrides]]
 module = ["elftools.*", "unicorn.*"]
 ignore_missing_imports = true
+follow_imports = "skip"
+
+# Import the separate, typed guest modules without checking the old CM catalog.
+[[tool.mypy.overrides]]
+module = "phoeplatform"
 follow_imports = "skip"

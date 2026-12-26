@@ -232,15 +232,17 @@ bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapsh
         /* Reject untagged or different-profile state before any component restore.
          * The original PN0005 payload layout follows the new fixed 32-byte tag. */
         pn_cm_identity_tag identity_tag;
+        const bool cx_led_state = snapshot.header.version == PN_CX_LED_SNAPSHOT_VER &&
+                                  pn_cm_identity_profile == PN_CX_IDENTITY;
         if(snapshot.header.sig != SNAPSHOT_SIG ||
-                (snapshot.header.version != PN_CM_IDENTITY_SNAPSHOT_VER &&
+                (!cx_led_state && snapshot.header.version != PN_CM_IDENTITY_SNAPSHOT_VER &&
                  snapshot.header.version != PN_CM_IDENTITY_LEGACY_SNAPSHOT_VER) ||
                 !snapshot_read(&snapshot,&identity_tag,sizeof identity_tag) ||
                 !pn_cm_identity_check_tag(pn_cm_identity_profile,&identity_tag)) {
             gzclose(gzf);
             return false;
         }
-        snapshot.nand_state_version = snapshot.header.version == PN_CM_IDENTITY_SNAPSHOT_VER ? 1u : 0u;
+        snapshot.nand_state_version = snapshot.header.version != PN_CM_IDENTITY_LEGACY_SNAPSHOT_VER ? 1u : 0u;
         snapshot.header.version = PN_USBMODE_SNAPSHOT_VER;
 
         sched.items[SCHED_THROTTLE].clock = CLOCK_27M;
@@ -275,6 +277,7 @@ bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapsh
                 || !pn_pl022_resume(&snapshot)
                 || !pn_pwm_resume(&snapshot)
                 || !pn_phase_resume(&snapshot)
+                || !pn_cx_led_resume(&snapshot, cx_led_state)
                 // Verify that EOF is next
                 || gzread(gzf, &dummy, sizeof(dummy)) != 0
                 || !gzeof(gzf))
@@ -444,7 +447,8 @@ bool emu_suspend(const char *file)
     snapshot.stream_handle = gzf;
 
     snapshot.header.sig = SNAPSHOT_SIG;
-    snapshot.header.version = PN_CM_IDENTITY_SNAPSHOT_VER;
+    snapshot.header.version = pn_cm_identity_profile == PN_CX_IDENTITY ?
+                              PN_CX_LED_SNAPSHOT_VER : PN_CM_IDENTITY_SNAPSHOT_VER;
     // TODO: Max length
     strncpy(snapshot.header.path_boot1, path_boot1.c_str(), sizeof(snapshot.header.path_boot1) - 1);
     strncpy(snapshot.header.path_flash, path_flash.c_str(), sizeof(snapshot.header.path_flash) - 1);
@@ -467,7 +471,8 @@ bool emu_suspend(const char *file)
             || !pn_usbmode_suspend(&snapshot)
             || !pn_pl022_suspend(&snapshot)
             || !pn_pwm_suspend(&snapshot)
-            || !pn_phase_suspend(&snapshot))
+            || !pn_phase_suspend(&snapshot)
+            || !pn_cx_led_suspend(&snapshot))
     {
         gzclose(gzf);
         return false;

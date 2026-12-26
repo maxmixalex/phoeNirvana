@@ -86,7 +86,10 @@ class Machine:
             'vbf_remains':(m['PNOUT_PHYSICAL']+16,1),'format_denial':(m['PNOUT_PHYSICAL']+32,1),
             'release_unstarted':(m['PNOUT_RELEASE'],0),'release_partial':(m['PNOUT_RELEASE']+4,3),
             'vbf_error':(m['PNOUT_RELEASE']+20,-1),'fml_error':(m['PNOUT_RELEASE']+24,-1),
-            'fim_error':(m['PNOUT_RELEASE']+28,-1),'controller_busy':(m['PNOUT_CONTROLLER'],0),
+            'fim_error':(m['PNOUT_RELEASE']+28,-1),'controller_busy':(m['PNOUT_CONTROLLER'],1),
+            'controller_off_with_irq':(m['PNOUT_CONTROLLER'],0x21),
+            'controller_acknowledged':(m['PNOUT_CONTROLLER'],0),
+            'nand_error':(m['PNOUT_NAND'],0x41),'nand_protected':(m['PNOUT_NAND'],0xc0),
             'nand_busy':(m['PNOUT_NAND'],0),'heap_magic':(m['PNOUT_HEAP'],0),
             'heap_previous':(m['PNOUT_HEAP']+12,0),'heap_overrun':(m['PNOUT_HEAP']+4,m['PNOUT_HEAP_BYTES']),
             'heap_live_mismatch':(m['PNOUT_STATS']+52,16),'heap_blocks_mismatch':(m['PNOUT_STATS']+60,2),
@@ -158,10 +161,14 @@ def main():
         check(m.call('pnret_cx64_watchdog_'+name,arg,cpsr=0xd3)==0,'native cleanup '+name)
     check(m.report()['cleanup_mask']==7,'native cleanup order')
     cases.append(dict(name='success_with_mocked_shutdown_and_watchdog',passed=True,**m.report()))
+    m=Machine(a.module,'controller_acknowledged')
+    check(m.call('pnret_cx64_outer_close')==0,'CX active with acknowledged PL350 event')
+    check(m.report()['proof']==0x7f and m.events==['PNR_SHUTDOWN'],'complete CX release')
+    cases.append(dict(name='controller_acknowledged',passed=True,**m.report()))
     faults=('shutdown_error ack_sequence ack_operation ack_status ack_count gateway_call_count gateway_not_closed '
         'gateway_still_ready gateway_fault alias_reappeared resident_busy resident_fault resident_not_closed physical_not_released '
         'fim_remains fml_remains vbf_remains format_denial release_unstarted release_partial vbf_error fml_error '
-        'fim_error controller_busy nand_busy heap_magic heap_previous heap_overrun heap_live_mismatch '
+        'fim_error controller_busy controller_off_with_irq nand_busy nand_error nand_protected heap_magic heap_previous heap_overrun heap_live_mismatch '
         'heap_blocks_mismatch lock_count_without_key lock_live_mismatch held_lock changed_ttbr').split()
     for fault in faults:
         m=Machine(a.module,fault);check(m.call('pnret_cx64_outer_close')<0,fault)

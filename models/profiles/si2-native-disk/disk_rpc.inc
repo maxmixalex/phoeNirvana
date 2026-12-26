@@ -33,7 +33,9 @@ static bool pnsi_guest_bytes(uint32_t address, unsigned char *buffer, uint32_t n
         uint32_t count = std::min(n,1024u-(address&1023u));
         uint8_t status=0;
         uint32_t pa=mmu_translate(address,write_guest,nullptr,&status);
-        if (status || pa < 0x10000000 || pa >= 0x12000000 || count > 0x12000000-pa) return false;
+        const uint32_t base = 0x10000000u;
+        if (status || pa < base || pa-base >= mem_areas[1].size ||
+            count > mem_areas[1].size-(pa-base)) return false;
         void *p=phys_mem_ptr(pa,count);
         if (!p) return false;
         if (write_guest) memcpy(p,buffer,count); else memcpy(buffer,p,count);

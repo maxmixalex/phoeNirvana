@@ -1,0 +1,61 @@
+"""Bind the guest display providers to a live first-generation CX scanout."""
+
+import struct
+import subprocess
+from pathlib import Path
+
+from cx_guest.boot import BASE, BUILD, ROOT, branch
+
+DISPLAY = 0x1153D000
+LIMIT = 0x1153F000
+# Only these three hardware classes use the panel provider. Keep the original
+# display supervisor, row buffer, VCOMP interrupt and completion callback.
+PROBES = (0x10BF0170, 0x10BEFD68, 0x10BEFFB8)
+CONTROL = 0x10BF01D8
+CURSOR = 0x10BF0020
+VCOMP_TRANSFER = 0x10006BD4
+
+
+def display(work: Path, out: Path) -> list[str]:
+    """Build the ARM display adapter and return model RAM bindings."""
+    with (work / "entry.bin").open("rb") as f:
+        for address, expected in (
+            *((probe, 0x1007546C) for probe in PROBES),
+            (CONTROL, 0x10010348),
+            (CURSOR, 0x10009D1C),
+            (VCOMP_TRANSFER, branch(VCOMP_TRANSFER, 0x100401B8, True)),
+        ):
+            f.seek(address - BASE)
+            if f.read(4) != struct.pack("<I", expected):
+                raise ValueError(f"unexpected 6.4 display provider at {address:#x}")
+
+    source = ROOT / "src/boot_display"
+    elf = out.resolve() / "pn_cx_guest_display.elf"
+    binary = elf.with_suffix(".bin")
+    subprocess.run(
+        [
+            *BUILD,
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-Ilegacy/CM24/source/boot/include",
+            f"-Wl,--gc-sections,-T,{source / 'pn_cx_guest_display.ld'}",
+            source / "pn_cx_guest_display.c",
+            source / "pn_cx_scanout.c",
+            "-o",
+            elf,
+        ],
+        check=True,
+        cwd=ROOT,
+    )
+    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
+    if not 0 < binary.stat().st_size <= LIMIT - DISPLAY:
+        raise ValueError("display provider exceeds reserved memory")
+    args = ["--load", hex(DISPLAY), str(binary)]
+    for site in PROBES:
+        args.extend(("--set32", hex(site), hex(DISPLAY)))
+    args.extend(("--set32", hex(CONTROL), hex(DISPLAY + 0x100)))
+    args.extend(("--set32", hex(CURSOR), hex(DISPLAY + 0x400)))
+    args.extend(
+        ("--set32", hex(VCOMP_TRANSFER), hex(branch(VCOMP_TRANSFER, DISPLAY + 0x300, True)))
+    )
+    return args

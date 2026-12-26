@@ -987,13 +987,33 @@ void hdq1w_write(uint32_t addr, uint32_t value) {
 
 /* 90110000: LED */
 static led_state led;
+static pn_cx_led_state cx_led;
+
+const pn_cx_led_state *pn_observe_cx_led(void) { return &cx_led; }
+
+bool pn_cx_led_suspend(emu_snapshot *snapshot) {
+    return pn_cm_identity_profile != PN_CX_IDENTITY ||
+           snapshot_write(snapshot, &cx_led, sizeof(cx_led));
+}
+
+bool pn_cx_led_resume(const emu_snapshot *snapshot, bool extended) {
+    memset(&cx_led, 0, sizeof(cx_led));
+    return !extended || (pn_cm_identity_profile == PN_CX_IDENTITY &&
+                           snapshot_read(snapshot, &cx_led, sizeof(cx_led)) &&
+                           cx_led.enabled <= 1u);
+}
 
 void led_reset() {
     memset(&led, 0, sizeof(led));
+    memset(&cx_led, 0, sizeof(cx_led));
 }
 
 uint32_t led_read_word(uint32_t addr) {
     uint32_t offset = addr & 0xFFFF;
+    if (pn_cm_identity_profile == PN_CX_IDENTITY) {
+        if (offset == 0x008) return cx_led.command;
+        if (offset == 0xC00) return !cx_led.enabled;
+    }
     if(offset == 0)
         return 0;
     else if(offset >= 0xB00 && offset - 0xB00 < sizeof(led.regs))
@@ -1003,6 +1023,18 @@ uint32_t led_read_word(uint32_t addr) {
 }
 void led_write_word(uint32_t addr, uint32_t value) {
     uint32_t offset = addr & 0xFFFF;
+    if (pn_cm_identity_profile == PN_CX_IDENTITY) {
+        /* Legacy CX uses a write window around each LED output command.
+         * Closing the window retains the last command, including zero. */
+        if (offset == 0xC00) {
+            cx_led.enabled = value == 0x1ACCE551u;
+            return;
+        }
+        if (offset == 0x008) {
+            if (cx_led.enabled) cx_led.command = value;
+            return;
+        }
+    }
     if(offset == 0)
         return;
     else if(offset >= 0xB00 && offset - 0xB00 < sizeof(led.regs)) {

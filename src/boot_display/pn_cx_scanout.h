@@ -42,4 +42,12 @@ uint32_t pncx_vcomp(struct pncx_scanout* out);
  * and cursor size remain under the original guest driver. */
 int pncx_cursor(const struct pncx_scanout* out, int x, int y, const uint8_t* tile,
                 enum pncx_pixels order);
+/* Capture these scalars together from the guest display owner. The caller
+ * supplies the selected 256-byte tile for first use or a tile/palette change.
+ * A move may reuse the last uploaded tile. Supports HW-W destinations. */
+struct pncx_cx2_pointer {
+    uint32_t control, config, xy, clip, palette[2];
+};
+int pncx_cx2_cursor(const struct pncx_scanout* out, const struct pncx_cx2_pointer* pointer,
+                    const uint8_t* tile);
 #endif

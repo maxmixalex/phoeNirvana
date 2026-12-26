@@ -25,6 +25,23 @@ PYTHON = (
     "tools/cx_guest/image.py",
     "tools/cx_guest/factory.py",
     "tools/cx_guest/check_abi.py",
+    "tools/cx_guest/check_storage.py",
+    "tools/build_cx_stream.py",
+    "tools/build_cx_gate.py",
+    "tools/test_cx_gate.py",
+    "tools/cx_guest/otg.py",
+    "tools/cx_guest/early.py",
+    "tools/cx_guest/check_early.py",
+    "tools/cx_guest/display.py",
+    "tools/cx_guest/adc.py",
+    "tools/cx_guest/check_adc.py",
+    "tools/cx_guest/native.py",
+    "tools/cx_stream.py",
+    "tools/cx_guest/boot.py",
+    "tools/cx_guest/transport.py",
+    "tools/cx_guest/paired.py",
+    "tools/test_guest64_services_arm.py",
+    "tests/test_cx_transport.py",
     "tools/build_cx_disks.py",
     "tools/cx_stock_bindings.py",
     "tools/cx_live_bindings.py",
@@ -66,7 +83,7 @@ NAND_ARM = (
     "tools/nand/device/mem.c",
     "tools/nand/page/cx_raw_read.c",
 )
-BOARD = "host/phoeplatform/board.py"
+PLATFORM = ("host/phoeplatform/board.py", "host/phoeplatform/guest64_services.py")
 IDENTITY = (f"{BOOT}/src/platform_identity.c", "tests/model/platform_identity.c")
 C = (
     *IDENTITY,
@@ -99,6 +116,15 @@ FORMAT_ONLY = (
     "tests/model/cx_power.c",
     "src/cx_power/charge_events.h",
     "src/save_service/pn_guest_64.h",
+    "src/save_service/pn_guest_lifecycle64.h",
+    "src/save_service/pn_guest_ui64.h",
+    "src/lifecycle/cx64/cx64_logfile.c",
+    "tests/model/cx_stream.c",
+    "tests/model/cx_gate.c",
+    "src/cx_power/cx_guest_adc.c",
+    "src/cx_power/cx_guest_adc.h",
+    "src/cx_power/cx_capture_adc.c",
+    "src/boot_display/pn_cx_guest_display.c",
     "tools/nand/device/link.h",
     "tools/nand/device/raw_read.h",
     f"{BOOT}/include/pn_platform_identity.h",
@@ -134,13 +160,13 @@ def run(*args: str) -> None:
 def check(task: str) -> None:
     if task == "lint-check":
         run("ruff", "check", "--select", "E9,F821,F822,F823", ".")
-        run("ruff", "check", *PYTHON, BOARD, *NAND_TESTS, *CX_TESTS)
+        run("ruff", "check", *PYTHON, *PLATFORM, *NAND_TESTS, *CX_TESTS)
     elif task == "format-check":
-        run("ruff", "format", "--check", *PYTHON, BOARD, *NAND_TESTS, *CX_TESTS)
+        run("ruff", "format", "--check", *PYTHON, *PLATFORM, *NAND_TESTS, *CX_TESTS)
     elif task == "type-check":
         run("mypy", "--explicit-package-bases", *PYTHON)
         # The parent package also imports the legacy, untyped CM catalog.
-        run("mypy", "--follow-imports=skip", BOARD)
+        run("mypy", "--follow-imports=skip", *PLATFORM)
     elif task == "c-format-check":
         run("clang-format", "--dry-run", "--Werror", *C, *FORMAT_ONLY)
     elif task == "c-tidy":
@@ -209,7 +235,7 @@ def check(task: str) -> None:
                 )
                 run(exe)
     elif task == "format":
-        run("ruff", "format", *PYTHON, BOARD, *NAND_TESTS, *CX_TESTS)
+        run("ruff", "format", *PYTHON, *PLATFORM, *NAND_TESTS, *CX_TESTS)
         run("clang-format", "-i", *C, *FORMAT_ONLY)
     elif task == "static-check":
         for name in CHECKS:

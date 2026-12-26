@@ -58,6 +58,13 @@ void __attribute__((section(".entry"), noreturn)) start(enum pncx_pixels order) 
     /* The original owner may now reuse the old frame. */
     for (unsigned i = 0; i < 76800; ++i)
         OLD[i] = 0xffff;
+#ifdef PNCX_REFERENCE
+    /* The model fixture supplies an untouched source plane and the active
+     * cursor tile at a second address. Never bake the cursor into VRAM. */
+    const struct pncx_cx2_pointer* guest = (const struct pncx_cx2_pointer*)0x10610000u;
+    CHECK(pncx_cx2_cursor(&screen, guest, (const uint8_t*)(guest + 1)));
+    finish(0);
+#else
     r[6] |= 0x3000;
     struct pncx_rect a = {0, 8, 9, 5};
     for (unsigned y = 8; y < 13; ++y)
@@ -87,4 +94,5 @@ void __attribute__((section(".entry"), noreturn)) start(enum pncx_pixels order) 
     CHECK(pncx_cursor(&screen, -4, 6, 0, PNCX_ROTATED));
     CHECK(r[0xc00 / 4] == 0x11 && r[0xc10 / 4] == 6 && r[0xc14 / 4] == 0x400);
     finish(0);
+#endif
 }

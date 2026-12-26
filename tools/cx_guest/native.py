@@ -1,0 +1,158 @@
+"""Run a single CX ARM926 with a stock storage resident on a private NAND overlay."""
+
+import argparse
+import json
+import os
+import struct
+import subprocess
+from pathlib import Path
+
+from cx_guest.adc import adc
+from cx_guest.boot import BASE, HEADLESS, branch, capacity, modules
+from cx_guest.early import SOURCE, assemble, cx_command
+from cx_guest.otg import usb
+
+RECORD = 0xA4012EB0
+STOCK_DATA = 0x116C0000
+TIMER = 0x1153F280
+CREATE = 0x103A7B24
+
+
+def inherited(work: Path, out: Path, snapshot: Path, live: Path) -> list[str]:
+    """Keep the CX boot record, relocating only pointers into reused stock RAM."""
+    record = out / "boot-record.bin"
+    cmd = [
+        str(work / "firebird" / HEADLESS / "phoe-harness"),
+        "--model",
+        "cx",
+        "--cx-asic",
+        "0x10000101",
+        "--snapshot-in",
+        str(snapshot),
+        "--max-instructions",
+        "1",
+        "--no-instruction-tail",
+        "--summary",
+        str(out / "context.json"),
+        "--dump",
+        hex(RECORD),
+        "0x200",
+        str(record),
+    ]
+    with (out / "context.txt").open("w") as log:
+        subprocess.run(cmd, stdout=log, stderr=log, check=True)
+    data = bytearray(record.read_bytes())
+    args = ["--load", hex(RECORD), str(record)]
+    with live.open("rb") as ram:
+        for n, index in enumerate((8, 0x54)):
+            offset = struct.unpack_from("<I", data, index)[0]
+            if offset == 0:
+                continue
+            if not BASE <= offset <= 0x14000000 - 270:
+                raise ValueError("invalid stock boot record pointer")
+            ram.seek(offset - BASE)
+            block = ram.read(270)
+            if len(block) != 270:
+                raise ValueError("truncated stock record")
+            dest = STOCK_DATA + n * 0x110
+            path = out / f"stock-{n}.bin"
+            path.write_bytes(block)
+            struct.pack_into("<I", data, index, dest)
+            args += ["--load", hex(dest), str(path)]
+    record.write_bytes(data)
+    return args
+
+
+def timers(work: Path, out: Path) -> list[str]:
+    with (work / "entry.bin").open("rb") as f:
+        f.seek(CREATE - BASE)
+        if f.read(4) != struct.pack("<I", 0xE92D41F0):
+            raise ValueError("unexpected timer constructor")
+    code = assemble(out, SOURCE / "pn_cx_timer.S", TIMER, 128, "pn_cx_timer_create")
+    return ["--load", hex(TIMER), str(code), "--set32", hex(CREATE), hex(branch(CREATE, TIMER))]
+
+
+def run(
+    work: Path,
+    gate: Path,
+    boot1: Path,
+    snapshot: Path,
+    live: Path,
+    seed: Path,
+    flash: Path,
+    out: Path,
+    *,
+    calculate: bool = False,
+) -> int:
+    out.mkdir(mode=0o700)
+    args, _ = modules(work, out, capacity(seed), gate=gate)
+    cmd = [
+        *cx_command(work, out),
+        *args,
+        *usb(work, out),
+        *adc(work, out, live),
+        *inherited(work, out, snapshot, live),
+        *timers(work, out),
+        "--boot1",
+        str(boot1),
+        "--load",
+        "0x11540000",
+        str(gate / "resident.bin"),
+        "--flash",
+        str(flash),
+        "--max-instructions",
+        "30000000000",
+        "--max-guest-us",
+        "56000000",
+        "--max-wall-seconds",
+        "1100",
+    ]
+    for t in (12, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32, 40, 50, 55):
+        cmd += ["--frame-at-us", str(t * 1000000)]
+    if calculate:
+        for t, row, col in ((19, 0, 1), (21, 6, 4), (22, 6, 2), (23, 1, 3), (24, 0, 1)):
+            for dt, key in ((0, "1"), (180000, "0")):
+                cmd += ["--key-at-us", str(t * 1000000 + dt), str(row), str(col), key]
+    cmd += [
+        "--dump",
+        "0x11538000",
+        "0x4000",
+        str(out / "enddisk.bin"),
+        "--dump",
+        "0x11540000",
+        "0x150000",
+        str(out / "endcap.bin"),
+    ]
+    with (out / "console.txt").open("w") as log:
+        ret = subprocess.run(
+            cmd,
+            check=False,
+            stdout=log,
+            stderr=log,
+            env=dict(
+                os.environ, PN_NAND_AUDIT=str(out / "audit"), PN_NAND_DELTA=str(out / "changes")
+            ),
+        )
+    result = json.loads((out / "result.json").read_bytes())
+    print(
+        result["stop_reason"],
+        hex(result["pc"]),
+        result["instructions"],
+        result["unsupported_accesses"],
+        result["machine_resets"],
+    )
+    if (
+        result["stop_reason"] != "guest-time-limit"
+        or result["unsupported_accesses"]
+        or result["machine_resets"]
+    ):
+        return 1
+    return ret.returncode
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("work", "gate", "boot1", "snapshot", "live", "seed", "flash", "out"):
+        parser.add_argument(name, type=lambda x: Path(x).resolve())
+    parser.add_argument("--calculate", action="store_true")
+    raise SystemExit(run(**vars(parser.parse_args())))

@@ -5,6 +5,7 @@
 #include <string.h>
 #define PN_CM_IDENTITY_LEGACY_SNAPSHOT_VER 0x504e0105u
 #define PN_CM_IDENTITY_SNAPSHOT_VER 0x504e0106u
+#define PN_CX_LED_SNAPSHOT_VER 0x504e0107u
 enum { PN_CM_IDENTITY_UNSET=0, PN_CM_IDENTITY_BASELINE=1, PN_CM_IDENTITY_OBSERVED=2, PN_CX_IDENTITY=3, PN_CX2_IDENTITY=4 };
 typedef struct pn_cm_identity_tag { uint32_t words[8]; } pn_cm_identity_tag;
 static inline int pn_cm_identity_valid(uint32_t profile) {

@@ -115,7 +115,7 @@ def identity(disk: Path | None) -> tuple[bytes, int]:
 
 
 def compile_arm(
-    out: Path, header: dict[str, int], uuid: bytes, sectors: int, path: str
+    out: Path, header: dict[str, int], uuid: bytes, sectors: int, path: str, *, shared: int = SHARED
 ) -> dict[str, int]:
     if not re.fullmatch(r"A:\\(?:[^:/\\\x00-\x1f]+\\)*[^:/\\\x00-\x1f]+", path) or any(
         p in (".", "..") for p in path.split("\\")
@@ -126,7 +126,7 @@ def compile_arm(
     config = out / "selected.h"
     values = header | {
         "PNR_PRIVATE_LO": PRIVATE,
-        "PNR_SHARED_LO": SHARED,
+        "PNR_SHARED_LO": shared,
         "PNR_STORAGE_SECTORS": sectors,
     }
     config.write_text(
@@ -242,7 +242,14 @@ def service_pages(
 
 
 def build(
-    cold_ram: Path, init_ram: Path, out: Path, disk: Path | None, path: str, optimized: bool
+    cold_ram: Path,
+    init_ram: Path,
+    out: Path,
+    disk: Path | None,
+    path: str,
+    optimized: bool,
+    *,
+    shared: int = SHARED,
 ) -> None:
     cold = cold_ram.read_bytes()
     if len(cold) < 0x12AC000 or word(cold, BASE + 32) != CX450:
@@ -257,7 +264,7 @@ def build(
     uuid, sectors = identity(disk)
     path = path or (SEED if disk else FIXTURE)
     out.mkdir(mode=0o700)
-    syms = compile_arm(out, header, uuid, sectors, path)
+    syms = compile_arm(out, header, uuid, sectors, path, shared=shared)
     pages = service_pages(cold, out, syms, optimized)
     rows = []
     with (out / "pages.bin").open("xb") as f:
@@ -296,7 +303,7 @@ def build(
         "entry": syms["pnr_service_entry"],
         "private": PRIVATE,
         "stack_top": PRIVATE + 0x100000,
-        "shared": {"lo": SHARED, "hi": SHARED + 0x4000},
+        "shared": {"lo": shared, "hi": shared + 0x4000},
         "device_regions": [{"va": a, "pa": a, "bytes": n} for a, n in DEVICE],
         "symbols": syms,
         "configuration": syms["pnr_configuration"],

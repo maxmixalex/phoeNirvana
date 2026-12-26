@@ -534,6 +534,11 @@ static void pn_print_usbmode_profile(FILE *out) {
         pn_cm_identity_name(pn_cm_identity_profile),pn_cm_identity_asic(pn_cm_identity_profile),
         pn_cm_identity_user_hi(pn_cm_identity_profile),pn_identity_user_lo(pn_cm_identity_profile));
     fputs(",\"device_models_modified\":true,\"device_model_profile\":\"usb-pmu-v3-pl022-v2\",\"device_model_scope\":\"USB v3 and PL022 v1 with full-word legacy PWM and exact scheduler-phase snapshot continuity\",\"device_model_limits\":[\"Legacy USB registers other than USBMODE still share one B0/B4 state object\",\"Host HCHalted behavior is not implemented\",\"Ready follows the power request with zero modeled delay; physical timing is unverified\",\"Host USB link events, DMA, IRQ, EPFLUSH and RST timing are not newly gated or modeled\",\"Cold-reset gate defaults remain those of the pinned upstream model, not verified hardware defaults\",\"The PMU gate guard applies only to legacy CX/CM family controllers, not CX II or classic Nspire\",\"Only exact 32-bit reads at B00001A8/B40001A8 pass through closed gates; physical MODE gate behavior is unmodeled\",\"MODE passthrough is required by an observed stock idle query; no always-on domain or physical accessibility is asserted\",\"PL022 frames complete atomically with zero model delay; no physical timing, pins or panel response is verified\",\"Non-loopback RX tokens return explicit unmodeled zero on pop; never a panel ID or ACK\",\"ASIC 900A0004 models only bit800; other bits retain upstream unmodeled zero/ignored semantics\",\"ASIC bit800 resets closed as a conservative MODEL assumption; physical reset value is unknown\",\"Legacy snapshots lack SSP/ASIC gate state and remain unknown until an actual model reset\",\"Only aligned word SSP/ASIC accesses are modeled; narrow accesses stop explicitly\",\"Slave/external clock, TI/Microwire, timeout/IRQ delivery and DMA engine paths are unsupported and stop\",\"PWM stores the complete actual CPU word; significant physical register bits, luminance and electrical timing are not verified\",\"PWM reset zero is an inherited MODEL assumption, never an actual guest word write\",\"Snapshots through PN0004 carry only the old low byte; full PWM remains unknown until an actual word write or a real model reset\",\"Unknown full-word PWM reads stop; manufacturer defaults never reconstruct missing high bits\",\"Only aligned word accesses to 900F0020 are modeled; narrow PWM accesses stop before APB word wrappers\",\"ASIC 900A0008 still inherits upstream any-write immediate EVENT_RESET; this does not prove watchdog countdown\",\"Snapshots through PN0004 have unknown scheduler phase and are observe-only; ordinary execution stops\",\"Elapsed/timed-input time is relative to this execution segment; only a true model reset zeros scheduler phase\"]", out);
+    if (pn_cm_identity_profile == PN_CX_IDENTITY) {
+        const pn_cx_led_state *led = pn_observe_cx_led();
+        fprintf(out, ",\"cx_led\":{\"command\":%u,\"write_enabled\":%s}",
+                led->command, led->enabled ? "true" : "false");
+    }
     fprintf(out, ",\"snapshot_write_version\":%u,"
         "\"usbmode\":[{\"base\":2952790016,\"value\":%u,\"known\":%s},"
         "{\"base\":3019898880,\"value\":%u,\"known\":%s}],"
@@ -541,7 +546,7 @@ static void pn_print_usbmode_profile(FILE *out) {
         "\"derived_ready_mask\":%u,\"zero_delay_response_model\":true,"
         "\"physical_ready_timing_verified\":false,\"fault_count\":%" PRIu64 ","
         "\"missing_mask_meaning\":\"1=power,2=core,4=bus\",\"controllers\":[",
-        PN_CM_IDENTITY_SNAPSHOT_VER,
+        (pn_cm_identity_profile == PN_CX_IDENTITY ? PN_CX_LED_SNAPSHOT_VER : PN_CM_IDENTITY_SNAPSHOT_VER),
         pn_usbmode_value(0), (pn_usbmode_known_mask() & 1) ? "true" : "false",
         pn_usbmode_value(1), (pn_usbmode_known_mask() & 2) ? "true" : "false",
         pn_usb_pmu_applies() ? "true" : "false", pmu.disable, pmu.disable2,
@@ -582,6 +587,28 @@ static void print_registers(FILE *out) {
     fputs("[", out);
     for (int i = 0; i < 16; ++i) fprintf(out, "%s%u", i ? "," : "", arm.reg[i]);
     fputs("]", out);
+}
+
+// Unlike a rendered PPM this captures the two actual display planes separately.
+// Use the latched address. The queued base can refer to the next frame.
+static bool save_lcd_state(const char *path) {
+    const auto &d = *pn_observe_lcd();
+    FILE *out = fopen(path, "wb");
+    if (!out) return false;
+    fprintf(out, "{\"timing\":[%u,%u,%u,%u],\"control\":%u,\"upbase\":%u,\"active\":%u,"
+                 "\"cursor\":{\"control\":%u,\"config\":%u,\"xy\":%u,\"clip\":%u,"
+                 "\"palette\":[%u,%u],\"tile\":\"",
+            d.timing[0], d.timing[1], d.timing[2], d.timing[3], d.control, d.upbase,
+            d.framebuffer, d.cursor_control, d.cursor_config, d.cursor_xy, d.cursor_clip,
+            d.cursor_palette[0], d.cursor_palette[1]);
+    if ((d.cursor_control & 1u) && !(d.cursor_config & 1u)) {
+        unsigned offset = ((d.cursor_control >> 4) & 3u) * 256;
+        for (unsigned i = 0; i < 256; ++i)
+            fprintf(out, "%02x", (unsigned)d.cursor_ram[offset + i]);
+    }
+    fputs("\"}}\n", out);
+    bool ok = !ferror(out);
+    return !fclose(out) && ok;
 }
 
 static bool write_frame(const std::string &path) {
@@ -823,6 +850,7 @@ static void help() {
          "  --snapshot-in FILE   resume a Firebird state; model/RAM must match\n"
          "  --snapshot-out FILE  save state after halt (requires real ROM/NAND paths)\n"
          "  --save-flash FILE    write modified NAND to a new file after halt\n"
+         "  --lcd-state FILE     export latched scanout and active 32x32 cursor as JSON\n"
          "  --frame FILE         render original LCD model as a 320x240 PPM\n"
          "  --send-os FILE       queue a simulated USB OS transfer\n"
          "  --send-os-after N    instruction count before queueing transfer\n"
@@ -872,7 +900,7 @@ int main(int argc, char **argv) {
     const char *model = nullptr, *payload = nullptr, *boot1 = nullptr, *flash = nullptr, *trace_path = nullptr, *summary_path = nullptr;
     const char *create_flash = nullptr, *preload[4] = {}, *osloader = nullptr;
     const char *snapshot_in = nullptr, *snapshot_out = nullptr, *save_flash = nullptr;
-    const char *frame_path = nullptr;
+    const char *frame_path = nullptr, *lcd_path = nullptr;
     const char *identity_profile = nullptr;
     uint32_t base = 0x10000000, entry = 0, ram_mib = 0;
     bool have_entry = false;
@@ -906,6 +934,7 @@ int main(int argc, char **argv) {
         else if (arg == "--snapshot-out") snapshot_out = next();
         else if (arg == "--save-flash") save_flash = next();
         else if (arg == "--frame") frame_path = next();
+        else if (arg == "--lcd-state") lcd_path = next();
         else if (arg == "--send-os") send_os_path = next();
         else if (arg == "--send-os-after") send_os_after = count_number(next());
         else if (arg == "--send-file") { std::string local(next()), remote(next()); usb_actions.push_back({USB_PUT, local, remote, -2, false, {}}); }
@@ -1138,7 +1167,7 @@ int main(int argc, char **argv) {
         "{\"kind\":\"%s-identity-profile\",\"profile\":\"%s\",\"asic_900a0000\":%u,\"user_hi_900a002c\":%u,\"user_lo_900a0028\":%u,\"snapshot_version\":%u,\"physical_equivalence_claimed\":false}\n",
         pn_cm_identity_profile == PN_CX2_IDENTITY ? "cx2" : pn_cm_identity_profile == PN_CX_IDENTITY ? "cx" : "cm",
         pn_cm_identity_name(pn_cm_identity_profile),pn_cm_identity_asic(pn_cm_identity_profile),
-        pn_cm_identity_user_hi(pn_cm_identity_profile),pn_identity_user_lo(pn_cm_identity_profile),PN_CM_IDENTITY_SNAPSHOT_VER);
+        pn_cm_identity_user_hi(pn_cm_identity_profile),pn_identity_user_lo(pn_cm_identity_profile),(pn_cm_identity_profile == PN_CX_IDENTITY ? PN_CX_LED_SNAPSHOT_VER : PN_CM_IDENTITY_SNAPSHOT_VER));
     stop_reason = "emulator-return";
     turbo_mode = true;
     execution_started = std::chrono::steady_clock::now();
@@ -1156,6 +1185,7 @@ int main(int argc, char **argv) {
     uint64_t host_elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(execution_finished - execution_started).count();
     if (snapshot_out && !emu_suspend(snapshot_out)) { fprintf(stderr, "Snapshot save failed\n"); return 2; }
     if (save_flash && flash_save_as(save_flash) != 0) { fprintf(stderr, "NAND save failed\n"); return 2; }
+    if (lcd_path && !save_lcd_state(lcd_path)) { perror(lcd_path); return 2; }
     if (frame_path) {
         std::vector<uint16_t> frame(320 * 240);
         lcd_cx_draw_frame(frame.data());

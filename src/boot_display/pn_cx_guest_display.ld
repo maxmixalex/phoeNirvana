@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: MIT */
+ENTRY(pn_cx_lcd_probe)
+SECTIONS {
+    .probe 0x1153d000 : { KEEP(*(.cx.probe)) }
+    .control 0x1153d100 : { KEEP(*(.cx.control)) }
+    .present 0x1153d300 : { KEEP(*(.cx.present)) }
+    .cursor 0x1153d400 : { KEEP(*(.cx.cursor)) }
+    .text : { *(.text .text.*) *(.rodata .rodata.*) }
+    .data : { *(.data .data.*) }
+    .bss : { *(.bss .bss.* COMMON) }
+    ASSERT(. <= 0x1153f000, "guest display module overflow")
+    /DISCARD/ : { *(.comment*) *(.note*) *(.ARM.exidx*) *(.ARM.extab*) }
+}

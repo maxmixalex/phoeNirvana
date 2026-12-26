@@ -4,7 +4,7 @@ phoeNirvana boots a guest system in RAM and keeps its documents on a separate vi
 
 **Current test device** — TI-Nspire CM-C CAS, 32 MiB, original 3.1.0.392, guest CX II CAS 6.4.0.74. W33 supports named 16, 32, 48, 64 and 80 MiB disks. Hold [EE] to choose a disk and its paired system image. The launcher remembers the last start. The [offline disk tool](tools/cx_gui/README.md) can also build and expand disks on a computer. Only an explicit selection becomes the default. W33 has been tested offline.
 
-**First-generation CX (non-CAS)** — [实机存储测试、整盘备份和传感器](docs/CX-zh-CN.md). W34 adds an [Ndless storage check](src/cx_check/README.md) for a fresh virtual disk. It runs in the original OS. The [USB reader](tools/nand/README.md) can resume a W30 partial capture and report suspect pages. A first-generation CX NAND capture reached the original Home screen in the 64 MiB model. The CX II non-CAS guest is still in development. Keep the CM launcher on the CM.
+**First-generation CX (non-CAS)** — The W34 [storage check](src/cx_check/README.md) passed on a Rev. AC handheld running 4.5.0.1180. The [W35 model](docs/development/W35.md) reaches Choose Language on a fresh disk and Home on an initialized disk. It still encounters a system restart request. There is no CX handheld launcher yet. [中文操作说明](docs/CX-zh-CN.md) · [USB backup](tools/nand/README.md)
 
 ## Using an existing private package
 

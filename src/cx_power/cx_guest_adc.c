@@ -1,0 +1,159 @@
+/* SPDX-License-Identifier: MIT
+ * First-generation CX ADC owner for the 6.4 class-4 service. Calibration
+ * is copied from the stock owner. All sample values are fresh conversions.
+ */
+#include "monitor.h"
+#define ENTRY(name) __attribute__((section(".cx." name), used, noinline))
+#define WORD(a) (*(volatile uint32_t*)(uintptr_t)(a))
+
+#include "cx_guest_adc.h"
+
+struct adc_state {
+    struct cx_adc_input source;
+    uint32_t ready, errors, count;
+    uint32_t commands[10];
+    int32_t latest[8];
+};
+__attribute__((section(".cx.state"))) struct adc_state cx_adc;
+
+ENTRY("probe") int cx_adc_probe(void) {
+    return (cx_adc.source.features & 0x85) == 0x85 && cx_adc.source.calibration.nominal &&
+           cx_adc.source.calibration.reference && (WORD(0x900a0000) & 0xffffff) == 0x101;
+}
+
+/* The task's ADC service already serializes a request. Mask IRQ and FIQ
+ * only for a single conversion, restoring unrelated PMU and ADC state. */
+static int32_t once(unsigned channel) {
+    volatile uint32_t* ctrl = (volatile uint32_t*)0xc4000000;
+    volatile uint32_t* ch = ctrl + 64 + 8 * channel;
+    volatile uint32_t* pmu = (volatile uint32_t*)0x900b0000;
+    uint32_t flags, saved;
+    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
+                     : "=&r"(flags), "=&r"(saved)::"cc", "memory");
+    uint32_t pg = pmu[6], pg2 = pmu[8];
+    int32_t value = -1;
+    pmu[8] = pg2 & ~16u;
+    pmu[6] = pg & ~16u;
+    uint32_t shift = 4u * channel, mask = 15u << shift;
+    if (!(ctrl[1] & mask)) {
+        uint32_t enable = ctrl[2], cfg = ch[1], count = ch[2], address = ch[3];
+        ctrl[2] = enable & ~mask;
+        ch[1] = ~0u;
+        ch[2] = 1;
+        ch[3] = 0;
+        ch[0] = 1;
+        for (unsigned i = 0; i < 32768; ++i)
+            if (ctrl[1] & (1u << shift)) {
+                uint32_t raw = ch[4];
+                if (raw < 65536u)
+                    value = (int32_t)raw;
+                break;
+            }
+        ctrl[1] = mask;
+        ch[3] = address;
+        ch[2] = count;
+        ch[1] = cfg;
+        ctrl[2] = enable;
+    }
+    pmu[6] = pg;
+    pmu[8] = pg2;
+    __asm__ volatile("msr cpsr_c,%0" ::"r"(flags) : "cc", "memory");
+    return value;
+}
+
+static int sample(unsigned ch, int32_t* raw) {
+    int32_t readings[10];
+    for (unsigned i = 0; i < 10; ++i) {
+        readings[i] = once(ch);
+        if (readings[i] < 0)
+            return CX_MISSING;
+        cx_adc.count++;
+    }
+    return cx_adc_reduce(readings, raw);
+}
+
+/* The stock monitor starts each VSYS check with the nominal reference.
+ * A low supply requires a live ADC3 reference and another VSYS conversion.
+ * Commit a new scale only if both are available and the result is valid. */
+static int voltage(unsigned ch, int32_t raw, int32_t* value) {
+    struct cx_calibration* c = &cx_adc.source.calibration;
+    if (ch != 2)
+        return cx_adc_voltage(c, ch, raw, value);
+    uint32_t saved = c->reference;
+    c->reference = c->nominal;
+    if (cx_adc_voltage(c, 2, raw, value))
+        goto fail;
+    if (*value <= 3400) {
+        int32_t reference;
+        if (sample(3, &reference) || reference <= 0 || sample(2, &raw))
+            goto fail;
+        c->reference = (uint32_t)reference;
+        if (cx_adc_voltage(c, 2, raw, value))
+            goto fail;
+        if (*value > 3400) {
+            c->reference = c->nominal;
+            if (cx_adc_voltage(c, 2, raw, value))
+                goto fail;
+        }
+    }
+    return CX_OK;
+fail:
+    c->reference = saved;
+    return CX_MISSING;
+}
+
+ENTRY("control") void cx_adc_control(void* device, uint32_t* request) {
+    (void)device;
+    uint32_t op = request[0];
+    request[2] = 0;
+    if (op >= 1000 && op < 1010)
+        cx_adc.commands[op - 1000]++;
+    if (op == 1 || op == 101) {
+        cx_adc.ready = cx_adc_probe();
+        if (!cx_adc.ready)
+            request[2] = (uint32_t)-6;
+        return;
+    }
+    if (op == 7 || op == 100) {
+        cx_adc.ready = 0;
+        return;
+    }
+    if (op == 103) {
+        request[3] = 0;
+        return;
+    }
+    uint32_t pin = request[3];
+    request[2] = (uint32_t)-6;
+    request[3] = ~0u;
+    if (!cx_adc.ready || (op != 1001 && op != 1002))
+        return;
+    /* Logical input 1 is the pack, 3 is VSYS. Only expose mapped signals. */
+    unsigned ch;
+    switch (pin) {
+    case 1:
+        ch = 0;
+        break;
+    case 3:
+        ch = 2;
+        break;
+    case 6:
+        ch = 5;
+        break;
+    case 7:
+        ch = 6;
+        break;
+    default:
+        return;
+    }
+    cx_adc.latest[pin] = -1;
+    int32_t raw, value;
+    if (sample(ch, &raw) || (op == 1002 && voltage(ch, raw, &value))) {
+        cx_adc.errors++;
+        return;
+    }
+    if (op == 1001)
+        value = raw;
+    cx_adc.latest[pin] = value;
+    request[3] = (uint32_t)value;
+    request[2] = 0;
+}

@@ -55,13 +55,14 @@ def decoder_args() -> list[str]:
     ]
 
 
-def build(compiler: str, out: Path) -> None:
+def build(compiler: str, out: Path, reference: bool = False) -> None:
     elf = out / "model.elf"
     objcopy = compiler.removesuffix("gcc") + "objcopy"
     subprocess.run(
         [
             compiler,
             *decoder_args(),
+            *(["-DPNCX_REFERENCE"] if reference else []),
             "-ffunction-sections",
             "-fdata-sections",
             "-Wl,--gc-sections,--section-start=.entry=0x10000000,-Ttext=0x10001000,--entry=start",
@@ -95,8 +96,10 @@ def packed(pixels: list[int], order: int) -> bytes:
     return struct.pack("<76800H", *pixels)
 
 
-def run(harness: Path, out: Path, order: int, guest: list[int]) -> None:
-    (out / "guest.rgb").write_bytes(packed(guest, order))
+def run(harness: Path, out: Path, order: int, guest: list[int] | None) -> None:
+    if guest is not None:
+        (out / "guest.rgb").write_bytes(packed(guest, order))
+    extra = ["--load", "0x10610000", "cursor.bin"] if guest is None else []
     base = "0x12fb5000" if order == 1 else "0x10800000"
     subprocess.run(
         [
@@ -116,6 +119,7 @@ def run(harness: Path, out: Path, order: int, guest: list[int]) -> None:
             "--load",
             base,
             "guest.rgb",
+            *extra,
             "--reg",
             "0",
             str(order),
@@ -153,6 +157,11 @@ def run(harness: Path, out: Path, order: int, guest: list[int]) -> None:
     pixels = (out / "frame.ppm").read_bytes().removeprefix(b"P6\n320 240\n255\n")
     if len(pixels) != 320 * 240 * 3:
         raise RuntimeError("invalid rendered frame")
+    if guest is None:
+        if (out / "frame.ppm").read_bytes() != (out / "native.ppm").read_bytes():
+            raise RuntimeError("CX scanout differs from original CX II frame")
+        print("All 76,800 pixels matched, including the cursor plane.")
+        return
     for y in range(240):
         for x in range(320):
             value = guest[320 * y + x]
@@ -174,18 +183,93 @@ def run(harness: Path, out: Path, order: int, guest: list[int]) -> None:
                 raise RuntimeError(f"wrong pixel at {x}, {y}")
 
 
+def capture(harness: Path, snapshot: Path, out: Path, motion: bool) -> None:
+    # Only move the touch contact. No simulated clicks or flash saves.
+    actions = []
+    if motion:
+        for i in range(8):
+            actions.extend(
+                [
+                    "--touch-at-us",
+                    str(20000 + 21000 * i),
+                    str(0.35 + (i % 20) * 0.015),
+                    str(0.1 + (i % 30) * 0.02),
+                    str(int(i % 20 > 0)),
+                    "0",
+                ]
+            )
+        actions.extend(["--max-guest-us", "210000", "--max-instructions", "40000000"])
+    else:
+        actions.append("--observe-only")
+    subprocess.run(
+        [
+            str(harness.resolve()),
+            "--model",
+            "cx2",
+            "--snapshot-in",
+            str(snapshot.resolve()),
+            *actions,
+            "--lcd-state",
+            "lcd.json",
+            "--frame",
+            "native.ppm",
+            "--dump",
+            "0xa8000000",
+            "153600",
+            "guest.rgb",
+            "--summary",
+            "reference.json",
+            "--no-instruction-tail",
+            "--trace-limit",
+            "0",
+            "--io-trace-limit",
+            "0",
+        ],
+        check=True,
+        cwd=out,
+        timeout=90,
+        stdout=subprocess.DEVNULL,
+    )
+    state = json.loads((out / "lcd.json").read_bytes())
+    report = json.loads((out / "reference.json").read_bytes())
+    if report["unsupported_accesses"] or report["machine_resets"]:
+        raise RuntimeError("unexpected reference hardware state")
+    if (state["control"] & 0xFFF) != 0x92D or state["active"] != 0xA8000000:
+        raise ValueError("expected the CX II RGB565 display plane")
+    c = state["cursor"]
+    tile = bytes.fromhex(c["tile"])
+    if motion and not c["control"] & 1:
+        raise RuntimeError("no visible cursor after touch motion")
+    if c["control"] & 1 and (len(tile) != 256 or c["config"] & 1):
+        raise ValueError("expected a 32 by 32 cursor")
+    prefix = struct.pack("<6I", c["control"], c["config"], c["xy"], c["clip"], *c["palette"])
+    (out / "cursor.bin").write_bytes(prefix + tile)
+    print("CX II original plane with cursor", "on" if c["control"] & 1 else "off")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("harness", type=Path)
     parser.add_argument("--compiler", default="arm-none-eabi-gcc")
     parser.add_argument("--stock-ppm", type=Path)
-    parser.add_argument("--guest-ppm", type=Path)
+    guest_group = parser.add_mutually_exclusive_group()
+    guest_group.add_argument("--guest-ppm", type=Path)
+    guest_group.add_argument("--cx2-snapshot", type=Path)
+    parser.add_argument(
+        "--motion", action="store_true", help="simulate cursor movement from a CX II Home snapshot"
+    )
     args = parser.parse_args()
+    if args.motion and not args.cx2_snapshot:
+        parser.error("--motion needs --cx2-snapshot")
     with tempfile.TemporaryDirectory() as d:
         out = Path(d)
-        build(args.compiler, out)
+        build(args.compiler, out, bool(args.cx2_snapshot))
         (out / "profile.bin").write_bytes(lcd_profile(COLUMNS))
         (out / "stock.rgb").write_bytes(packed(frame(args.stock_ppm), 1))
+        if args.cx2_snapshot:
+            capture(args.harness, args.cx2_snapshot, out, args.motion)
+            run(args.harness, out, 0, None)
+            return
         guest = frame(args.guest_ppm)
         for order in (1, 0, 2):
             run(args.harness, out, order, guest)
