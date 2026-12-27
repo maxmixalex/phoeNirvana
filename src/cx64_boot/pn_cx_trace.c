@@ -10,7 +10,7 @@ extern void pn_cx_stop_screen(uint32_t error);
 
 extern void pn_cx_mount_line(uint32_t count, uint32_t renewals);
 
-static void record(unsigned stage, const uint32_t* saved, uint32_t spsr) {
+static void record(unsigned stage, const uint32_t* saved, uint32_t spsr, uint32_t caller) {
     uint32_t argument = saved[1];
     struct pn_stage_record r;
     pn_stage_read(&r);
@@ -54,7 +54,14 @@ static void record(unsigned stage, const uint32_t* saved, uint32_t spsr) {
     if (stage == PN_STAGE_RUNTIME_NATIVE_ERROR) {
         w[7] = 0x5400u | (argument & 255u);
         w[11] = previous;
-        if (argument == 13 && (saved[0] & 31u) == 0x17u && WORD(0x113aa7d4u) == saved[7]) {
+        if (argument == 11 && (saved[0] & 31u) == 0x17u && WORD(0x113aa7ccu) == saved[7] - 4u) {
+            /* At 1042a5d8 the guest pushed r0-r12,lr immediately above
+             * our eight words. Leave D as the previous stage and LR_abt. */
+            w[8] = caller;
+            w[9] = saved[8 + 11];
+            w[10] = saved[8 + 3];
+            w[13] = spsr;
+        } else if (argument == 13 && (saved[0] & 31u) == 0x17u && WORD(0x113aa7d4u) == saved[7]) {
             /* The native fatal data-abort path has already saved these.
              * The guest handles recoverable data faults before dispatch. */
             w[6] = PN_STAGE_RUNTIME_NATIVE_DATA_ABORT;
@@ -80,16 +87,20 @@ static void record(unsigned stage, const uint32_t* saved, uint32_t spsr) {
     pn_stage_publish(&r);
 }
 
-void pn_cx_observe(unsigned stage, const uint32_t* saved, uint32_t spsr) {
+void pn_cx_observe(unsigned stage, const uint32_t* saved, uint32_t spsr, uint32_t caller) {
     if (stage == PN_STAGE_GUEST_WINDOW || stage == PN_STAGE_GUEST_MOUNT_RETURN) {
         uint32_t polls = WORD(0x1153b5fcu);
         if (polls && (stage == PN_STAGE_GUEST_MOUNT_RETURN || RECEIPT(1) == 1))
             pn_cx_mount_line(stage == PN_STAGE_GUEST_WINDOW ? WORD(0x1153b5f8u) : 0, polls);
     }
-    record(stage, saved, spsr);
+    record(stage, saved, spsr, caller);
     if (stage == PN_STAGE_RUNTIME_FS_FAILURE) {
         /* The terminal path will not return, even if no slot was available. */
         uint32_t code = RECEIPT(5) ? RECEIPT(5) : RECEIPT(6);
         pn_cx_stop_screen(code ? code : 0x5500u);
     }
 }
+
+/* The original non-CAS Nest input predates the listener log classifier. */
+#define PNG_LOG_SYSTEM_VAARG 0x100cf994
+#include "../compat/pn_guest_stream_log.inc"

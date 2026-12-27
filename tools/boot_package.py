@@ -12,6 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
+from guest_parity import install_shared
 from resident_pages import private_pages
 from vbf_regions import install_regions
 
@@ -108,6 +109,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         target.extend(welcome)
         pages = private_pages(target, bool(cx))
         install_regions(target, pages, bool(cx))
+        install_shared(target, bool(cx), out)
         if cx:
             from cx_guest.diagnostics import install
             from cx_nand_wait import build_nand_wait, install_nand_wait

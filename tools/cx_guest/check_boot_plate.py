@@ -1,0 +1,130 @@
+"""Replay the paired LDF copy, VCOMP and first real UI handoff on ARM926."""
+
+import struct
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import unicorn as un
+from boot_layers import apply
+from unicorn import arm_const as arm
+
+from cx_guest.boot import BASE
+from cx_guest.display import DISPLAY, LDF_COPY, install_display
+
+LCD, TIMER = 0xC0000000, 0x900D0024
+STAGE, TICK, TASK = 0x116CA310, 0x116C9000, 0x11362B44
+FRONT, UI, LDF = 0x12200010, 0x12300010, 0x12400010
+STACK, DONE = 0x1280FF00, 0x12800000
+FRAME_BYTES = 320 * 240 * 2
+
+
+def verify(image: bytes, columns: bool) -> None:
+    cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
+    cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
+    cpu.mem_map(BASE, 0x1800000)
+    cpu.mem_write(BASE, image)
+    for address in (LCD, TIMER & ~4095, 0x90030000):
+        cpu.mem_map(address, 4096)
+    cpu.mem_map(DONE, 0x10000)
+    for address in (FRONT, UI, LDF):
+        cpu.mem_map(address & ~4095, 0x26000)
+
+    def word(address: int) -> int:
+        return int.from_bytes(cpu.mem_read(address, 4), "little")
+
+    def put(address: int, *values: int) -> None:
+        cpu.mem_write(address, struct.pack(f"<{len(values)}I", *values))
+
+    def run(pc: int, *args: int) -> None:
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, 0x13)
+        cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
+        cpu.reg_write(arm.UC_ARM_REG_LR, DONE)
+        for n, value in enumerate(args):
+            cpu.reg_write(arm.UC_ARM_REG_R0 + n, value)
+        end = pc + 4 if pc == LDF_COPY else DONE
+        cpu.emu_start(pc, end, count=3000000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == end
+        assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
+        assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 0xFF == 0x13
+
+    def transfer() -> None:
+        put(STACK, 0, TASK + 4)
+        run(DISPLAY + 0x300, 0, UI, FRONT, FRAME_BYTES)
+        assert cpu.reg_read(arm.UC_ARM_REG_R0) == 0
+
+    def frame() -> bytes:
+        src = bytes(cpu.mem_read(FRONT, FRAME_BYTES))
+        if not columns:
+            return src
+        return b"".join(
+            src[2 * (x * 240 + y) : 2 * (x * 240 + y) + 2] for y in range(240) for x in range(320)
+        )
+
+    put(
+        LCD,
+        19 << 2,
+        319 if columns else 239,
+        (239 if columns else 319) << 16,
+        0,
+        FRONT,
+        FRONT,
+        0x392D,
+    )
+    put(TIMER, 65535)
+    put(0x116E8A80, 0x52424E50, 5)
+    put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
+    put(STAGE, 0, 0)
+    run(TICK)
+    assert word(STAGE) == 14 and word(STAGE + 4) == FRONT
+    initial = frame()
+    # Preserve the logo, moving bar and actual paired caption glyphs.
+    for y, end in ((45, 115), (120, 127), (134, 147)):
+        assert any(initial[y * 640 : end * 640])
+    cpu.mem_write(LDF, b"\x1f\x00" * (FRAME_BYTES // 2))
+    run(LDF_COPY, UI, LDF, FRAME_BYTES)
+    plate = frame()
+    assert plate[:640] == b"\x1f\x00" * 320 and not any(cpu.mem_read(UI, FRAME_BYTES))
+    assert all(
+        not original or original == value for original, value in zip(initial, plate, strict=True)
+    )
+    run(LDF_COPY, UI, LDF, FRAME_BYTES)
+    assert frame() == plate
+    center = (160 << 16 | 120) if columns else (120 << 16 | 160)
+    park = (153 << 16 | 164) if columns else (164 << 16 | 153)
+    put(LCD + 0xC00, 1)
+    put(LCD + 0xC10, center)
+    transfer()
+    assert frame() == plate and word(LCD + 0xC10) == park
+    put(TIMER, 60000)
+    run(TICK)
+    transfer()
+    animated = frame()
+    assert (
+        animated[: 640 * 120] == plate[: 640 * 120] and animated[640 * 127 :] == plate[640 * 127 :]
+    )
+    assert animated != plate
+    # Even a single pixel at the very end relinquishes the entire frame.
+    cpu.mem_write(UI + FRAME_BYTES - 2, b"\xff\xff")
+    transfer()
+    assert frame() == bytes(FRAME_BYTES - 2) + b"\xff\xff" and word(LCD + 0xC10) == center
+    put(TIMER, 50000)
+    run(TICK)
+    assert word(STAGE) == 16 and frame() == bytes(FRAME_BYTES - 2) + b"\xff\xff"
+    cpu.mem_write(UI + FRAME_BYTES - 2, b"\0\0")
+    transfer()
+    assert not any(frame())
+
+
+if __name__ == "__main__":
+    inputs = Path(sys.argv[1])
+    target = bytearray((inputs / "cx.bin").read_bytes())
+    part = inputs / "noncas"
+    apply(target, (part / "guest.edits").read_bytes())
+    for f in ("guest-prefix.bin", "resident.bin", "guest-suffix.bin"):
+        target.extend((part / f).read_bytes())
+    with TemporaryDirectory() as folder:
+        install_display(target, Path(folder))
+        for columns in (False, True):
+            verify(bytes(target), columns)
+    print("CX row/W boot plate, caption, pulse, cursor and first UI transfer passed")

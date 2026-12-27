@@ -21,7 +21,25 @@
     .if \stage == PN_STAGE_RUNTIME_NATIVE_ERROR
         and r3, ip, #31
         cmp r3, #0x17
-        mrseq r2, spsr
+        bne .Lobserved
+        mrs r2, spsr
+        mov r3, #0
+        cmp r0, #11
+        bne .Lobserved
+        /* LR_abt points at the bad target + 4. Preserve the caller's LR
+         * too. Never use the interrupted stack, or unmask either IRQ. */
+        and r0, r2, #31
+        cmp r0, #0x10
+        moveq r0, #0x1f
+        cmp r0, #0x1f
+        cmpne r0, #0x13
+        cmpne r0, #0x12
+        bne .Lobserved
+        orr r0, r0, #0xc0
+        msr cpsr_c, r0
+        mov r3, lr
+        msr cpsr_c, ip
+.Lobserved:
     .endif
     mov r0, #\stage
     bl pn_cx_observe
@@ -112,4 +130,11 @@ pn_cx_tick:
 .Lrenewals:
     .word 0
 .ltorg
+
+/* These services must remain available after the splash timer retires. */
+#define PN_GPIO_MAP 0x10beff8c
+#define PN_SYNC_DELTA 0x308
+#define PN_SYNC_RAM 0x04000000
+#include "../compat/pn_guest_gpio.inc"
+#include "../compat/pn_guest_usb_sync.inc"
 .section .note.GNU-stack,"",%progbits

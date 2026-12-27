@@ -39,6 +39,46 @@ static inline uint32_t pnba_storage_width(uint32_t stride) {
     return pnba_columns(stride)?PNBA_WIDTH:stride;
 }
 
+/* The loading resource is a decoded 320 x 240 row surface. Write it only
+ * to scanout. Keep the logo, live rail and caption in the dim middle band,
+ * leaving the guest's own zero-initialized UI buffer untouched. */
+#define PNBA_CLOCK_CENTER ((120u<<16)|160u)
+#define PNBA_CLOCK_PARK ((164u<<16)|153u)
+#if defined(PNBA_COMPACT) && defined(__arm__)
+#define PNBA_BOOT_INLINE static inline __attribute__((target("thumb")))
+#else
+#define PNBA_BOOT_INLINE static inline
+#endif
+typedef uint32_t pnba_pair __attribute__((may_alias));
+PNBA_BOOT_INLINE int pnba_blank(const void *src) {
+    const volatile pnba_pair *p=src;
+    for(unsigned i=0;i<PNBA_WIDTH*PNBA_HEIGHT/2u;i+=4u)
+        if(p[i]|p[i+1]|p[i+2]|p[i+3])return 0;
+    return 1;
+}
+PNBA_BOOT_INLINE void pnba_plate(volatile void *dst,const void *src,unsigned stride,unsigned swap) {
+    const pnba_pair *plate=src;
+    volatile pnba_pair *rows=dst;
+    volatile uint16_t *columns=dst;
+    unsigned offset=0;
+    for(unsigned i=0;i<PNBA_WIDTH*PNBA_HEIGHT/2u;i++) {
+        uint32_t v=plate[i];
+        unsigned dim=i>=45u*160u && i<156u*160u;
+        if(dim)v=(v>>2)&0x39e739e7u;
+        if(swap)v=((v&0x001f001fu)<<11)|((v&0xf800f800u)>>11)|(v&0x07e007e0u);
+        if(stride==PNBA_HEIGHT) {
+            volatile uint16_t *d=columns+offset;
+            /* Next logical pair, wrapping to row y+1 at column 320. */
+            offset+=2u*PNBA_HEIGHT;
+            if(offset>=PNBA_WIDTH*PNBA_HEIGHT)offset-=PNBA_WIDTH*PNBA_HEIGHT-1u;
+            if(dim && (*d|d[PNBA_HEIGHT]))continue;
+            *d=(uint16_t)v;
+            d[PNBA_HEIGHT]=(uint16_t)(v>>16);
+        } else if(!dim || !rows[i])rows[i]=v;
+    }
+}
+#undef PNBA_BOOT_INLINE
+
 enum pnba_stage {
     PNBA_STAGE_NONE=0,
 #define PN_BOOT_STAGE(name, text) PNBA_STAGE_##name,

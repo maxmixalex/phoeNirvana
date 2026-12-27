@@ -5,7 +5,9 @@ import subprocess
 from pathlib import Path
 
 from cx_guest.boot import BASE, BUILD, ROOT, branch
+from cx_guest.splash import lookup
 
+LDF_COPY = 0x1002EB84
 DISPLAY = 0x1153D000
 LIMIT = 0x1153EE00
 # The guest's read-only LOGO device uses its own embedded LDF resources.
@@ -34,12 +36,30 @@ def display(work: Path, out: Path) -> list[str]:
             if f.read(4) != struct.pack("<I", expected):
                 raise ValueError(f"unexpected 6.4 display provider at {address:#x}")
 
+    binary = compile_display(out, plate=False)
+    args = ["--load", hex(DISPLAY), str(binary)]
+    for site in PROBES:
+        args.extend(("--set32", hex(site), hex(DISPLAY)))
+    args.extend(("--set32", hex(CONTROL), hex(DISPLAY + 0x100)))
+    args.extend(("--set32", hex(CURSOR), hex(DISPLAY + 0x400)))
+    args.extend(
+        (
+            "--set32",
+            hex(VCOMP_TRANSFER),
+            hex(branch(VCOMP_TRANSFER, DISPLAY + 0x300, True)),
+        )
+    )
+    return args
+
+
+def compile_display(out: Path, *, plate: bool) -> Path:
     source = ROOT / "src/boot_display"
     elf = out.resolve() / "pn_cx_guest_display.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(
         [
             *BUILD,
+            *(["-DPN_CX_BOOT_PLATE", "-Wl,--undefined=pn_cx_ldf"] if plate else []),
             "-ffunction-sections",
             "-fdata-sections",
             "-Ilegacy/CM24/source/boot/include",
@@ -55,12 +75,24 @@ def display(work: Path, out: Path) -> list[str]:
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     if not 0 < binary.stat().st_size <= LIMIT - DISPLAY:
         raise ValueError("display provider exceeds reserved memory")
-    args = ["--load", hex(DISPLAY), str(binary)]
-    for site in PROBES:
-        args.extend(("--set32", hex(site), hex(DISPLAY)))
-    args.extend(("--set32", hex(CONTROL), hex(DISPLAY + 0x100)))
-    args.extend(("--set32", hex(CURSOR), hex(DISPLAY + 0x400)))
-    args.extend(
-        ("--set32", hex(VCOMP_TRANSFER), hex(branch(VCOMP_TRANSFER, DISPLAY + 0x300, True)))
-    )
-    return args
+    return binary
+
+
+def install_display(image: bytearray, out: Path) -> None:
+    """Rebind the paired display, retaining its source glyphs and animation."""
+    for address, expected in (
+        (LDF_COPY - 8, 0xE5941004),
+        (LDF_COPY - 4, 0xE3A02B96),
+        (LDF_COPY, branch(LDF_COPY, 0x10424BE8, True)),
+        (LDF_COPY + 4, 0xE5940004),
+        (VCOMP_TRANSFER, branch(VCOMP_TRANSFER, DISPLAY + 0x300, True)),
+        (0x10006D08, 0x11362B44),
+        (CONTROL, DISPLAY + 0x100),
+        (CURSOR, DISPLAY + 0x400),
+    ):
+        if struct.unpack_from("<I", image, address - BASE)[0] != expected:
+            raise ValueError(f"unexpected paired display binding at {address:#x}")
+    binary = compile_display(out, plate=True)
+    handler = lookup(binary.with_suffix(".elf"))["pn_cx_ldf"]
+    image[DISPLAY - BASE : LIMIT - BASE] = binary.read_bytes().ljust(LIMIT - DISPLAY, b"\0")
+    struct.pack_into("<I", image, LDF_COPY - BASE, branch(LDF_COPY, handler, True))

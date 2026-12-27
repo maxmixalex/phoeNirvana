@@ -2,10 +2,10 @@
  * Class 27, 6.4.0.74 non-CAS. The guest counts down from full brightness.
  * The first-generation PWM uses signed steps in the panel's own direction.
  */
+#include "cx_wait_ticks.h"
 #include "handoff.h"
 
 #define PWM (*(volatile uint32_t*)(uintptr_t)0x900f0020u)
-#define TICK (*(volatile uint32_t*)(uintptr_t)0x900d0024u)
 
 __attribute__((section(".cx.panel"))) static struct cx_panel panel;
 _Static_assert(sizeof panel == 32, "panel handoff");
@@ -17,28 +17,11 @@ static uint32_t dimmed;
  * A dimmed panel is still on. No MMIO probing in the scheduler loop. */
 __attribute__((section(".cx.idle"))) volatile uint32_t cx_lights_out;
 
-static int wait_ticks(uint16_t ticks) {
-    uint16_t start = TICK, prev = start;
-    unsigned stalled = 0;
-    /* Also bound a counter that oscillates without reaching the deadline. */
-    for (unsigned left = 8192u + 1024u * ticks; left; --left) {
-        uint16_t now = TICK;
-        if ((uint16_t)(start - now) >= ticks)
-            return 0;
-        if (now != prev)
-            stalled = 0;
-        else if (++stalled == 8192)
-            return -50;
-        prev = now;
-    }
-    return -50;
-}
-
 static int wake(void) {
     /* The CM and first-generation CX power-on sequences both hold full
      * duty for four 32 kHz ticks. Never leave full duty on a stopped clock. */
     PWM = 0x1ff;
-    int rc = wait_ticks(4);
+    int rc = cx_wait_ticks(4);
     PWM = panel.duty;
     dimmed = 0;
     return rc;
@@ -54,7 +37,7 @@ static int dim(uint32_t target) {
     int32_t step = distance < 0 ? -6 : 6;
     int rc = 0;
     for (int32_t v = (int32_t)panel.duty; v != (int32_t)target;) {
-        if ((rc = wait_ticks(327)))
+        if ((rc = cx_wait_ticks(327)))
             break;
         v += step;
         if ((step > 0 && v >= (int32_t)target) || (step < 0 && v <= (int32_t)target))

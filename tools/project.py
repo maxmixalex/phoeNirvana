@@ -12,6 +12,10 @@ PYTHON = (
     "tools/boot_disk39.py",
     "tools/boot_layers.py",
     "tools/boot_package.py",
+    "tools/guest_parity.py",
+    "tools/check_guest_parity.py",
+    "tools/cx_guest/check_boot_plate.py",
+    "tools/cx_guest/check_prefetch.py",
     "tools/resident_pages.py",
     "tools/vbf_regions.py",
     "tools/cx_nand_wait.py",
@@ -33,6 +37,7 @@ PYTHON = (
     "tools/cx_guest/check_launcher.py",
     "tools/cx_guest/check_stack.py",
     "tools/cx_guest/diagnostics.py",
+    "tools/cx_guest/channels.py",
     "tools/cx_guest/mount_progress.py",
     "tools/cx_guest/check_mount_progress.py",
     "tools/cx_guest/launcher.py",
@@ -135,7 +140,11 @@ NAND_ARM = (
     "tools/nand/device/mem.c",
     "tools/nand/page/cx_raw_read.c",
 )
-PLATFORM = ("host/phoeplatform/board.py", "host/phoeplatform/guest64_services.py")
+PLATFORM = (
+    "host/phoeplatform/guest64_sync.py",
+    "host/phoeplatform/board.py",
+    "host/phoeplatform/guest64_services.py",
+)
 IDENTITY = (f"{BOOT}/src/platform_identity.c", "tests/model/platform_identity.c")
 C = (
     *IDENTITY,
@@ -199,6 +208,7 @@ FORMAT_ONLY = (
     "tests/model/cx_close.c",
     "src/lifecycle/cx64/cx64_close_storage.c",
     "src/cx_power/cx_guest_backlight.c",
+    "src/cx_power/cx_wait_ticks.h",
     "src/cx_power/cx_guest_adc.c",
     "src/cx_power/cx_guest_adc.h",
     "src/cx_power/cx_capture_adc.c",

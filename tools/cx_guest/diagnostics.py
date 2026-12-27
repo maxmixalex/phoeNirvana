@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 
 from cx_guest.boot import BASE, BUILD, ROOT, branch
+from cx_guest.channels import bind_channels
+from cx_guest.display import install_display
 from cx_guest.mount_progress import install_gateway
 from cx_guest.splash import LIMIT, lookup
 
@@ -26,12 +28,15 @@ SITES = {
 def install(image: bytearray, out: Path) -> None:
     """The input is an assembled guest overlay, never a PNOS file."""
     install_gateway(image, out)
+    install_display(image, out)
     elf = out / "trace.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(
         [
             *BUILD,
             "-DPN_CX_RETAINED",
+            "-Wl,--undefined=pncm_usb_sync_log_level",
+            "-Wl,--undefined=pnnest_cm24_stream_log",
             "-ffunction-sections",
             "-fdata-sections",
             f"-I{CM}/include",
@@ -64,6 +69,8 @@ def install(image: bytearray, out: Path) -> None:
             raise ValueError(f"unexpected CX startup site {name}")
         struct.pack_into("<I", image, pc - BASE, branch(pc, syms[name]))
     for at, value in (
+        (0x1042A5D8, 0xE92D5FFF),
+        (0x1042A728, 0x113AA7CC),
         (0x116E0AD8, 0x10492B34),
         (0x116E08FC, 0x116E8A80),
         (0x1042A730, 0x113AA7D4),
@@ -72,20 +79,4 @@ def install(image: bytearray, out: Path) -> None:
     ):
         if struct.unpack_from("<I", image, at - BASE)[0] != value:
             raise ValueError("guest receipt or service moved")
-    # The CX II sets all eight directions after latching GPIO5 bit 1 high.
-    # Keep the inherited charger and presence pins, as in CM early_port.
-    pc = 0x1042A154
-    if struct.unpack_from("<7I", image, pc - BASE - 16) != (
-        0xE59F01A8,
-        0xE5901000,
-        0xE3811002,
-        0xE5801000,
-        0xE59F019C,
-        0xE3A010FD,
-        0xE5801000,
-    ) or struct.unpack_from("<2I", image, 0x1042A2F4 - BASE) != (
-        0x90000154,
-        0x90000150,
-    ):
-        raise ValueError("unexpected early GPIO5 direction setup")
-    struct.pack_into("<3I", image, pc - BASE, 0xE5501004, 0xE3C11002, 0xE5401004)
+    bind_channels(image, syms)

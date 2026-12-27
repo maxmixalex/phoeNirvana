@@ -3,6 +3,8 @@
  * Keep the model's inherited PL111 timing, scanout and power state. The
  * guest display supervisor owns the RGB565 row buffer and VCOMP sequence.
  */
+#include "../cx_power/cx_wait_ticks.h"
+#include "pn_boot_animation.h"
 #include "pn_cx_scanout.h"
 #include "pn_legacy_lcd_context.h"
 
@@ -15,23 +17,107 @@ ENTRY("probe") int pn_cx_lcd_probe(void) {
     return pn_lcd_stride(lcd[0], lcd[1], lcd[2]) != 0 && (lcd[6] & 0xebfu) == 0x82du;
 }
 
-/* Match the OS device request layout and retain its panel type. Do not
- * initialize CX II panel hardware or publish its unmapped video address.
- * OFF/ON below refer to the guest driver's ownership only. */
-ENTRY("control") void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
+/* CX 4.5.0.1180 uses the PL111 power / enable sequence at 10024258
+ * and 10024778. Save the live geometry and colour routing rather than
+ * assuming a particular panel. No SSP or GPIO transaction is needed:
+ * we leave the external panel in its existing mode. */
+static struct {
+    uint32_t timing[6], control, mask, bus;
+    uint32_t cursor[6], tiles[256];
+} sleeping;
+enum { LCD_POWER = 0x800u, LCD_ENABLE = 1u, CURSOR = 0xc00 / 4, TILE = 0x800 / 4 };
+#define ASIC_BUS (*(volatile uint32_t*)0x900a0004u)
+
+static __attribute__((noinline)) int pause_lcd(void) {
+    if (sleeping.control)
+        return 0;
+    if (!pn_cx_lcd_probe())
+        return -15;
+    if (cx_wait_ticks(492)) /* 15 ms */
+        return -50;
+    uint32_t control = LCD[6], mask = LCD[7];
+    LCD[7] = 0;
+    LCD[6] = control & ~LCD_POWER;
+    if (cx_wait_ticks(3277)) { /* 100 ms */
+        LCD[6] = control;
+        LCD[7] = mask;
+        return -50;
+    }
+    LCD[6] = control & ~(LCD_POWER | LCD_ENABLE);
+    for (unsigned i = 0; i < 6; i++) {
+        sleeping.timing[i] = LCD[i];
+        sleeping.cursor[i] = LCD[CURSOR + i];
+    }
+    for (unsigned i = 0; i < 256; i++)
+        sleeping.tiles[i] = LCD[TILE + i];
+    sleeping.mask = mask;
+    sleeping.bus = ASIC_BUS & 0x2005u;
+    sleeping.control = control;
+    return 0;
+}
+
+static __attribute__((noinline)) int resume_lcd(void) {
+    uint32_t control = sleeping.control;
+    if (!control)
+        return 0;
+    /* The CX 4.5 colour selector (10024b50) uses a write-enable pulse.
+     * Restore just the captured colour mode, preserving unrelated bits. */
+    uint32_t old, masked;
+    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
+                     : "=&r"(old), "=&r"(masked)::"memory");
+    uint32_t bus = ASIC_BUS;
+    if ((bus & 0x2005u) != sleeping.bus) {
+        ASIC_BUS = bus | 0x8000u | sleeping.bus;
+        ASIC_BUS = (ASIC_BUS & ~0xa005u) | sleeping.bus;
+        __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0u) : "memory");
+    }
+    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+    LCD[7] = 0;
+    LCD[6] = 0;
+    for (unsigned i = 0; i < 6; i++)
+        LCD[i] = sleeping.timing[i];
+    LCD[CURSOR] = 0;
+    for (unsigned i = 1; i < 6; i++)
+        LCD[CURSOR + i] = sleeping.cursor[i];
+    for (unsigned i = 0; i < 256; i++)
+        LCD[TILE + i] = sleeping.tiles[i];
+    LCD[CURSOR] = sleeping.cursor[0];
+    int result = cx_wait_ticks(328); /* 10 ms */
+    LCD[6] = control & ~LCD_POWER;
+    if (!result)
+        result = cx_wait_ticks(33); /* 1 ms */
+    LCD[6] = control;
+    LCD[10] = 8u; /* clear the old VCOMP before enabling the next frame */
+    LCD[7] = sleeping.mask;
+    sleeping.control = 0;
+    return result;
+}
+
+/* An initial attach already has a live launcher frame. Only restore
+ * after an actual Off request. Repeated requests are idempotent. */
+ENTRY("control")
+void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
     const uint32_t* descriptor = (const uint32_t*)(uintptr_t)device[7];
     uint32_t* panel = (uint32_t*)(uintptr_t)descriptor[19];
+    if (!panel) {
+        request[2] = (uint32_t)-15;
+        return;
+    }
     request[2] = 0;
     switch (request[0]) {
     case 1:
     case 101:
     case 1001:
+        request[2] = (uint32_t)resume_lcd();
         panel[0] = 1;
         break;
     case 7:
     case 100:
     case 1007:
-        panel[0] = 0;
+        if (panel[0])
+            request[2] = (uint32_t)pause_lcd();
+        if (!request[2])
+            panel[0] = 0;
         break;
     case 1002:
         request[3] = panel[0];
@@ -64,6 +150,73 @@ ENTRY("control") void pn_cx_lcd_control(const uint32_t* device, uint32_t* reques
     }
 }
 
+#ifdef PN_CX_BOOT_PLATE
+/* The paired guest already includes pnna_tick and its private glyphs.
+ * Progress reaches HOME (terminal) on the first real UI frame at the
+ * latest. Never infer a delay from a timer, or classify later black frames. */
+#define STAGE (*(volatile uint32_t*)0x116ca310u)
+#define FRAME (*(volatile uint32_t*)0x116ca314u)
+#define DISPLAY ((const volatile uint32_t*)0x11362b44u)
+#define FRAME_BYTES (WIDTH * HEIGHT * 2u)
+
+static int boot_pair(uint32_t front, const void* back) {
+    uint32_t src = (uint32_t)(uintptr_t)back;
+    return STAGE && STAGE < PNBA_STAGE_HOME && FRAME == front && LCD[4] == front &&
+           front >= 0x11700000u && front <= 0x14000000u - FRAME_BYTES && !(front & 7u) &&
+           DISPLAY[0] == (uint32_t)(uintptr_t)(DISPLAY + 1) && DISPLAY[2] == src &&
+           DISPLAY[4] == FRAME_BYTES && !(src & 3u) && src >= 0x10000000u &&
+           src <= 0x14000000u - FRAME_BYTES &&
+           (src + FRAME_BYTES <= front || front + FRAME_BYTES <= src) && pn_cx_lcd_probe();
+}
+
+/* Only the dedicated LDF presentation calls here. The caller still frees
+ * its original decoded resource. RGB/BGR and row/W layouts share CM's
+ * compositor without allocating, rotating or retaining a second surface. */
+void pn_cx_ldf(void* dst, const void* src, uint32_t n) {
+    uint32_t old, masked;
+    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
+                     : "=&r"(old), "=&r"(masked)::"memory");
+    uint32_t front = LCD[4];
+    if (n == FRAME_BYTES && !((uintptr_t)src & 3u) && boot_pair(front, dst)) {
+        pnba_plate((volatile void*)(uintptr_t)front, src, pn_lcd_stride(LCD[0], LCD[1], LCD[2]),
+                   !(LCD[6] & 256u));
+        for (uint32_t p = front & ~31u; p < front + n; p += 32)
+            __asm__ volatile("mcr p15,0,%0,c7,c10,1" ::"r"(p) : "memory");
+        __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
+        __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+        return;
+    }
+    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+    ((void (*)(void*, const void*, uint32_t))(uintptr_t)0x10424be8u)(dst, src, n);
+}
+
+static uint32_t parked;
+static uint32_t xy(unsigned stride, uint32_t pos) {
+    return pnba_columns(stride) ? (pos >> 16 | pos << 16) : pos;
+}
+static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, const uint16_t* src,
+                                               void* arg) {
+    if (STAGE == PNBA_STAGE_HOME && !parked)
+        return 0;
+    volatile uint32_t* cursor = LCD + 0xc10 / 4;
+    if (arg == (const void*)(DISPLAY + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
+        if (STAGE >= PNBA_STAGE_DOCUMENTS && (LCD[0xc00 / 4] & 1u) &&
+            *cursor == xy(out->stride, PNBA_CLOCK_CENTER)) {
+            *cursor = xy(out->stride, PNBA_CLOCK_PARK);
+            parked = 1;
+        }
+        return 1;
+    }
+    if (STAGE && arg == (const void*)(DISPLAY + 1)) {
+        STAGE = PNBA_STAGE_HOME;
+        if (parked && *cursor == xy(out->stride, PNBA_CLOCK_PARK))
+            *cursor = xy(out->stride, PNBA_CLOCK_CENTER);
+        parked = 0;
+    }
+    return 0;
+}
+#endif
+
 /* Only the final panel transfer needs a layout conversion. Leave all other
  * DMA users, row-buffer updates and the original completion handler intact. */
 ENTRY("present")
@@ -78,7 +231,11 @@ int pn_cx_lcd_transfer(uint32_t channel, const uint16_t* src, volatile uint16_t*
                                0,
                                0};
     int ok = !channel && len == WIDTH * HEIGHT * sizeof(*src) &&
-             pncx_present(&out, src, PNCX_ROWS, (struct pncx_rect){0, 0, WIDTH, HEIGHT}, 1);
+             (
+#ifdef PN_CX_BOOT_PLATE
+                 keep_boot(&out, src, arg) ||
+#endif
+                 pncx_present(&out, src, PNCX_ROWS, (struct pncx_rect){0, 0, WIDTH, HEIGHT}, 1));
     if (done)
         done(ok, arg);
     return ok ? 0 : -1;
