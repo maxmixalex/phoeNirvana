@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef PN_CX_FLAT_H
 #define PN_CX_FLAT_H
+#include "../native_app/pn_ndless_resource.h"
 #include "cx_guest_adc.h"
 #include "cx_stage.h"
 #include "pn_cx_record.h"
@@ -32,7 +33,7 @@ struct cx_bindings {
 enum { CX_INPUT_LIMIT = 16u << 20, CX_BLOCK = 256u << 10, CX_PIXELS = 320u * 240u * 2u };
 struct cx_transfer {
     struct cx_bindings bindings;
-    unsigned count;
+    unsigned count, trailing, resource;
     struct cx_stage part[CX_INPUT_LIMIT / CX_BLOCK];
 };
 _Static_assert(sizeof(struct cx_transfer) <= 4096, "transfer descriptor");

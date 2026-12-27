@@ -5,11 +5,12 @@ import subprocess
 from pathlib import Path
 
 from cx_guest.boot import BASE, BUILD, ROOT, branch
-from cx_guest.splash import lookup
+from cx_guest.splash import BASE as SPLASH
+from cx_guest.splash import build_splash, lookup
 
 LDF_COPY = 0x1002EB84
 DISPLAY = 0x1153D000
-LIMIT = 0x1153EE00
+LIMIT = 0x1153EB00
 # The guest's read-only LOGO device uses its own embedded LDF resources.
 # As on CM, select it alongside the panel, using the real display probe.
 # Keep the original
@@ -78,9 +79,11 @@ def compile_display(out: Path, *, plate: bool) -> Path:
     return binary
 
 
-def install_display(image: bytearray, out: Path) -> None:
-    """Rebind the paired display, retaining its source glyphs and animation."""
+def install_display(image: bytearray, out: Path, font: Path) -> None:
+    """Build the display and animation with the same glyphs as the boot manager."""
     for address, expected in (
+        (SPLASH, 0xE92D47F0),
+        (SPLASH + 0x26C, 0x116E8A80),
         (LDF_COPY - 8, 0xE5941004),
         (LDF_COPY - 4, 0xE3A02B96),
         (LDF_COPY, branch(LDF_COPY, 0x10424BE8, True)),
@@ -92,6 +95,8 @@ def install_display(image: bytearray, out: Path) -> None:
     ):
         if struct.unpack_from("<I", image, address - BASE)[0] != expected:
             raise ValueError(f"unexpected paired display binding at {address:#x}")
+    splash = build_splash(out, font, 0x116E8A80).read_bytes()
+    image[SPLASH - BASE : 0x116CA400 - BASE] = splash.ljust(0x1400, b"\0")
     binary = compile_display(out, plate=True)
     handler = lookup(binary.with_suffix(".elf"))["pn_cx_ldf"]
     image[DISPLAY - BASE : LIMIT - BASE] = binary.read_bytes().ljust(LIMIT - DISPLAY, b"\0")

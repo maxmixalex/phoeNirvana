@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Only compressed bytes and a small handoff travel across the transition.
+ * Stage compressed input and any optional record resource in the same scatter list.
  */
 #include "boot39_pin.h"
 #include "boot_package.h"
@@ -8,6 +8,7 @@
 #include "cx_guest_adc.h"
 #include "cx_stage.h"
 #include "disk_family.h"
+#include "disk_setup.h"
 #include "pn_compressed.h"
 #include "pn_cx_flat.h"
 #include "pn_cx_nest.h"
@@ -104,6 +105,57 @@ static uint8_t* segment(void* owner, unsigned offset, unsigned* length) {
     if (*length > room)
         *length = room;
     return t->part[i].data + offset;
+}
+
+extern void* pn_fopen(const char*, const char*);
+extern unsigned pn_fread(void*, unsigned, unsigned, void*);
+extern int pn_ferror(void*), pn_fclose(void*);
+
+static void release_input(struct cx_transfer* t) {
+    while (t->count)
+        cx_stage_release(&t->part[--t->count]);
+}
+
+/* Use the same absolute directory as the selected disk. No search path
+ * and no cross-record fallback. The stock reader is still available here. */
+static void* open_resource(const char* live) {
+    char path[160];
+    unsigned dir = 0;
+    for (unsigned i = 0; live[i]; ++i)
+        if (live[i] == '/')
+            dir = i + 1;
+    static const char file[] = "ndless/" PNND_RESOURCE_NAME;
+    if (!dir || dir + sizeof file > sizeof path)
+        return 0;
+    memcpy(path, live, dir);
+    memcpy(path + dir, file, sizeof file);
+    return pn_fopen(path, "rb");
+}
+
+static int reserve_input(struct cx_transfer* t, unsigned bytes, const char* live) {
+    void* file = cx_input(bytes + PNND_RESOURCE_BYTES) ? open_resource(live) : 0;
+    if (!file)
+        return reserve(t, bytes);
+    int rc = reserve(t, bytes + PNND_RESOURCE_BYTES);
+    if (rc) {
+        pn_fclose(file);
+        release_input(t);
+        return reserve(t, bytes);
+    }
+    t->trailing = PNND_RESOURCE_BYTES;
+    unsigned pos = 0;
+    while (pos < t->trailing) {
+        unsigned n = t->trailing - pos;
+        uint8_t* dst = segment(t, bytes + pos, &n);
+        if (!dst || !n || pn_fread(dst, 1, n, file) != n)
+            break;
+        pos += n;
+    }
+    uint8_t extra;
+    int exact = pos == t->trailing && !pn_fread(&extra, 1, 1, file) && !pn_ferror(file);
+    if (!pn_fclose(file) && exact)
+        t->resource = pos;
+    return 0;
 }
 
 static int active_frame(const struct cx_transfer* t, uint32_t fb) {
@@ -277,7 +329,7 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
     if (!rc) {
         struct cx_transfer* t = (void*)descriptor.data;
         memset(t, 0, sizeof(*t));
-        rc = reserve(t, bytes);
+        rc = reserve_input(t, bytes, ui->live);
         if (!rc) {
             pn_image_begin(ui, t->part[0].data, t->part[0].size);
             rc = pn_read_boot_scatter(ui, t, segment, bytes);
@@ -292,8 +344,7 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
             if (!rc)
                 rc = handoff(t, bytes, work, path, detail, ui, roots);
         }
-        while (t->count)
-            cx_stage_release(&t->part[--t->count]);
+        release_input(t);
         cx_stage_release(&descriptor);
     }
     return rc;

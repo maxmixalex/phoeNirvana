@@ -69,16 +69,13 @@ void pn_cx_mount_line(uint32_t count, uint32_t polls) {
 #endif
 
 __attribute__((section(".start"))) void pnna_tick(void) {
-    if (progress.stage == PNBA_STAGE_HOME || pnbr_cm24[0] != 0x52424e50u)
+    if (progress.stage == PNBA_STAGE_END || pnbr_cm24[0] != 0x52424e50u)
         return;
     unsigned stage = pnba_native_stage(pnbr_cm24[1]);
     if (!stage || stage < progress.stage)
         return;
-    /* The first real UI transfer replaces the entire startup plate. */
-    if (stage == PNBA_STAGE_HOME) {
-        progress.stage = stage;
-        return;
-    }
+    /* Receipt 8 starts the UI. Only its first populated VCOMP transfer
+     * releases the plate, including when the OS presents a second LDF. */
     unsigned now = REG(0x900d0024u) & 65535u;
     if (progress.stage == stage && ((progress.tick - now) & 65535u) < PNBA_FRAME_TICKS)
         return;

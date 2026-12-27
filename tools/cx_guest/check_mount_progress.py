@@ -97,7 +97,7 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
         for _ in range(8):
             run()
     assert ticks == [TICK] * 32 and not writes
-    assert word(0x116CA310) == 12
+    assert word(0x116CA3C8) == 12
     ticks.clear()
     put(COUNTS, 0, 0)
     put(WD, 390000000, 194999999, 3, 0, 0)
@@ -118,7 +118,7 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
             1,
             1,
             0x1D064074,
-            0x4358002D,
+            0x4358002E,
             stage,
             *([0] * 7),
         )
@@ -138,6 +138,30 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
         cpu.emu_start(begin, end, count=900000)
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == end
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
+
+    # The optional snapshot is never part of PNOS. Only the fixed resource
+    # request may read it. Check the short last span, EOF and a hostile path.
+    data, length, query = 0x11500298, 206320, TASK + 512
+    assert not any(cpu.mem_read(data, length + 4))
+    cpu.mem_write(data + length - 4, b"TEST")
+    put(query, 2, 1, 0, length - 4, 1024, length)
+    for offset, name, count in (
+        (length - 4, 0, 4),
+        (length, 0, 0),
+        (0, 1, -1),
+        (length + 1, 0, -1),
+    ):
+        put(query + 12, offset)
+        put(query + 24, name)
+        cpu.reg_write(arm.UC_ARM_REG_R0, query)
+        execute(symbols["local_resource"], STOP)
+        result = cpu.reg_read(arm.UC_ARM_REG_R0)
+        if count < 0:
+            assert result != 0
+        else:
+            assert result == 0 and word(query + 280) == count
+            if count:
+                assert bytes(cpu.mem_read(query + 300, count)) == b"TEST"
 
     assert bytes(cpu.mem_read(slot, 64)) == b"?" * 64
 
@@ -162,7 +186,7 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
     values = (0x789A, 0xBAAC, 0x1267, 0x10492B34)
     for reg, value in enumerate(values):
         cpu.reg_write(arm.UC_ARM_REG_R0 + reg, value)
-    put(0x116CA310, 0)
+    put(0x116CA3C8, 0)
     put(COUNTS, 0, 1)
     execute(0x116E0950, values[3])
     assert tuple(cpu.reg_read(arm.UC_ARM_REG_R0 + reg) for reg in range(4)) == values
@@ -204,9 +228,9 @@ if __name__ == "__main__":
     for f in ("guest-prefix.bin", "resident.bin", "guest-suffix.bin"):
         target.extend((part / f).read_bytes())
     with TemporaryDirectory() as folder:
-        install(target, Path(folder))
+        install(target, Path(folder), inputs / "cm/pn_boot_font.private.h")
         try:
-            install(target, Path(folder))
+            install(target, Path(folder), inputs / "cm/pn_boot_font.private.h")
         except ValueError:
             pass
         else:

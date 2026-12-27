@@ -120,9 +120,12 @@ def install_shared(image: bytearray, cx: bool, out: Path) -> None:
             raise ValueError(f"unexpected code at {address:#x} ({reason})")
         image[span] = new
 
+    from guest_about import install_about
+
     patch_kpc_touch(replace)
     patch_notification(replace, cx)
     patch_usb_host(replace, cx)
     _loops(image, cx, out)
     _cleanup(image, cx)
     _usb(image, cx)
+    install_about(image, cx, out)

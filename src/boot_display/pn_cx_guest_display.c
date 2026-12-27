@@ -151,17 +151,16 @@ void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
 }
 
 #ifdef PN_CX_BOOT_PLATE
-/* The paired guest already includes pnna_tick and its private glyphs.
- * Progress reaches HOME (terminal) on the first real UI frame at the
- * latest. Never infer a delay from a timer, or classify later black frames. */
-#define STAGE (*(volatile uint32_t*)0x116ca310u)
-#define FRAME (*(volatile uint32_t*)0x116ca314u)
+/* HOME is the last caption, END is the irreversible handoff. Only inspect
+ * startup transfers. Later black application frames belong to the OS. */
+#define STAGE (*(volatile uint32_t*)0x116ca3c8u)
+#define FRAME (*(volatile uint32_t*)0x116ca3ccu)
 #define DISPLAY ((const volatile uint32_t*)0x11362b44u)
 #define FRAME_BYTES (WIDTH * HEIGHT * 2u)
 
 static int boot_pair(uint32_t front, const void* back) {
     uint32_t src = (uint32_t)(uintptr_t)back;
-    return STAGE && STAGE < PNBA_STAGE_HOME && FRAME == front && LCD[4] == front &&
+    return STAGE && STAGE < PNBA_STAGE_END && FRAME == front && LCD[4] == front &&
            front >= 0x11700000u && front <= 0x14000000u - FRAME_BYTES && !(front & 7u) &&
            DISPLAY[0] == (uint32_t)(uintptr_t)(DISPLAY + 1) && DISPLAY[2] == src &&
            DISPLAY[4] == FRAME_BYTES && !(src & 3u) && src >= 0x10000000u &&
@@ -196,7 +195,7 @@ static uint32_t xy(unsigned stride, uint32_t pos) {
 }
 static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, const uint16_t* src,
                                                void* arg) {
-    if (STAGE == PNBA_STAGE_HOME && !parked)
+    if (STAGE == PNBA_STAGE_END && !parked)
         return 0;
     volatile uint32_t* cursor = LCD + 0xc10 / 4;
     if (arg == (const void*)(DISPLAY + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
@@ -208,7 +207,7 @@ static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, c
         return 1;
     }
     if (STAGE && arg == (const void*)(DISPLAY + 1)) {
-        STAGE = PNBA_STAGE_HOME;
+        STAGE = PNBA_STAGE_END;
         if (parked && *cursor == xy(out->stride, PNBA_CLOCK_PARK))
             *cursor = xy(out->stride, PNBA_CLOCK_CENTER);
         parked = 0;

@@ -4,11 +4,14 @@ import struct
 import subprocess
 from pathlib import Path
 
+from cx_guest.adc import install_adc
 from cx_guest.boot import BASE, BUILD, ROOT, branch
 from cx_guest.channels import bind_channels
 from cx_guest.display import install_display
 from cx_guest.mount_progress import install_gateway
+from cx_guest.power import install_power
 from cx_guest.splash import LIMIT, lookup
+from cx_guest.usb_power import install_usb_power
 
 # Tail of the guest's boot animation reservation, including its private stack.
 TRACE = 0x116CA400
@@ -21,14 +24,17 @@ SITES = {
     0x116E0950: (0xE12FFF33, "pn_cx_mount"),
     0x116E08A4: (0xE59F4050, "pn_cx_failure"),
     0x103A26E4: (0xE1A0C00D, "pn_cx_native_error"),
-    0x116C9000: (0xE92D47F0, "pn_cx_tick"),
+    0x116C9000: (0xEAFFFFFF, "pn_cx_tick"),
 }
 
 
-def install(image: bytearray, out: Path) -> None:
+def install(image: bytearray, out: Path, font: Path) -> None:
     """The input is an assembled guest overlay, never a PNOS file."""
     install_gateway(image, out)
-    install_display(image, out)
+    install_display(image, out, font)
+    install_usb_power(image, out)
+    install_power(image, out)
+    install_adc(image, out)
     elf = out / "trace.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(

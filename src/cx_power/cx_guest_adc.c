@@ -13,6 +13,7 @@ struct adc_state {
     uint32_t ready, errors, count;
     uint32_t commands[10];
     int32_t latest[8];
+    uint32_t sampled;
 };
 __attribute__((section(".cx.state"))) struct adc_state cx_adc;
 
@@ -38,6 +39,17 @@ static int32_t once(unsigned channel) {
     /* Stock leaves bit 1 latched after a single sample. It is not a
      * pending conversion (bit 0). Preserve inherited flags on W1C. */
     uint32_t pending = ctrl[1] & mask;
+    /* After Boot1, a completed polled one-shot can still have both bits
+     * set. On the first read of each channel discard just its completion
+     * bit and measure again. Never steal a live IRQ or a DMA result. */
+    uint32_t bit = 1u << shift;
+    if (!(cx_adc.sampled & bit)) {
+        cx_adc.sampled |= bit;
+        if (pending == (3u << shift) && !(ctrl[2] & mask) && ch[2] == 1 && !ch[3]) {
+            ctrl[1] = bit;
+            pending = ctrl[1] & mask;
+        }
+    }
     if (!(pending & ~(2u << shift))) {
         uint32_t enable = ctrl[2], cfg = ch[1], count = ch[2], address = ch[3];
         ctrl[2] = enable & ~mask;
@@ -111,6 +123,8 @@ ENTRY("control") void cx_adc_control(void* device, uint32_t* request) {
     if (op >= 1000 && op < 1010)
         cx_adc.commands[op - 1000]++;
     if (op == 1 || op == 101) {
+        if (!cx_adc.ready)
+            cx_adc.sampled = 0;
         cx_adc.ready = cx_adc_probe();
         if (!cx_adc.ready)
             request[2] = (uint32_t)-6;

@@ -24,15 +24,20 @@ def splash(out: Path, gate: Path, font: Path | None) -> list[str]:
     state = lookup(out / "nest/nest.elf")["pnbr_cm24"]
     if not 0x116D4000 <= state < 0x116FA000 - 8:
         raise ValueError("unexpected recovery stage address")
+    return ["--load", hex(BASE), str(build_splash(out, font, state))]
+
+
+def build_splash(out: Path, font: Path, state: int) -> Path:
+    """Keep a one-word entry for the optional retained event observer."""
     script = out / "splash.ld"
     script.write_text(f"""ENTRY(pnna_tick)
 SECTIONS {{
  . = {BASE:#x};
- .text : {{ KEEP(*(.start)) *(.text*) *(.rodata*) }}
+ .text : {{ LONG(0xeaffffff) KEEP(*(.start)) *(.text*) *(.rodata*) }}
  .data : {{ *(.data*) }}
- .bss : {{ *(.bss*) *(COMMON) }}
+ .bss 0x116ca3c0 : {{ *(.bss*) *(COMMON) }}
  __end = .;
- ASSERT(. <= {LIMIT:#x}, "animation exceeds reservation")
+ ASSERT(. <= 0x116ca400, "animation exceeds reservation")
  /DISCARD/ : {{ *(.ARM.exidx*) *(.ARM.extab*) *(.comment*) *(.note*) }}
 }}
 """)
@@ -56,8 +61,8 @@ SECTIONS {{
         check=True,
     )
     syms = lookup(elf)
-    if syms["pnna_tick"] != BASE:
+    if syms["pnna_tick"] != BASE + 4 or syms["progress"] != 0x116CA3C0:
         raise ValueError("splash entry changed")
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     binary.write_bytes(binary.read_bytes().ljust(syms["__end"] - BASE, b"\0"))
-    return ["--load", hex(BASE), str(binary)]
+    return binary

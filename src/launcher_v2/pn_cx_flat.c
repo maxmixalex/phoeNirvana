@@ -108,7 +108,11 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
         pn_stage_note(PN_STAGE_SRAM_BSS_READY, bytes, source);
     uint32_t control = pn_compressed_icache_enable();
     memcpy(&transfer, (const void*)source, sizeof(transfer));
-    pnda_move_input(gather(bytes), bytes);
+    if ((transfer.trailing && transfer.trailing != PNND_RESOURCE_BYTES) ||
+        transfer.resource > transfer.trailing || !cx_input(bytes + transfer.trailing))
+        pn_watchdog_reset_original();
+    uint32_t total = bytes + transfer.trailing;
+    pnda_move_input(gather(total), total);
     const uint32_t* header = (const void*)PNCP_INPUT_BASE;
     if (header[4] != CX_LENGTH || header[27] != model || !pnda_begin())
         pn_watchdog_reset_original();
@@ -129,6 +133,12 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
         pn_stage_failure(rc ? PN_STAGE_ERROR_DECODE : PN_STAGE_ERROR_RUNTIME_BINDING, rc, bytes);
         pn_watchdog_reset_original();
     }
+    /* The optional file follows the compressed data, outside its history.
+     * Populate the same empty slot formerly filled by the REL reader. */
+    if (transfer.resource == PNND_RESOURCE_BYTES)
+        memcpy((void*)PNND_STAGE_ADDRESS, (const void*)(PNCP_INPUT_BASE + bytes),
+               PNND_RESOURCE_BYTES);
+    *(uint32_t*)PNND_STAGE_SIZE = transfer.resource;
     pn_compressed_icache_restore(control);
     memcpy((void*)PN_FINAL_TRAMPOLINE, pn_compressed_final_begin, n);
     memcpy((void*)PN_BOOT_CONTEXT_DRAM, (const void*)PN_BOOT_CONTEXT_SRAM, PN_BOOT_CONTEXT_BYTES);

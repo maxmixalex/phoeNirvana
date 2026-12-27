@@ -13,7 +13,7 @@ from cx_guest.boot import BASE
 from cx_guest.display import DISPLAY, LDF_COPY, install_display
 
 LCD, TIMER = 0xC0000000, 0x900D0024
-STAGE, TICK, TASK = 0x116CA310, 0x116C9000, 0x11362B44
+STAGE, TICK, TASK = 0x116CA3C8, 0x116C9000, 0x11362B44
 FRONT, UI, LDF = 0x12200010, 0x12300010, 0x12400010
 STACK, DONE = 0x1280FF00, 0x12800000
 FRAME_BYTES = 320 * 240 * 2
@@ -104,13 +104,29 @@ def verify(image: bytes, columns: bool) -> None:
         animated[: 640 * 120] == plate[: 640 * 120] and animated[640 * 127 :] == plate[640 * 127 :]
     )
     assert animated != plate
+    # Nest finishing does not mean Home has painted. Keep the clock parked,
+    # the final caption visible and the pulse moving over blank transfers.
+    for phase, stage in ((6, 15), (8, 16)):
+        put(0x116E8A84, phase)
+        run(TICK)
+        assert word(STAGE) == stage
+        last = frame()
+        assert last[134 * 640 : 147 * 640] != animated[134 * 640 : 147 * 640]
+        run(LDF_COPY, UI, LDF, FRAME_BYTES)
+        transfer()
+        assert word(LCD + 0xC10) == park and word(STAGE) == stage
+        assert all(not a or a == b for a, b in zip(last, frame(), strict=True))
+        put(TIMER, word(TIMER) - 4915)
+        run(TICK)
+        animated = frame()
+        assert animated != last
     # Even a single pixel at the very end relinquishes the entire frame.
     cpu.mem_write(UI + FRAME_BYTES - 2, b"\xff\xff")
     transfer()
     assert frame() == bytes(FRAME_BYTES - 2) + b"\xff\xff" and word(LCD + 0xC10) == center
     put(TIMER, 50000)
     run(TICK)
-    assert word(STAGE) == 16 and frame() == bytes(FRAME_BYTES - 2) + b"\xff\xff"
+    assert word(STAGE) == 17 and frame() == bytes(FRAME_BYTES - 2) + b"\xff\xff"
     cpu.mem_write(UI + FRAME_BYTES - 2, b"\0\0")
     transfer()
     assert not any(frame())
@@ -124,7 +140,7 @@ if __name__ == "__main__":
     for f in ("guest-prefix.bin", "resident.bin", "guest-suffix.bin"):
         target.extend((part / f).read_bytes())
     with TemporaryDirectory() as folder:
-        install_display(target, Path(folder))
+        install_display(target, Path(folder), inputs / "cm/pn_boot_font.private.h")
         for columns in (False, True):
             verify(bytes(target), columns)
     print("CX row/W boot plate, caption, pulse, cursor and first UI transfer passed")

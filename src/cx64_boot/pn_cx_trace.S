@@ -124,6 +124,7 @@ pn_cx_tick:
     str r4, .Lprevious
     observe PN_STAGE_GUEST_WINDOW
 .Lresume:
+    pop {r4-r10, lr}
     ldr pc, =0x116c9004
 .Lprevious:
     .word 0

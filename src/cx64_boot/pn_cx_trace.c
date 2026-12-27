@@ -94,6 +94,10 @@ void pn_cx_observe(unsigned stage, const uint32_t* saved, uint32_t spsr, uint32_
             pn_cx_mount_line(stage == PN_STAGE_GUEST_WINDOW ? WORD(0x1153b5f8u) : 0, polls);
     }
     record(stage, saved, spsr, caller);
+    /* USB0 failed a PMU handshake in board init. Never paint from a CPU abort. */
+    if (stage == PN_STAGE_RUNTIME_NATIVE_ERROR && saved[1] == 0x70u && saved[2] == 0x55534230u &&
+        (saved[0] & 31u) == 0x13u)
+        pn_cx_stop_screen(0x5470u);
     if (stage == PN_STAGE_RUNTIME_FS_FAILURE) {
         /* The terminal path will not return, even if no slot was available. */
         uint32_t code = RECEIPT(5) ? RECEIPT(5) : RECEIPT(6);

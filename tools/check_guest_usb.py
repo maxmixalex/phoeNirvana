@@ -87,3 +87,44 @@ def check_usb_host(cpu: uc.Uc, noncas: bool) -> None:
     for base in (0xB0000000, 0xB4000000):
         assert not any(cpu.mem_read(base + 0x80, 4))
         assert cpu.mem_read(base + 0x1A4, 4) == struct.pack("<I", 0x1320)
+
+    _check_usb_power(cpu, noncas)
+
+
+def _check_usb_power(cpu: uc.Uc, noncas: bool) -> None:
+    """Start with both ports gated, unlike a connected stock snapshot."""
+    base, done = 0x900B0000, 0x11FA3000
+    cpu.mem_map(0x900A0000, 0x1000)
+    cpu.mem_map(base, 0x1000)
+    cpu.mem_map(0x900D0000, 0x1000)
+    cpu.mem_write(0x900A0000, struct.pack("<I", 0x101))
+    closed_bus, closed_power = 0x8400A7D, 0xC1C
+    cpu.mem_write(base + 0x18, struct.pack("<5I", closed_bus, 0, closed_power, 0, 0x110))
+
+    def call(pc: int, port: int, state: int = 0) -> int:
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, 0x53)
+        cpu.reg_write(arm.UC_ARM_REG_SP, 0x11FA8000)
+        cpu.reg_write(arm.UC_ARM_REG_LR, done)
+        cpu.reg_write(arm.UC_ARM_REG_R0, port)
+        cpu.reg_write(arm.UC_ARM_REG_R1, state)
+        cpu.emu_start(pc, done, count=10001000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == done
+        assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0x53
+        return int(cpu.reg_read(arm.UC_ARM_REG_R0))
+
+    for port in (0, 1):
+        assert call(0x10001EE0, port) == 2
+        power = 4 << port
+        cpu.mem_write(base + 0x28, struct.pack("<I", 0x110 | power))
+        opened = (power | (power << 8), power, 0)
+        for state in (0, 1, 0, 2):
+            assert call(0x10001F10, port, state) == 0
+            assert call(0x10001EE0, port) == state
+            bus, core = struct.unpack("<I4xI", cpu.mem_read(base + 0x18, 12))
+            assert bus == (closed_bus if state else closed_bus & ~(power << 3))
+            assert core == closed_power & ~opened[state]
+        cpu.mem_write(base + 0x28, struct.pack("<I", 0x110))
+    if noncas:
+        before = bytes(cpu.mem_read(base + 0x18, 12))
+        assert call(0x10001F10, 0) == 0xFFFFFF92
+        assert cpu.mem_read(base + 0x18, 12) == before

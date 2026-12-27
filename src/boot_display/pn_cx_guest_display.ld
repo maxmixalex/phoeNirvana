@@ -8,6 +8,6 @@ SECTIONS {
     .text : { *(.text .text.*) *(.rodata .rodata.*) }
     .data : { *(.data .data.*) }
     .bss : { *(.bss .bss.* COMMON) }
-    ASSERT(. <= 0x1153ee00, "guest display module overflow")
+    ASSERT(. <= 0x1153eb00, "guest display module overflow")
     /DISCARD/ : { *(.comment*) *(.note*) *(.ARM.exidx*) *(.ARM.extab*) }
 }

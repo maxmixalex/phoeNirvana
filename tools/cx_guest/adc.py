@@ -4,9 +4,6 @@ import struct
 import subprocess
 from pathlib import Path
 
-import unicorn as un
-from unicorn import arm_const as arm
-
 from cx_guest.boot import BASE, BUILD, ROOT
 
 POWER = ROOT / "src/cx_power"
@@ -18,6 +15,9 @@ SIZE = 96
 
 def capture(live: Path, out: Path) -> bytes:
     """Execute the same read-only calibration handoff used by the stock owner."""
+    import unicorn as un
+    from unicorn import arm_const as arm
+
     elf = out.resolve() / "capture.elf"
     src = POWER / "cx_capture_adc.c"
     subprocess.run(
@@ -50,15 +50,9 @@ def capture(live: Path, out: Path) -> bytes:
     return bytes(cpu.mem_read(0x120E0000, SIZE))
 
 
-def adc(work: Path, out: Path, live: Path) -> list[str]:
-    """Only bind the guest's voltage/raw ADC provider. Keep native power policy."""
+def _compile_adc(out: Path) -> Path:
     elf = out.resolve() / "cx_guest_adc.elf"
     binary = elf.with_suffix(".bin")
-    with (work / "entry.bin").open("rb") as f:
-        for addr, expected in ((0x10BEFAA8, 0x1007546C), (0x10BEFB04, 4), (0x10BEFB10, 0x100048C4)):
-            f.seek(addr - BASE)
-            if f.read(4) != struct.pack("<I", expected):
-                raise ValueError(f"unexpected ADC service at {addr:#x}")
     subprocess.run(
         [
             *BUILD,
@@ -75,9 +69,29 @@ def adc(work: Path, out: Path, live: Path) -> list[str]:
         check=True,
     )
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
-    data = bytearray(binary.read_bytes())
-    if not SIZE <= len(data) - (STATE - PROBE) <= 256:
+    if not SIZE <= binary.stat().st_size - (STATE - PROBE) <= 256:
         raise ValueError("invalid ADC input area")
+    return binary
+
+
+def install_adc(image: bytearray, out: Path) -> None:
+    """Replace the paired driver. Calibration is still supplied by the launcher."""
+    for addr, expected in ((0x10BEFAA8, PROBE), (0x10BEFB04, 4), (0x10BEFB10, CONTROL)):
+        if struct.unpack_from("<I", image, addr - BASE)[0] != expected:
+            raise ValueError(f"unexpected paired ADC binding at {addr:#x}")
+    data = _compile_adc(out).read_bytes()
+    image[PROBE - BASE : PROBE - BASE + len(data)] = data
+
+
+def adc(work: Path, out: Path, live: Path) -> list[str]:
+    """Only bind the guest's voltage/raw ADC provider. Keep native power policy."""
+    with (work / "entry.bin").open("rb") as f:
+        for addr, expected in ((0x10BEFAA8, 0x1007546C), (0x10BEFB04, 4), (0x10BEFB10, 0x100048C4)):
+            f.seek(addr - BASE)
+            if f.read(4) != struct.pack("<I", expected):
+                raise ValueError(f"unexpected ADC service at {addr:#x}")
+    binary = _compile_adc(out)
+    data = bytearray(binary.read_bytes())
     data[STATE - PROBE : STATE - PROBE + SIZE] = capture(live, out)
     binary.write_bytes(data)
     return [

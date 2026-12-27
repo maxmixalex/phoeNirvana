@@ -114,6 +114,7 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
     def issue(op: int, pin: int = 0) -> tuple[int, int]:
         channels.clear()
         references.clear()
+        enable = read(ADC + 8)
         store(REQUEST, op, 0, 0xFFFFFFFF, pin)
         cpu.reg_write(arm.UC_ARM_REG_CPSR, 0x13)
         cpu.reg_write(arm.UC_ARM_REG_R1, REQUEST)
@@ -123,7 +124,7 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == RETURN
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 0xFF == 0x13
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK + 4080
-        assert (read(PMU + 24), read(PMU + 32), read(ADC + 8)) == (0x123410, 0x405010, 0x02345678)
+        assert (read(PMU + 24), read(PMU + 32), read(ADC + 8)) == (0x123410, 0x405010, enable)
         return read(REQUEST + 8), read(REQUEST + 12)
 
     assert issue(1)[0] == 0
@@ -176,6 +177,26 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
     assert issue(1002, 1) == (0xFFFFFFFA, 0xFFFFFFFF) and not channels
     assert issue(101)[0] == 0
     assert issue(1002, 9) == (0xFFFFFFFA, 0xFFFFFFFF) and not channels
+    # Observed Boot1 residue after ON. A full pack conversion must use
+    # new data, retaining bit 1 and all unrelated channel flags.
+    store(ADC + 8, 0x10110)
+    store(ADC + 0x108, 1, 0, 725)
+    pending = 0x03323223
+    samples[:] = [930] * 10
+    assert issue(1002, 1) == (0, values[0])
+    assert channels == [0] * 10 and pending == 0x03323222
+    # During ordinary sampling a newly pending result is never consumed.
+    pending |= 1
+    assert issue(1002, 1) == (0xFFFFFFFA, 0xFFFFFFFF) and not channels
+    # IRQ-owned or DMA completions must not be consumed even on resume.
+    for enable, address in ((0x10111, 0), (0x10110, 0x12004000)):
+        store(ADC + 8, enable)
+        store(ADC + 0x10C, address)
+        assert issue(100)[0] == issue(101)[0] == 0
+        assert issue(1002, 1) == (0xFFFFFFFA, 0xFFFFFFFF) and not channels
+        assert pending == 0x03323223
+    pending = 0
+    store(ADC + 0x10C, 0)
     for path in reports:
         profile, readings = replay(path)
         cpu.mem_write(STATE, profile)

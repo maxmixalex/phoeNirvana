@@ -6,12 +6,16 @@
 #define PNND_AUTHORITY_VERSION 2u
 #define PNND_READ_OPERATION 9u
 #define PNND_RESOURCE_BYTES 206320u
+/* A transient snapshot of the selected record, never a persistent cache.
+ * The guest still checks the exact resource digest before installation. */
+#define PNND_STAGE_ADDRESS 0x11500298u
+#define PNND_STAGE_SIZE (PNND_STAGE_ADDRESS + PNND_RESOURCE_BYTES)
 #if defined(PN_GUEST_CAS) && PN_GUEST_CAS == 0 && PN_GUEST_RAM_MIB == 64
 /* The first-generation CX guest reserves this range before the disk gateway.
  * Its inactive image contains zeros here. Only a fresh fixed-path read may
  * populate it. The CM runtime supplies its own previously paired resource. */
-#define PNND_CX_RESOURCE 0x11500298u
-#if PNND_CX_RESOURCE + PNND_RESOURCE_BYTES > 0x11538000u || defined(PNND_EMBEDDED_ADDRESS)
+#define PNND_CX_RESOURCE PNND_STAGE_ADDRESS
+#if PNND_STAGE_SIZE + 4u > 0x11533000u || defined(PNND_EMBEDDED_ADDRESS)
 #error "Invalid CX resource staging layout"
 #endif
 #endif

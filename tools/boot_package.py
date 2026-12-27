@@ -118,7 +118,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
             install_nand_wait(
                 target, pages, build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out)
             )
-            install(target, out)
+            install(target, out, cm / "pn_boot_font.private.h")
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)
         hosts.append((key, host, 0))

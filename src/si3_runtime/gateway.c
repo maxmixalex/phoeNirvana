@@ -225,6 +225,26 @@ done:
     return rc;
 }
 
+#ifdef PNND_CX_RESOURCE
+/* Only the fixed, pathless read capability can use the per-boot snapshot.
+ * Keep the existing guest hash, publication, cancellation and repair paths. */
+static __attribute__((noinline, section(".pn_gate_aux")))
+int local_resource(struct pnnest_rel31_request *q)
+{
+    if(q->operation!=PNNEST_REL31_READ||q->cursor||!q->sequence||
+       q->expected_size!=PNND_RESOURCE_BYTES||q->offset>PNND_RESOURCE_BYTES||
+       !q->bytes||q->bytes>sizeof(q->data))return PNNEST_INVALID;
+    for(unsigned i=0;i<sizeof(q->path);i++)if(q->path[i])return PNNEST_INVALID;
+    const unsigned char *src=(const void*)PNND_CX_RESOURCE;
+    uint32_t n=PNND_RESOURCE_BYTES-q->offset;
+    if(n>q->bytes)n=q->bytes;
+    for(unsigned i=0;i<n;i++)q->data[i]=src[q->offset+i];
+    q->returned=n;
+    q->status=0;
+    return 0;
+}
+#endif
+
 #ifdef PN_SPLIT_GATE
 __attribute__((section(".pn_tail")))
 #endif
@@ -240,6 +260,12 @@ int pnsg_nest_exchange(uint32_t op,void *record,uint32_t bytes)
 #endif
     saved=exclude_interrupts();
     if(!configuration_valid()||pnsg_busy||pnsg_fault||pnsg_closed)goto done;
+#ifdef PNND_CX_RESOURCE
+    if(op==PNND_READ_OPERATION&&*(const uint32_t*)PNND_STAGE_SIZE==PNND_RESOURCE_BYTES){
+        rc=local_resource(record);
+        goto done;
+    }
+#endif
     pnsg_busy=1;rc=0;
     if(!pnsg_ready){rc=enter(5,0,0);if(!rc)pnsg_ready=1;}
     if(!rc){

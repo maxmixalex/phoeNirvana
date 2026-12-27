@@ -1,10 +1,10 @@
 # phoeNirvana on CM and CX
 
-**Updating from W43 or W44?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
+**Updating from W43–W45?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
 
 **Updating from W39 through W42?** Use the full package. Replace the launcher and both files under `runtime/`. Keep your existing `boot/` and `os/` folders.
 
-W45 is a CX hardware test build. Both handhelds use the same package and require working Ndless on the original OS.
+W46 USB and resume changes have passed simulator tests and still need confirmation on a physical CX. Both handhelds use the same package and require working Ndless on the original OS.
 
 | Handheld and original OS | Available guest |
 | --- | --- |
@@ -42,15 +42,15 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## Slow startup or unexpected restart
+## Trying W46 on CX
 
-For the first W45 test, disconnect USB and start the existing record. Reconnect the computer after the language screen or Home appears. If the handheld restarts at step 14, read Last Boot before another attempt.
+1. Disconnect USB and start your existing record. Guest Ndless can stay in place. Steps 15 and 16 should lead straight into the system. At Home, press [5] → [A] for the full-screen About view. Open [5] → [4] → About to check that the handheld type reads TI-Nspire™ CX.
+2. Connect USB at Home. Check the charge icon and whether the computer detects the handheld. List files in WebTILP. Wait for transfers to finish before unplugging.
+3. Save your work and unplug USB. Press [Ctrl] + [On], release both keys, wait five seconds and press [On] alone. Check that the previous screen returns and accepts input. Use [5] → [9] to return to the original OS.
 
-If a line starting with `S62` appears below step 12 on CX, note the whole line or photograph it. Changing numbers indicate activity. If the system starts normally, skip Last Boot.
+**If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 
-After an unexpected restart, reopen `launcher.tns` in the original OS and press **[Scratchpad] → [4] → [Enter]** before the countdown ends. Photograph the **Last Boot** screen and press [On] to exit. Starting the guest again may replace the record.
-
-If Last Boot has no record, report the message and any `S62` line you saw earlier. No need to retry. If the screen says `STARTUP STOPPED`, photograph the E code first.
+**After an unexpected restart**, open the launcher on the original OS. Press **[Scratchpad] → [4] → [Enter]** during the countdown and photograph Last Boot. Press [On] to exit. Another boot may overwrite the record. If the launcher shows an error instead, photograph that screen.
 
 ## Recovery and removal
 
