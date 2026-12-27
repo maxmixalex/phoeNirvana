@@ -21,7 +21,7 @@ pn_ecc_words:
     ldr r0,[fp,#-12]
     tst r0,#3
     bne .Lbytes
-    sub r1,r0,#0x13000000
+    sub r1,r0,#PN_ECC_RAM
     ldr r2,=0xfff00       /* last complete block, including page 255 */
     cmp r1,r2
     bhi .Lbytes
@@ -32,6 +32,11 @@ pn_ecc_words:
     mov r6,#0
     mov r7,#0
     mov r8,#0
+    /* The smaller gateway places only this position-independent loop
+     * in the old private RX extent. Keep it free of external literals. */
+    .global pn_ecc_block
+    .type pn_ecc_block,%function
+pn_ecc_block:
 .Lblock:
     ldmia r0!,{r3,r4,ip,lr}
     eor r9,r4,lr
@@ -47,6 +52,7 @@ pn_ecc_words:
     add r2,r2,#16
     cmp r2,#256
     bne .Lblock
+    .size pn_ecc_block,.-pn_ecc_block
     fold r6
     tst r6,#0x40
     eorne r5,r5,#4

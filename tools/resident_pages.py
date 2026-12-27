@@ -14,21 +14,26 @@ def small_page(pa: int, writable: bool, *, private: bool = False, rx: bool = Fal
     return pa | flags | cb
 
 
-CX_POLL = (0x900D0000, 0xDC000000)
+POLL = (0x900D0000, 0xDC000000)
+CM_POLL = (*POLL, 0x90000000)  # read the charger enable latch before deferring
 
 
-def map_cx_poll(image: bytearray, base: int) -> None:
-    """Add only read-only, uncached timer and VIC pages to the CX private view."""
-    table = 0x116B0000
+def limits(cx: bool) -> tuple[int, int]:
+    return (0x116B0000, 0x116C0000) if cx else (0x1153C000, 0x11543000)
+
+
+def map_poll(image: bytearray, base: int, *, cx: bool) -> None:
+    """Only read-only uncached polling registers are added to the private view."""
+    table, limit = limits(cx)
     entries = struct.unpack_from("<4096I", image, base)
     end = max(entry & -1024 for entry in entries if entry & 3 == 1) + 1024
-    for addr in CX_POLL:
+    for addr in POLL if cx else CM_POLL:
         i = base + 4 * (addr >> 20)
         desc = struct.unpack_from("<I", image, i)[0]
         if not desc:
             at = base + end - table
-            if end >= 0x116C0000 or at > len(image) or any(image[at : at + 1024]):
-                raise ValueError("no free CX coarse table")
+            if end >= limit or at > len(image) or any(image[at : at + 1024]):
+                raise ValueError("no free resident coarse table")
             if len(image) == at:
                 image.extend(bytes(1024))
             desc = end | 1
@@ -51,7 +56,7 @@ def private_pages(image: bytearray, cx: bool) -> dict[int, int]:
     Never cache aliases, the gateway itself, or any device mapping.
     Return offsets of private pages, indexed by virtual page address.
     """
-    table, end = (0x116B0000, 0x116C0000) if cx else (0x1153C000, 0x11543000)
+    table, end = limits(cx)
     banks = ((0x11540000, table),) if cx else ((end, 0x116C2000), (0x1170A000, 0x1170F000))
     pages: dict[int, int] = {}
     updates = []
@@ -69,7 +74,7 @@ def private_pages(image: bytearray, cx: bool) -> dict[int, int]:
                 continue
             va = (section << 20) + i * PAGE
             pa = desc & -PAGE
-            if cx and va in CX_POLL and desc == small_page(va, False):
+            if va in (POLL if cx else CM_POLL) and desc == small_page(va, False):
                 continue
             if pa == va and (pa in SHARED or pa >= 0x80000000) and desc == small_page(pa, True):
                 continue

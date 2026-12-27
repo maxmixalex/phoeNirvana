@@ -94,3 +94,113 @@ pn_cx_surface:
     ldr r10,=pn_log_start
     ldr pc,=0x101b6fe8
 .size pn_cx_surface,.-pn_cx_surface
+.ltorg
+/* The non-CAS 6.4 pool initializer gives us the actual dynamic-pool
+ * low/high bounds in r7/r6. The tail sits under a coarse table with
+ * 64 KiB mappings and a separate unmapped OS guard. Only reserve a
+ * second surface if this layout is available. Preserve the original
+ * size and the first W51 scanout on any other layout. */
+.org 0x400
+.global pn_cx_reserve
+.type pn_cx_reserve,%function
+pn_cx_reserve:
+    push {r0-r5,r8-r10,lr}
+    mrs r8,cpsr
+    orr r0,r8,#0xc0
+    msr cpsr_c,r0
+    rsb ip,r7,r6
+    ldr r9,=PN_CX_FLIP
+    mov r0,#0
+    str r0,[r9]
+    str r0,[r9,#4]
+    ldr r1,=PN_CX_FRONT_TABLE
+    ldr r2,[r1,#0x330]
+    ldr r3,=(PN_CX_FRONT_BASE | 0xffa)
+    cmp r2,r3
+    bne .Ldone
+    /* No placement in the small memory profile. Require a complete
+     * aligned tail within one coarse table, outside all other pools. */
+    cmp ip,#0x1000000
+    blo .Ldone
+    ldr r1,=0x14000000
+    cmp r6,r1
+    bhi .Ldone
+    movs r0,r6,lsl #16
+    bne .Ldone
+    sub r4,r6,#0x40000
+    sub r1,r6,#1
+    eor r0,r4,r1
+    movs r0,r0,lsr #20
+    bne .Ldone
+    mrc p15,0,r0,c2,c0,0
+    lsr r0,r0,#14
+    lsl r0,r0,#14
+    mov r1,r4,lsr #20
+    ldr r0,[r0,r1,lsl #2]
+    mov r1,r0,lsl #22
+    cmp r1,#0x04400000
+    bne .Ldone
+    mov r0,r0,lsr #10
+    mov r0,r0,lsl #10
+    cmp r0,#0x10000000
+    blo .Ldone
+    cmp r0,#0x11400000
+    bhs .Ldone
+    mov r1,r4,lsr #12
+    and r1,r1,#255
+    add r0,r0,r1,lsl #2
+    mov r2,#0
+    ldr r3,=0xffd
+.Lcheck:
+    add r1,r4,r2,lsl #12
+    mov r1,r1,lsr #16
+    orr r1,r3,r1,lsl #16
+    ldr r5,[r0,r2,lsl #2]
+    cmp r5,r1
+    bne .Ldone
+    add r2,r2,#1
+    cmp r2,#64
+    blo .Lcheck
+    /* Keep 56 KiB of the first page WB for PSMEM. The last two
+     * 4 KiB subpages and all three remaining 64 KiB pages are WT. */
+    sub r10,r6,#PN_CX_FRONT_BYTES
+    mov r3,r10
+.Linvalidate:
+    mcr p15,0,r3,c7,c14,1
+    add r3,r3,#32
+    cmp r3,r6
+    blo .Linvalidate
+    mov r2,#0
+    ldr r3,=0xffe
+.Lpages:
+    cmp r2,#14
+    biceq r3,r3,#4
+    cmp r2,#16
+    ldrhs r3,=0xff9
+    add r1,r4,r2,lsl #12
+    movhs r1,r1,lsr #16
+    movhs r1,r1,lsl #16
+    orr r1,r1,r3
+    str r1,[r0,r2,lsl #2]
+    add r2,r2,#1
+    cmp r2,#64
+    blo .Lpages
+    add r2,r0,#256
+.Lclean:
+    mcr p15,0,r0,c7,c10,1
+    add r0,r0,#32
+    cmp r0,r2
+    blo .Lclean
+    mov r2,#0
+    mcr p15,0,r2,c7,c10,4
+    mcr p15,0,r2,c8,c7,0
+    b .Lready
+.Lready:
+    sub ip,r10,r7
+    str r10,[r9]
+.Ldone:
+    msr cpsr_cxsf,r8
+    pop {r0-r5,r8-r10,lr}
+    ldr pc,=0x101b7044
+.size pn_cx_reserve,.-pn_cx_reserve
+.ltorg

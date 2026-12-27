@@ -126,7 +126,7 @@ pnsg_window_yield:
  push {r0-r12,lr}
  ldr r9,=pnsg_window
  ldr r0,[r9]
-#ifdef PN_CX_IRQ_PROBE
+#ifdef PN_IRQ_PROBE
  bl pnsg_window_due
 #else
  cmp r0,#0
@@ -188,7 +188,7 @@ pnsg_window_yield:
 8: pop {r0-r12,pc}
 .size pnsg_window_yield,.-pnsg_window_yield
 
-#ifdef PN_CX_IRQ_PROBE
+#ifdef PN_IRQ_PROBE
  /* The resident's completion points vastly outnumber native interrupts.
   * Only read masked IRQ/FIQ status, never the VIC vector (it acknowledges
   * an interrupt). Keep a periodic path for mount watchdog and animation.
@@ -198,6 +198,15 @@ pnsg_window_yield:
 pnsg_window_due:
  cmp r0,#0
  bxeq lr
+#ifdef PN_CM31_GUARD_MARKER
+ /* The native CM owner must retain EVERY emergency charger veto.
+  * This byte is its actual output latch. It cannot be enabled inside
+  * the private window. No GPIO is written or acknowledged here. */
+ mov r1,#0x90000000
+ ldrb r2,[r1,#0x154]
+ tst r2,#8
+ bxne lr
+#endif
  mov r1,#0xdc000000
  ldr r0,[r1]
  ldr r2,[r1,#4]

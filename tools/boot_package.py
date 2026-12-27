@@ -12,6 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
+from resident_fast import install_cm_poll, install_ecc_words
 from resident_pages import private_pages
 from vbf_regions import install_regions
 
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OS = struct.Struct("<8s8I32s52xI")
 ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
+RUNTIME_SLOTS = (64 - 8) // ENTRY.size
 
 
 def pnos(key: int, main: bytes, undo: bytes, identity: bytes, files: bytes, mask: int) -> bytes:
@@ -52,18 +54,77 @@ def split(tail: bytes) -> tuple[bytes, bytes, bytes]:
 
 
 def bundle(
-    tag: bytes, rows: list[tuple[int, bytes, int]], profiles: dict[int, bytes] | None = None
+    tag: bytes,
+    rows: list[tuple[int, bytes, int]],
+    profiles: dict[int, bytes] | list[bytes] | None = None,
 ) -> bytes:
+    """Retain the PNRT layout. Multiple host bindings may use one PNOS ID.
+
+    Both files use the same slot for repeated IDs. For a single binding per OS
+    the legacy builder's profile dictionary produces exactly the same bytes.
+    """
+    if isinstance(profiles, dict):
+        profiles = [profiles[key] for key, _, _ in rows]
+    if profiles is not None and len(profiles) != len(rows):
+        raise ValueError("expected one profile for each runtime slot")
     data = bytearray()
     index = bytearray(tag)
-    for key, body, split_at in rows:
+    bindings: set[tuple[int, int]] = set()
+    for slot, (key, body, split_at) in enumerate(rows):
         if profiles is not None:
-            data.extend(profiles[key])
+            profile = profiles[slot]
+            binding = (key, PROFILE.unpack(profile)[0])
+            if binding in bindings:
+                raise ValueError("duplicate runtime for the same OS and host family")
+            bindings.add(binding)
+            data.extend(profile)
         index.extend(ENTRY.pack(key, 64 + len(data), len(body), split_at))
         data.extend(body)
-    if len(index) > 64:
+    if len(rows) > RUNTIME_SLOTS or len(tag) != 8:
         raise ValueError("runtime index overflow")
     return bytes(index.ljust(64, b"\0") + data)
+
+
+def resolve_runtime(
+    host: bytes, guest: bytes, key: int, identity: bytes, family: int | None = None
+) -> tuple[bytes, bytes, int]:
+    """Resolve a PNRT pair for offline reconstruction under the handheld slot rules."""
+
+    def slots(data: bytes, tag: bytes) -> dict[int, tuple[int, int, int]]:
+        if len(data) < 64 or data[:8] != tag:
+            raise ValueError("invalid runtime directory")
+        rows = {}
+        for i in range(RUNTIME_SLOTS):
+            product, offset, length, split_at = ENTRY.unpack_from(data, 8 + i * ENTRY.size)
+            if product == key:
+                rows[i] = (offset, length, split_at)
+        return rows
+
+    h, g = slots(host, b"PNHOST01"), slots(guest, b"PNGUES01")
+    if not key or len(h) != len(g):
+        raise ValueError("unpaired runtime bindings")
+    pairs = []
+    for i, (pos, length, split_at) in g.items():
+        if i not in h and len(h) != 1:
+            continue
+        start, size, _ = h[i] if len(h) > 1 else next(iter(h.values()))
+        if not (64 <= start < 16 << 20 and 0 < size < 8 << 20 and start + size <= len(host)):
+            continue
+        if not (
+            64 + PROFILE.size <= pos < 16 << 20
+            and 128 < length < 8 << 20
+            and pos + length <= len(guest)
+            and split_at < length - 128
+        ):
+            continue
+        model, build, label = PROFILE.unpack_from(guest, pos - PROFILE.size)
+        if model not in (1, 2) or (family is not None and family != model):
+            continue
+        if build == identity and label[0] and not label[-1]:
+            pairs.append((host[start : start + size], guest[pos : pos + length], split_at))
+    if len(pairs) != 1:
+        raise ValueError(f"no unique binding for OS {key:#x} and host family {family}")
+    return pairs[0]
 
 
 def cm_sram(cm: Path) -> None:
@@ -89,7 +150,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         (files / folder).mkdir(parents=True, exist_ok=True)
     hosts = []
     guests = []
-    profiles = {}
+    profiles = []
     for cx, key in enumerate((CM, CX)):
         source = inputs / ("noncas" if cx else "cas")
         if cached:
@@ -111,18 +172,19 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         pages = private_pages(target, bool(cx))
         install_regions(target, pages, bool(cx))
         install_shared(target, bool(cx), out)
-        if cx:
+        install_ecc_words(target, pages, out, cx=bool(cx))
+        if not cx:
+            install_cm_poll(target, out)
+        else:
             from cx_guest.diagnostics import install
             from cx_nand_wait import (
                 build_nand_wait,
-                install_ecc_words,
                 install_nand_wait,
             )
 
             install_nand_wait(
                 target, pages, build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out)
             )
-            install_ecc_words(target, pages, out)
             install(target, out, cm / "pn_boot_font.private.h")
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)
@@ -133,7 +195,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         )
         version = "6.4.0.74"
         label = version + (" Non-CAS" if cx else " CAS")
-        profiles[key] = PROFILE.pack(1 if cx else 2, identity, label.encode("ascii"))
+        profiles.append(PROFILE.pack(1 if cx else 2, identity, label.encode("ascii")))
         name = version + ("" if cx else "-cas")
         (files / "os" / (name + ".pnos.tns")).write_bytes(
             pnos(key, main, undo, identity, section, 3 if cx else 1)

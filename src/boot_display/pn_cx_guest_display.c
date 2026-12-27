@@ -30,7 +30,7 @@ ENTRY("probe") int pn_cx_lcd_probe(void) {
 static struct {
     uint32_t timing[6], control, mask, bus;
     uint32_t cursor[6], tiles[256];
-} sleeping;
+} sleeping __attribute__((section(".suspend")));
 enum { LCD_POWER = 0x800u, LCD_ENABLE = 1u, CURSOR = 0xc00 / 4, TILE = 0x800 / 4 };
 #define ASIC_BUS (*(volatile uint32_t*)0x900a0004u)
 
@@ -167,6 +167,74 @@ void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
 #define FRAME_BYTES (WIDTH * HEIGHT * 2u)
 extern void pnna_tick(void);
 
+/* The second physical page exists only if the guest allocator ceded it
+ * at startup. LCDUPBASE is the programmed address, not a scan position.
+ * A fresh LNBU after publication makes the previous page writable. */
+#define PAIR ((volatile uint32_t*)PN_CX_FLIP)
+#define PANEL ((volatile uint32_t*)0x113633d0u)
+#define NEXT_BASE 4u
+
+/* The paired guest originally asks for one VCOMP every ten OS ticks.
+ * Five-tick probes are enabled only during a short burst of changes.
+ * Keep the system clock and all non-display timers untouched. */
+extern int pn_cx_different(volatile uint16_t*, const uint16_t*, uint32_t);
+static volatile uint32_t burst, skip;
+void pn_cx_display_timer(uint32_t id) {
+    if (burst)
+        --burst;
+    else if ((skip ^= 1u))
+        return;
+    ((void (*)(uint32_t))0x10006de4u)(id);
+}
+
+static void drain_writes(void) {
+    __asm__ volatile("mcr p15,0,%0,c7,c10,4" : : "r"(0u) : "memory");
+}
+
+static __attribute__((noinline)) int present_ui(struct pncx_scanout* out, const uint16_t* src,
+                                                void* arg) {
+    uint32_t back = PAIR[0], front = out->base;
+    if (!back || (front != PN_CX_FRONT_BASE && front != back) ||
+        arg != (const void*)(DISPLAY + 1) || (uintptr_t)src != DISPLAY[2] ||
+        STAGE != PNBA_STAGE_END || !pn_cx_lcd_probe() || LCD[4] != front ||
+        PANEL[0] != (uintptr_t)LCD || PANEL[1] != front || PANEL[2] != front)
+        return pncx_present_ui(out, src, pn_cx_cached(front));
+
+    if (PAIR[1] && !(LCD[8] & NEXT_BASE)) {
+        /* A second notification arrived before the previous base latched.
+         * Request another native VCOMP without polling or holding off IRQ. */
+        ((void (*)(void))0x10006db8u)();
+        return 1;
+    }
+    if (!burst && (out->control & 0x100u) && !((uintptr_t)src & 3u) && DISPLAY[4] == FRAME_BYTES &&
+        (uintptr_t)src >= 0x10000000u && (uintptr_t)src <= 0x14000000u - FRAME_BYTES) {
+        if (!pn_cx_different(out->pixels, src, out->stride))
+            return 1;
+        burst = 5;
+        skip = 0;
+    }
+    uint32_t next = front == back ? PN_CX_FRONT_BASE : back;
+    out->pixels = (volatile uint16_t*)(uintptr_t)next;
+    if (!pncx_present_ui(out, src, 0))
+        return 0;
+    uint32_t old = pnba_lock();
+    if (LCD[4] != front || (LCD[6] & ~0x3000u) != out->control || pncx_stride(LCD) != out->stride) {
+        pnba_unlock(old);
+        return 0;
+    }
+    /* pncx_present_ui drained the WT pixel stores. Keep the guest's
+     * CPU and DMA descriptors paired for direct writers and PM restore. */
+    PANEL[1] = PANEL[2] = next;
+    LCD[4] = next;
+    LCD[5] = next;
+    drain_writes();
+    LCD[10] = NEXT_BASE;
+    drain_writes();
+    PAIR[1] = next;
+    pnba_unlock(old);
+    return 1;
+}
+
 /* First-generation CX uses GPIO 2.7 for the panel selector. The 6.4
  * service calls a different GPIO device and enables the SSP before
  * queuing the first word. Follow the stock CX transaction order instead.
@@ -204,8 +272,11 @@ panel_write(unsigned command, const uint8_t* data, unsigned count) {
      * The PL111 itself is unmapped in this callback. Touch only the
      * reserved DMA surface in the matching layout. */
     if (command == 0xb0u && count == 2 && data[0] == 0x11 && data[1] == 0xf0 &&
-        !pn_cx_cached(PN_CX_FRONT_BASE))
+        !pn_cx_cached(PN_CX_FRONT_BASE)) {
         pn_cx_blank_rgb(PN_CX_FRONT_BASE, PN_CX_FRONT_BYTES);
+        if (PAIR[0])
+            pn_cx_blank_rgb(PAIR[0], PN_CX_FRONT_BYTES);
+    }
     uint8_t saved = *select;
     *select = saved & 0x7fu;
     /* Preserve the stock clock dividers. Use SPI mode 3, 9-bit frames. */
@@ -315,12 +386,14 @@ int pn_cx_lcd_transfer(uint32_t channel, const uint16_t* src, volatile uint16_t*
     volatile uint32_t* lcd = LCD;
     struct pncx_scanout out = {
         lcd, dst, (uint32_t)(uintptr_t)dst, lcd[6] & ~0x3000u, pncx_stride(lcd), 0, 0};
-    int ok = !channel && len == WIDTH * HEIGHT * sizeof(*src) &&
-             (
+    int ok = !channel && len == WIDTH * HEIGHT * sizeof(*src);
+    if (ok) {
 #ifdef PN_CX_BOOT_PLATE
-                 keep_boot(&out, src, arg) ||
+        ok = keep_boot(&out, src, arg) || present_ui(&out, src, arg);
+#else
+        ok = pncx_present_ui(&out, src, pn_cx_cached(out.base));
 #endif
-                 pncx_present_ui(&out, src, pn_cx_cached(out.base)));
+    }
     if (done)
         done(ok, arg);
     return ok ? 0 : -1;

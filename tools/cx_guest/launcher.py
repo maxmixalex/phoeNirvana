@@ -161,6 +161,10 @@ def build(
     (out / "decoder_layout.h").write_text(
         '#ifndef __ASSEMBLER__\n#include "pn_cx64_decode.h"\n#endif\n'
     )
+    # These objects have no board addresses. Both transition images link
+    # the same ARM926 code compiled in the first pass. Each LZMA stream
+    # uses its own full-size linear output dictionary on both boards.
+    common = cm.resolve() / "objects" / "decoder"
     size = len(
         link(
             "sram",
@@ -189,10 +193,12 @@ def build(
             "-include",
             out / "decoder_layout.h",
             SRC / "boot_display/pn_decoder_animation.c",
-            CM / "compressed/memory.c",
-            CM / "compressed/crc32.c",
-            CM / "compressed/vendor/7zip/LzmaDec.c",
-            CM / "compressed/vendor/7zip/Sha256.c",
+            common / "memory.c.o",
+            common / "crc32.c.o",
+            common / "LzmaDec.c.o",
+            common / "pn_sha256_armv5.c.o",
+            common / "pn_sha256_zero.S.o",
+            common / "sha256-armv4.S.o",
             "-lgcc",
         )
     )

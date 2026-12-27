@@ -228,7 +228,11 @@ struct browser {
     struct preference note;
     char boot[128], os[128];
     struct system_image images[MAX_OS];
-    struct instance records[MAX_RECORDS];
+    /* OS enumeration finishes before any disks are visited. */
+    union {
+        struct pn_os_catalog catalog;
+        struct instance records[MAX_RECORDS];
+    };
     unsigned count, systems;
 };
 static int join(char* out, unsigned limit, const char* dir, const char* child) {
@@ -346,7 +350,7 @@ static int discover(struct browser* b, int disks) {
                 put(d->label + length(d->label), "]");
             } else {
                 struct pn_os_info info;
-                if (!pn_os_probe(path, b->ui->cx, &info) || !info.os_id || !info.label[0] ||
+                if (!pn_catalog_probe(&b->catalog, path, &info) || !info.os_id || !info.label[0] ||
                     info.label[sizeof(info.label) - 1])
                     continue;
                 unsigned k = find_os(b, info.os_id);
@@ -916,7 +920,7 @@ static int manager(struct browser* b) {
     ui->remember = 0;
     ui->mode = PN_MENU_LIST;
     ui->edit_name = 0;
-    if (!discover(b, 0))
+    if (!pn_catalog_read(&b->catalog, b->os, ui) || !discover(b, 0))
         b->systems = 0;
     (void)pn_mkdir(b->boot, 0700);
     (void)load_note(ui->prefs, &b->note);

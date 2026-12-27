@@ -167,19 +167,19 @@ HELPER void pnsg_document_progress(void) {
     doc_mark = phase;
 }
 
-#ifdef PN_SPLIT_GATE
+#if defined(PN_SPLIT_GATE) || defined(PN_IRQ_PROBE)
 /* Two words read by the boot display and the crash recorder. */
 static struct { uint32_t yields, renewals; } init __attribute__((section(".pn_counts")));
 #define init_yields init.yields
 #define init_renewals init.renewals
-__attribute__((noinline, section(".pn_mount")))
+__attribute__((used, noinline, section(".pn_mount")))
 #else
 static uint32_t init_yields, init_renewals;
 #endif
 static void mount_progress(void) {
     if (table() != 0xa4004000u) return;
     if (pnsg_request.op != 5u) {
-#ifdef PN_CX_IRQ_PROBE
+#ifdef PN_IRQ_PROBE
         /* Document recovery and Nest can retain the disk for many frames.
          * Sample only in the guest mapping, at existing safe boundaries. */
         if (word(PNGL_BOOT_RECEIPT+4u) > 1u) pnna_tick();

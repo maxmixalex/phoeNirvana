@@ -9,6 +9,7 @@
 #include "pn_nest_rel31_scan.h"
 #include "disk_setup.h"
 #include "boot_package.h"
+#include "../../legacy/CM24/source/boot/include/pn_platform_identity.h"
 #include <dirent.h>
 #include <fcntl.h>
 int pnnest_rel31_scan(const char* directory, pnnest_rel31_visit visit, void* owner) {
@@ -67,7 +68,19 @@ void pn_image_progress(struct pn_disk_progress* ui, unsigned loaded, unsigned to
 }
 #else
 /* Test OS metadata precedes the same PNFILES1 section used on device. */
-int pn_os_probe(const char* p, int cx, struct pn_os_info* info) {
+int pn_catalog_read(struct pn_os_catalog* index, const char* dir,
+                    const struct pn_disk_progress* ui) {
+    (void)dir;
+    index->ids[0] = ui->cx;
+    return 1;
+}
+int pn_os_probe(const char* path, const struct pn_disk_progress* ui, struct pn_os_info* info) {
+    struct pn_os_catalog index;
+    pn_catalog_read(&index, NULL, ui);
+    return pn_catalog_probe(&index, path, info);
+}
+int pn_catalog_probe(const struct pn_os_catalog* index, const char* p, struct pn_os_info* info) {
+    unsigned cx = index->ids[0];
     FILE* f = pn_fopen(p, "rb");
     if (!f)
         return 0;
@@ -178,7 +191,11 @@ int main(int argc, char** argv) {
     buttons = argv[3];
     uint8_t buf[8192];
     struct pn_disk_progress ui = {.draw = draw, .menu = menu};
-    ui.cx = !strcmp(fault, "cx");
+    ui.cx = !strcmp(fault, "cx") || !strcmp(fault, "cx-cas");
+    ui.product = !strcmp(fault, "cx-cas") ? PN_BOARD_CX_CAS
+                 : !strcmp(fault, "cm")   ? PN_BOARD_CM
+                 : ui.cx                  ? PN_BOARD_CX
+                                          : PN_BOARD_CM_CAS;
     struct pnnest_handoff host = {.launcher_queue = "A:\\documents\\nest\\"};
     int slot = pn_disk_select(NULL, buf, &host, &ui);
     if (slot >= 0) {

@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 
 import unicorn as un
 from boot_layers import apply
+from guest_memory import FLIP
+from guest_memory import FRONT as FIRST
 from unicorn import arm_const as arm
 
 from cx_guest.boot import BASE
@@ -280,6 +282,37 @@ def verify(image: bytes, columns: bool) -> None:
     run(TICK)
     cpu.hook_del(hook)
     assert word(STAGE) == 17 and not any(frame())
+
+    # No new-base event yet. Coalesce the request instead of drawing
+    # into either page. After LNBU the previous page is available.
+    second, panel = 0x13EBE000, 0x113633D0
+    cpu.mem_map(second, 320 * 320 * 2)
+    put(FLIP, second, 0)
+    put(panel, LCD, FIRST, FIRST)
+    put(LCD + 16, FIRST, FIRST)
+    put(LCD + 32, 0)
+    put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
+    put(0x10006DB8, 0xE12FFF1E)
+    cpu.mem_write(FIRST, bytes(FRAME_BYTES))
+
+    def present(base: int) -> None:
+        put(STACK, 0, TASK + 4)
+        run(DISPLAY + 0x300, 0, UI, base, FRAME_BYTES)
+        assert cpu.reg_read(arm.UC_ARM_REG_R0) == 0
+
+    cpu.mem_write(UI, b"\x55" * FRAME_BYTES)
+    present(FIRST)
+    assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == second
+    assert word(LCD + 40) == 4 and not any(cpu.mem_read(FIRST, FRAME_BYTES))
+    assert cpu.mem_read(second, FRAME_BYTES) == b"\x55" * FRAME_BYTES
+    cpu.mem_write(UI, b"\xaa" * FRAME_BYTES)
+    present(second)
+    assert word(LCD + 16) == second and not any(cpu.mem_read(FIRST, FRAME_BYTES))
+    put(LCD + 32, 4)
+    present(second)
+    assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == FIRST
+    assert cpu.mem_read(FIRST, FRAME_BYTES) == b"\xaa" * FRAME_BYTES
+    assert cpu.mem_read(second, FRAME_BYTES) == b"\x55" * FRAME_BYTES
 
 
 if __name__ == "__main__":

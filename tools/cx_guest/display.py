@@ -66,6 +66,7 @@ def compile_display(out: Path, *, plate: bool) -> Path:
                 [
                     "-DPN_CX_BOOT_PLATE",
                     "-Wl,--undefined=pn_cx_ldf",
+                    "-Wl,--undefined=pn_cx_display_timer",
                     f"-Wl,--defsym=pn_ssp_open={OPEN:#x}",
                     f"-Wl,--defsym=pn_ssp_close={CLOSE:#x}",
                     f"-Wl,--defsym=pnna_tick={SPLASH + 4:#x}",
@@ -96,6 +97,9 @@ def compile_display(out: Path, *, plate: bool) -> Path:
 def install_display(image: bytearray, out: Path, font: Path) -> None:
     """Build the display and animation with the same glyphs as the boot manager."""
     for address, expected in (
+        (0x10006D38, 0xE3A0C00A),  # DISPCPY initial and repeat interval
+        (0x10006D78, 0x10006DE4),
+        (0x10006DE4, 0xEAFFFFF3),
         (SPLASH, 0xE92D47F0),
         (NDLESS_PROBE, DISPLAY),
         (0x116DBC94, 0xE12FFF33),
@@ -116,6 +120,8 @@ def install_display(image: bytearray, out: Path, font: Path) -> None:
     binary = compile_display(out, plate=True)
     symbols = lookup(binary.with_suffix(".elf"))
     handler = symbols["pn_cx_ldf"]
+    struct.pack_into("<I", image, 0x10006D38 - BASE, 0xE3A0C005)
+    struct.pack_into("<I", image, 0x10006D78 - BASE, symbols["pn_cx_display_timer"])
     struct.pack_into("<I", image, NDLESS_PROBE - BASE, symbols["pn_cx_lcd_bind"])
     image[DISPLAY - BASE : LIMIT - BASE] = binary.read_bytes().ljust(LIMIT - DISPLAY, b"\0")
     struct.pack_into("<I", image, LDF_COPY - BASE, branch(LDF_COPY, handler, True))

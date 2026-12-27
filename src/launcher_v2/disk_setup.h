@@ -38,6 +38,9 @@ struct pn_disk_progress {
     /* Set by the launcher from the host hardware before entering the menu.
      * Never inferred from a filename, volume, preferences or payload. */
     int cx;
+    /* PN_BOARD_* from the running stock ABI. The storage model (cx)
+     * and the product edition are separate properties. */
+    uint32_t product;
     const char *model, *stock_version;
     unsigned ram_mib;
     /* Optional lazy identity capture for the About page only. */

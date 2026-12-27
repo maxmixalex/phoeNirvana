@@ -1,6 +1,6 @@
 # phoeNirvana on CM and CX
 
-**Updating from W39–W50?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
+**Updating from W39–W51?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
 
 - `launcher.tns`
 - `runtime/host.pnrt.tns`
@@ -46,11 +46,11 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## Trying W51 on the original CX
+## After updating to W52
 
-1. Try returning first. From the 6.4 Home screen press [5] → [9] and confirm. Wait for the original Home screen. If storage is busy, close any open documents or let transfers finish, then retry.
-2. Start 6.4 again. Check the progress bar from stage 12 onwards and scroll through My Documents. If using GBC4nspire, check the screen on exit.
-3. Save, disconnect USB and press [Ctrl]+[On]. Release both keys and wait for the screen to turn off. Tap [On] to wake. Repeat twice, checking for flicker. Return with [5] → [9].
+- **CX**　Scroll through My Documents. Look for split lines of text. If you run an Ndless app, check for leftover pixels after closing it.
+- **CM**　Edit a spare document, save a copy, close it and reopen the copy. Keep the original.
+- **Either model**　Save and disconnect USB. Press [Ctrl]+[On], wait for the screen to go dark, then tap [On]. Try a second cycle. From Home press [5] → [9] and confirm. If storage is busy, close open documents or wait for transfers to finish and try again.
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 

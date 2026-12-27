@@ -16,6 +16,8 @@ PAGE = 64 * 1024
 SURFACE_CODE = STAGE_PAGE - 8192
 FRONT = SURFACE_CODE - 320 * 320 * 2
 POOL_SITE = 0x101B6FE4
+RESERVE_SITE = 0x101B7040
+FLIP = SURFACE_CODE + 4096
 
 
 def install_memory(image: bytearray, cx: bool, out: Path) -> None:
@@ -52,6 +54,7 @@ def install_memory(image: bytearray, cx: bool, out: Path) -> None:
     # base in r10 and preserve r6 as the end of the five fixed pools.
     edits = (
         (POOL_SITE, 0xE5856000, branch(POOL_SITE, SURFACE_CODE)),
+        (RESERVE_SITE, 0xE067C006, branch(RESERVE_SITE, SURFACE_CODE + 0x400)),
         (0x101B6FEC, 0xE286A703, 0xE585A000),  # str r10,[r5] (log base)
         (0x101B7034, 0xE3A03703, 0xE3A03A00 | blocks),  # mov r3,#log size
         # The large profile used to include 768 KiB of logs in both of

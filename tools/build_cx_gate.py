@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from build_cx_resident import ARM, DEVICE, PAGE, ROOT, build, identity
-from resident_pages import map_cx_poll, small_page
+from resident_pages import map_poll, small_page
 from test_cx_stock import instance_option
 
 SHARED = 0x11538000
@@ -75,7 +75,7 @@ def compile_gate(work: Path, *, animation: bool) -> tuple[bytearray, dict[str, i
             "-DPN_NEST_RUNTIME",
             "-DPN_SI34_NATIVE_WINDOWS=1",
             "-DPN_SPLIT_GATE=1",
-            "-DPN_CX_IRQ_PROBE",
+            "-DPN_IRQ_PROBE",
             *(["-DPN_SI3_BOOT_PROGRESS", "-Wl,--defsym=pnna_tick=0x116c9000"] if animation else []),
             "-fdata-sections",
             f"-Wl,-T,{SI3 / 'cx_gate.ld'},-z,max-page-size=4096",
@@ -137,7 +137,7 @@ def link(cap: Path, work: Path, disk: Path, *, animation: bool = False) -> None:
     if len(pages) != len(meta["pages"]) * PAGE:
         raise ValueError("invalid page packing")
     mapped = bytearray(table(meta["pages"]))
-    map_cx_poll(mapped, 0)
+    map_poll(mapped, 0, cx=True)
     tables = bytes(mapped)
     (work / "resident.tbl").write_bytes(tables)
     (work / "resident.bin").write_bytes(pages.ljust(TABLE - PACKED, b"\0") + tables)

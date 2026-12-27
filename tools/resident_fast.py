@@ -1,0 +1,165 @@
+"""Shared ARM926 NAND correction and interrupt polls for private RAM services."""
+
+import struct
+import subprocess
+import zlib
+from pathlib import Path
+from typing import NamedTuple
+
+from resident_pages import BASE, limits, map_poll
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+
+
+class Ecc(NamedTuple):
+    loop: int
+    helper: int
+    ram: int
+    parity: int
+    original: int
+
+
+CM_ECC = Ecc(0x1036F8E8, 0x1153BD00, 0x11000000, 0x108AACC0, 0xE6D477D9)
+CX_ECC = Ecc(0x10447EB0, 0x10492010, 0x13000000, 0x10AD8834, 0x47F27C3D)
+
+
+def branch(src: int, dest: int, *, link: bool = False) -> int:
+    delta = dest - src - 8
+    if delta & 3 or not -(1 << 25) <= delta < (1 << 25):
+        raise ValueError("invalid resident branch")
+    return (0xEB000000 if link else 0xEA000000) | ((delta // 4) & 0xFFFFFF)
+
+
+def extract(obj: Path, section: str) -> bytearray:
+    binary = obj.with_suffix(".bin")
+    subprocess.run(
+        ["arm-none-eabi-objcopy", "-O", "binary", "-j", section, obj, binary],
+        check=True,
+    )
+    return bytearray(binary.read_bytes())
+
+
+def install_ecc_words(image: bytearray, pages: dict[int, int], output: Path, *, cx: bool) -> None:
+    """One loop and one column table convention for both FlashFX layouts."""
+    profile = CX_ECC if cx else CM_ECC
+    loop, helper, ram, parity, original = profile
+
+    def offset(addr: int) -> int:
+        return pages[addr & -4096] + (addr & 4095)
+
+    start = offset(loop)
+    slot = offset(helper) if cx else helper - BASE
+    old = image[start : start + 160]
+    if zlib.crc32(old) != original:
+        raise ValueError("unexpected resident ECC byte loop")
+    table = image[offset(parity) : offset(parity) + 256]
+    if any(
+        table[i ^ j] != table[i] ^ table[j]
+        for i in range(256)
+        for j in (1, 2, 4, 8, 16, 32, 64, 128)
+    ):
+        raise ValueError("resident ECC table does not support lane folding")
+    # Byte fallback and finish use the original ARM frame. The smaller
+    # host has no spare private code page. Its displaced fallback moves
+    # into the reserved gateway tail and retains the same literal offset.
+    fallback = loop if cx else helper + 0x120
+    finish = loop + 76
+    obj = output / ("ecc_words.o" if cx else "ecc_words_cm.o")
+    subprocess.run(
+        [
+            "arm-none-eabi-as",
+            "-mcpu=arm926ej-s",
+            "--defsym",
+            f"PN_ECC_RAM={ram}",
+            "--defsym",
+            f"PN_ECC_TABLE={parity}",
+            "--defsym",
+            f"PN_ECC_BYTES={fallback + 4}",
+            "--defsym",
+            f"PN_ECC_FINISH={finish}",
+            SRC / "resident/pn_ecc_words.S",
+            "-o",
+            obj,
+        ],
+        check=True,
+    )
+    code = extract(obj, ".text")
+    if not 0 < len(code) <= 0x120 or any(image[slot : slot + 512]):
+        raise ValueError("unexpected resident ECC veneer slot")
+
+    if not cx:
+        # Keep all 16 iterations in the cached RX page. Only the setup
+        # and final lane reduction execute on the uncached gateway page.
+        syms = subprocess.check_output(["arm-none-eabi-nm", "-S", obj], text=True)
+        begin, size, _, _ = next(
+            line.split() for line in syms.splitlines() if line.endswith(" pn_ecc_block")
+        )
+        at, n = int(begin, 16), int(size, 16)
+        if n + 8 != finish - loop or at + n > len(code):
+            raise ValueError("private ECC hot loop exceeds paired byte extent")
+        image[start + 4 : start + 4 + n] = code[at : at + n]
+        struct.pack_into("<I", image, start + 4 + n, branch(loop + 4 + n, helper + at + n))
+        code[at : at + n] = bytes(n)
+        struct.pack_into("<I", code, at, branch(helper + at, loop + 4))
+        struct.pack_into("<I", old, 76, branch(fallback + 76, finish))
+        image[fallback - BASE : fallback - BASE + len(old)] = old
+    image[slot : slot + len(code)] = code
+    struct.pack_into("<I", image, start, branch(loop, helper))
+
+
+def install_cm_poll(image: bytearray, output: Path) -> None:
+    """Bind the same private poll and native progress functions used on CX."""
+    si3 = SRC / "si3_runtime"
+    dest = 0x1153BB00
+    if (
+        zlib.crc32(image[0x1539448:0x1539590]) != 0x3C64EE8C
+        or zlib.crc32(image[0x1539888:0x153994C]) != 0xAA897A52
+        or any(image[dest - BASE : CM_ECC.helper - BASE])
+    ):
+        raise ValueError("unexpected CM window or occupied gateway tail")
+    elf = output / "cm_poll.elf"
+    subprocess.run(
+        [
+            "arm-none-eabi-gcc",
+            "-mcpu=arm926ej-s",
+            "-marm",
+            "-Os",
+            "-nostdlib",
+            "-ffreestanding",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-DPN_SI3_RESIDENT",
+            "-DPN_NEST_RUNTIME",
+            "-DPN_SI34_NATIVE_WINDOWS",
+            "-DPN_CM31_GUARD_MARKER=0x11715f5cu",
+            "-DPN_IRQ_PROBE",
+            "-DPN_SI3_BOOT_PROGRESS",
+            "-Wl,--gc-sections",
+            f"-Wl,-T,{si3 / 'cm_poll.ld'}",
+            "-Wl,--defsym=pnsg_request=0x11539a04,--defsym=pnna_tick=0x116d5bc8",
+            si3 / "native_window.S",
+            si3 / "native_window.c",
+            "-o",
+            elf,
+        ],
+        check=True,
+    )
+    symbols = subprocess.check_output(["arm-none-eabi-nm", elf], text=True)
+    names = {
+        row[2]: int(row[0], 16) for line in symbols.splitlines() if len(row := line.split()) == 3
+    }
+    code = extract(elf, ".poll")
+    if not all(
+        dest <= names[name] < dest + len(code) for name in ("pnsg_window_due", "mount_progress")
+    ):
+        raise ValueError("unexpected CM foreground callback layout")
+    image[dest - BASE : dest - BASE + len(code)] = code
+    # Native owner, preemption, power check and watchdog service all stay
+    # paired to the original CM image. Replace the old every-eighth draw.
+    for pc, target in (
+        (0x11539894, names["pnsg_window_due"]),
+        (0x115394B0, names["mount_progress"]),
+    ):
+        struct.pack_into("<I", image, pc - BASE, branch(pc, target, link=True))
+    struct.pack_into("<I", image, 0x115394B4 - BASE, branch(0x115394B4, 0x11539528))
+    map_poll(image, limits(False)[0] - BASE, cx=False)

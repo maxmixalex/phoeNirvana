@@ -26,6 +26,8 @@ PYTHON = (
     "tools/cx_guest/check_boot_plate.py",
     "tools/cx_guest/check_prefetch.py",
     "tools/resident_pages.py",
+    "tools/resident_fast.py",
+    "tools/check_resident_fast.py",
     "tools/vbf_regions.py",
     "tools/cx_nand_wait.py",
     "tools/cx_guest/check_cx_nand_wait.py",

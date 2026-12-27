@@ -684,6 +684,7 @@ int pn_main(int argc, char **argv) {
         (const volatile uint16_t *)0x900e0014u:0;
 #ifdef PN_UNIFIED
     ui.cx=cx;
+    ui.product=host?host->product:0;
     pn_describe_host(&ui,signature,cx?0:platform_identity);
     if(cx)ui.describe=describe_on_demand;
 #endif

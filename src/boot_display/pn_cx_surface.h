@@ -6,6 +6,8 @@
 #define PN_CX_FRONT_BASE 0x114cc000
 #define PN_CX_FRONT_BYTES (320 * 320 * 2)
 #define PN_CX_FRONT_CODE (PN_CX_FRONT_BASE + PN_CX_FRONT_BYTES)
+/* Disjoint from the two one-shot routines and the coarse table. */
+#define PN_CX_FLIP 0x114ff000
 #define PN_CX_FRONT_TABLE 0x114ffc00
 #ifndef __ASSEMBLER__
 static int pn_cx_cached(unsigned fb) {

@@ -9,7 +9,7 @@ import unicorn as uc
 from check_guest_identity import check_identity
 from check_guest_keypad import check_keypad
 from check_guest_usb import check_usb_host
-from guest_memory import FRONT, POOL_SITE, STAGE_PAGE, SURFACE_CODE
+from guest_memory import FLIP, FRONT, POOL_SITE, RESERVE_SITE, STAGE_PAGE, SURFACE_CODE
 from guest_parity import BASE, FIELDS, LOOPS, SITES, install_shared
 from unicorn import arm_const as arm
 
@@ -329,6 +329,30 @@ def _surface(image: bytes) -> None:
     assert cpu.mem_read(entry, 4) == struct.pack("<I", (STAGE_PAGE - 1024) | 0x11)
     assert cpu.mem_read(lcd + 16, 8) == struct.pack("<II", FRONT, FRONT)
     assert cpu.mem_read(FRONT, len(pixels)) == pixels
+    # Refuse a missing or partly modified pool mapping. Do not move
+    # the fixed pools, stage, or upper guard to get a second scanout.
+    first, end, coarse = 0x12140000, 0x13EF0000, 0x1138A000
+    cpu.mem_write(table + 4 * (end >> 20), struct.pack("<I", coarse | 0x11))
+    for i in range(176, 240):
+        page = (0x13E00000 + ((i & ~15) << 12)) | 0xFFD
+        cpu.mem_write(coarse + 4 * i, struct.pack("<I", page))
+    original = bytes(cpu.mem_read(coarse, 1024))
+    for valid in (False, True):
+        last = coarse + 4 * 239
+        cpu.mem_write(last, original[4 * 239 : 4 * 240] if valid else bytes(4))
+        before = bytes(cpu.mem_read(coarse, 1024))
+        cpu.reg_write(arm.UC_ARM_REG_R6, end)
+        cpu.reg_write(arm.UC_ARM_REG_R7, first)
+        cpu.emu_start(RESERVE_SITE, RESERVE_SITE + 4, count=120000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == RESERVE_SITE + 4
+        limit = end - 320 * 320 * 2 if valid else end
+        assert cpu.reg_read(arm.UC_ARM_REG_R12) == limit - first
+        assert cpu.mem_read(FLIP, 8) == struct.pack("<II", limit if valid else 0, 0)
+        if not valid:
+            assert cpu.mem_read(coarse, 1024) == before
+        else:
+            assert cpu.mem_read(coarse + 190 * 4, 4) == struct.pack("<I", limit | 0xFFA)
+            assert cpu.mem_read(last, 4) == struct.pack("<I", (end - 65536) | 0xFF9)
 
 
 def check(cas: Path, noncas: Path) -> None:
@@ -347,28 +371,22 @@ def check(cas: Path, noncas: Path) -> None:
         assert cm[a - BASE : a - BASE + size] == other[b - BASE : b - BASE + size]
 
 
-def _row(data: bytes, key: int) -> tuple[bytes, int]:
-    from boot_package import ENTRY
-
-    for index in range(2):
-        product, offset, size, split = ENTRY.unpack_from(data, 8 + index * ENTRY.size)
-        if product == key:
-            assert offset >= 64 and offset + size <= len(data)
-            return data[offset : offset + size], split
-    raise ValueError(f"missing runtime for {key:#x}")
-
-
-def unpack(files: Path, path: Path) -> bytes:
+def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
     """Reconstruct the shipped image from the same four streams as the SRAM decoder."""
     from boot_layers import expand
-    from boot_package import OS
+    from boot_package import OS, resolve_runtime
 
     os_file = (files / "os" / path).read_bytes()
-    tag, key, length, *_ = OS.unpack_from(os_file)
+    tag, key, length, *_, identity, _crc = OS.unpack_from(os_file)
     assert tag == b"PNOS0001"
     runtime = files / "runtime"
-    guest, split = _row((runtime / "guest.pnrt.tns").read_bytes(), key)
-    host, _ = _row((runtime / "host.pnrt.tns").read_bytes(), key)
+    host, guest, split = resolve_runtime(
+        (runtime / "host.pnrt.tns").read_bytes(),
+        (runtime / "guest.pnrt.tns").read_bytes(),
+        key,
+        identity,
+        family,
+    )
     assert guest[:4] == b"PNCZ" and 0 < split < len(guest) - 128
     body = bytearray()
     for part in (
@@ -387,8 +405,8 @@ def check_release(files: Path) -> None:
 
     with tempfile.TemporaryDirectory() as work:
         cas, noncas = Path(work) / "cas", Path(work) / "noncas"
-        cas.write_bytes(unpack(files, Path("6.4.0.74-cas.pnos.tns")))
-        noncas.write_bytes(unpack(files, Path("6.4.0.74.pnos.tns")))
+        cas.write_bytes(unpack(files, Path("6.4.0.74-cas.pnos.tns"), family=2))
+        noncas.write_bytes(unpack(files, Path("6.4.0.74.pnos.tns"), family=1))
         check(cas, noncas)
         prefetch(noncas)
         for columns in (False, True):

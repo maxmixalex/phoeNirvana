@@ -133,7 +133,7 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
     return 1;
 }
 static int bd_manifest(struct bd_job* j) {
-    if (!pn_os_probe(j->ui->payload, j->ui->cx, &j->os))
+    if (!pn_os_probe(j->ui->payload, j->ui, &j->os))
         return 0;
     j->source = pn_fopen(j->ui->payload, "rb");
     uint8_t head[16];

@@ -9,7 +9,7 @@ import struct
 from pathlib import Path
 
 import unicorn as uc
-from guest_memory import FRONT, STAGE_PAGE, SURFACE_CODE
+from guest_memory import FLIP, FRONT, STAGE_PAGE, SURFACE_CODE
 from unicorn import arm_const as arm
 
 BASE = 0x10000000
@@ -76,7 +76,15 @@ def check(path: Path, request: int) -> None:
     # The OS display descriptor keeps a CPU pointer and its physical
     # PL111 base. Neither may alias an allocation, even for a 320² app.
     assert word(0x113633D0) == 0xC0000000
-    assert word(0x113633D4) == word(0x113633D8) == FRONT
+    back = word(FLIP)
+    assert back == word(psmem + 32) + word(psmem + 36)
+    assert back + 320 * 320 * 2 == 0x13EF0000
+    assert word(0x113633D4) == word(0x113633D8) in (FRONT, back)
+    spans.append((back, back + 320 * 320 * 2, "LCD pair"))
+    for i in range(176, 240):
+        addr = 0x13E00000 + (i << 12)
+        desc = (addr & ~65535) | 0xFF9 if i >= 192 else addr | (0xFFA if addr >= back else 0xFFE)
+        assert word(0x1138A000 + i * 4) == desc
     spans.extend(((FRONT, SURFACE_CODE, "LCD"), (SURFACE_CODE, STAGE_PAGE, "Handoff")))
     table = STAGE_PAGE - 1024
     for i in range(256):
@@ -115,6 +123,10 @@ def check(path: Path, request: int) -> None:
             cpu.mem_write(address, b"\xa5" * request)
             assert (
                 cpu.mem_read(FRONT, STAGE_PAGE - FRONT) == memory[FRONT - BASE : STAGE_PAGE - BASE]
+            )
+            assert (
+                cpu.mem_read(back, 320 * 320 * 2)
+                == memory[back - BASE : back - BASE + 320 * 320 * 2]
             )
             call(0x104200C8, address)
         assert measure() == before
