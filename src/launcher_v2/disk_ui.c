@@ -495,8 +495,11 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
 struct layout {
     unsigned rows, top, line, start, shown;
 };
-static struct layout list_layout(unsigned count, unsigned mode, unsigned cursor) {
-    int compact = mode == PN_MENU_BOOT || mode == PN_MENU_SYSTEMS;
+static struct layout list_layout(unsigned count, unsigned mode, unsigned cursor,
+                                 const char* detail) {
+    /* Lists without a prompt start on the same row as the boot records. */
+    int compact =
+        mode == PN_MENU_BOOT || mode == PN_MENU_SYSTEMS || (mode == PN_MENU_LIST && !*detail);
     unsigned rows = compact ? 7 : count > 6 ? 8 : 6;
     unsigned top = !compact && count <= 6 ? 94u : 76u;
     unsigned line = rows == 8 ? 13 : 15;
@@ -555,13 +558,14 @@ static void boot_caption(Screen* s, unsigned delay) {
         center(s, "[Up] [Down] Move     [Tab] Next", 201, WHITE, CELL);
 }
 static void list_box(Screen* s, const char* title, const char* detail, const char* const* items,
-                     unsigned count, unsigned focus, unsigned mode, unsigned delay) {
+                     unsigned count, unsigned focus, unsigned mode, unsigned delay,
+                     const struct layout* l) {
     window_box(s, title);
-    struct layout l = list_layout(count, mode, focus);
-    if (mode == PN_MENU_LIST && count <= 6)
+    if (mode == PN_MENU_LIST && count <= 6 && *detail)
         center(s, detail, 78, INK, CELL);
-    for (unsigned i = 0; i < l.shown; i++)
-        list_row(s, items, l.start + i, l.top + i * l.line, l.line, l.start + i == focus, mode);
+    for (unsigned i = 0; i < l->shown; i++)
+        list_row(s, items, l->start + i, l->top + i * l->line, l->line, l->start + i == focus,
+                 mode);
     if (mode == PN_MENU_SYSTEMS) {
         if (!count)
             center(s, detail, 122, INK, CELL);
@@ -749,6 +753,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
     struct surface surf;
     begin(a, &surf);
     Screen* s = &surf.screen;
+    struct layout l = list_layout(count, ui->mode, cursor, detail);
     if (busy) {
         dialog_frame(s);
         center(s, title, 82, INK, BOLD);
@@ -765,11 +770,10 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         center(s, items[0], 138, WHITE, CELL);
         center(s, "[Enter] Select    [Esc] Back", 216, GOLD, CELL);
     } else
-        list_box(s, title, detail, items, count, cursor, ui->mode, seconds);
+        list_box(s, title, detail, items, count, cursor, ui->mode, seconds, &l);
     finish(a, &surf);
     if (busy)
         return 0;
-    struct layout l = list_layout(count, ui->mode, cursor);
     struct pn_arrows pad;
     unsigned prev = ops->ticks(a->owner), elapsed = 0;
     pn_arrows_init(&pad, prev);

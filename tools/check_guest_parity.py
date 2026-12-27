@@ -9,6 +9,7 @@ import unicorn as uc
 from check_guest_identity import check_identity
 from check_guest_keypad import check_keypad
 from check_guest_usb import check_usb_host
+from guest_memory import FRONT, POOL_SITE, STAGE_PAGE, SURFACE_CODE
 from guest_parity import BASE, FIELDS, LOOPS, SITES, install_shared
 from unicorn import arm_const as arm
 
@@ -295,6 +296,41 @@ def _run(image: bytes, cx: bool) -> None:
     check_usb_host(cpu, cx)
 
 
+def _surface(image: bytes) -> None:
+    # Execute the stage 11 handoff with the ARM926 page-table base and
+    # decoder surface. Unicorn silently accepts some later CP15 encodings.
+    # The first 4 KiB of this slot are ARM code and its literal pool.
+    # DDI0198D tables 2-18/19. Check only the cache and TLB writes used
+    # by this routine, ignoring the condition code and source register.
+    start = SURFACE_CODE - BASE
+    for i in range(start, start + 4096, 4):
+        op = struct.unpack_from("<I", image, i)[0] & 0x0FFF0FFF
+        if op & 0x0F100F10 == 0x0E000F10:
+            assert op in (0x0E070F3E, 0x0E070F3A, 0x0E070F9A, 0x0E080F17), (
+                f"unexpected CP15 write at {BASE + i:#x}"
+            )
+
+    lcd, decoder = 0xC0000000, 0x12810000
+    cpu = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
+    cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
+    cpu.mem_map(BASE, 0x4000000)
+    cpu.mem_write(BASE, image)
+    cpu.reg_write(arm.UC_ARM_REG_SP, 0x11FFF000)
+    cpu.mem_map(lcd, 4096)
+    cpu.mem_write(lcd + 16, struct.pack("<II", decoder, decoder))
+    pixels = bytes(range(256)) * (320 * 240 * 2 // 256)
+    cpu.mem_write(decoder, pixels)
+    table = int(cpu.cpr_read(15, 0, 2, 0, 0, 0, False))
+    cpu.mem_map(table, 16384)
+    entry = table + 4 * (FRONT >> 20)
+    cpu.mem_write(entry, struct.pack("<I", 0x11400C1E))
+    cpu.emu_start(POOL_SITE, POOL_SITE + 4, count=100000)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == POOL_SITE + 4
+    assert cpu.mem_read(entry, 4) == struct.pack("<I", (STAGE_PAGE - 1024) | 0x11)
+    assert cpu.mem_read(lcd + 16, 8) == struct.pack("<II", FRONT, FRONT)
+    assert cpu.mem_read(FRONT, len(pixels)) == pixels
+
+
 def check(cas: Path, noncas: Path) -> None:
     cm = cas.read_bytes()
     other = noncas.read_bytes()
@@ -305,6 +341,7 @@ def check(cas: Path, noncas: Path) -> None:
             assert image == edited, "expanded runtime is missing shared edits"
             check_identity(image, bool(cx), Path(work))
             _run(image, bool(cx))
+    _surface(other)
     check_keypad(cm, other)
     for _, a, b, size, _crc in LOOPS:
         assert cm[a - BASE : a - BASE + size] == other[b - BASE : b - BASE + size]

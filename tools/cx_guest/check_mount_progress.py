@@ -10,6 +10,7 @@ import unicorn as un
 from boot_layers import apply
 from unicorn import arm_const as arm
 
+from cx_guest.check_prefetch import stage_tags
 from cx_guest.diagnostics import install
 from cx_guest.mount_progress import COUNTS, MOUNT
 from cx_guest.splash import lookup
@@ -117,8 +118,7 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
             0x00400001,
             1,
             1,
-            0x1D064074,
-            0x43580031,
+            *stage_tags(),
             stage,
             *([0] * 7),
         )

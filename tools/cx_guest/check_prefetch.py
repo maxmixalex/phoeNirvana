@@ -24,12 +24,15 @@ FAULT_PC = 0xE59FF018
 FRAME = 0x11EF0000
 
 
-def verify(image: Path, w43: bool = False) -> None:
+def stage_tags() -> tuple[int, int]:
+    """Use the same journal tags as the linked guest and launcher reader."""
     tags = (ROOT / "src/cx64_boot/pn_cx_stage.h").read_text()
-    build = [int(t, 16) for t in re.findall(r"PN_STAGE_BUILD_TAG[01]\s+(0x\w+)", tags)]
-    if w43:
-        build = [0x1D064074, 0x4358002B]
-    assert len(build) == 2
+    words = dict(re.findall(r"PN_STAGE_BUILD_TAG([01])\s+(0x\w+)", tags))
+    return int(words["0"], 16), int(words["1"], 16)
+
+
+def verify(image: Path, w43: bool = False) -> None:
+    build = (0x1D064074, 0x4358002B) if w43 else stage_tags()
     guest = image.read_bytes()
     assert struct.unpack_from("<I", guest, 0)[0] == FAULT_PC
     cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)

@@ -5,6 +5,7 @@
  */
 #include "pn_cx_surface.h"
 .syntax unified
+.cpu arm926ej-s
 .arm
 .text
 .global pn_cx_surface
@@ -54,13 +55,17 @@ pn_cx_surface:
     add r3,r3,#32
     cmp r3,r2
     blo 3b
+    mov r3,#0
     mcr p15,0,r3,c7,c10,4
     orr r4,r4,#0x11
     str r4,[r1]
+    bic r1,r1,#31
     mcr p15,0,r1,c7,c10,1
-    mcr p15,0,r1,c7,c10,4
-    mcr p15,0,r1,c8,c7,0
-    mcr p15,0,r1,c7,c5,4
+    mcr p15,0,r3,c7,c10,4
+    mcr p15,0,r3,c8,c7,0
+    /* ARM926EJ-S TRM 7.1: a taken branch refills the prefetch queue.
+     * The later c7/c5/4 instruction traps on first-generation CX. */
+    b 5f
 
 5:  mov r1,#0xc0000000
     ldr r2,[r1,#16]
@@ -77,10 +82,10 @@ pn_cx_surface:
     mcr p15,0,r5,c7,c10,1
     subs r4,r4,#1
     bne 6b
-    mcr p15,0,r0,c7,c10,4
+    mcr p15,0,r4,c7,c10,4   /* r4 reached zero */
     str r0,[r1,#16]
     str r0,[r1,#20]
-    mcr p15,0,r0,c7,c10,4
+    mcr p15,0,r4,c7,c10,4
 7:  msr cpsr_cxsf,r9
     pop {r0-r9,lr}
     /* Continue the pool initializer with LogPart's base in r10. */

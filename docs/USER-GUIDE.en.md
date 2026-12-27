@@ -1,6 +1,6 @@
 # phoeNirvana on CM and CX
 
-**Updating from W43–W48?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
+**Updating from W43–W49?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
 
 **Updating from W39 through W42?** Use the full package. Replace the launcher and both files under `runtime/`. Keep your existing `boot/` and `os/` folders.
 
@@ -42,13 +42,13 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## Trying W49 on CX
+## Trying W50 on the original CX
 
-1. In mViewerCX, open a folder with at least two entries. Move the highlight with [2], [8] and the up and down keys on the touchpad.
-2. Open GBC4nspire. The Ndless compatibility notice is normal. Check for vertical stripes, then press [Esc] and check the document list.
-3. Save your work and unplug USB. Press and release [Ctrl]+[On]. The screen should stay off for 10 seconds until you tap [On] to return.
+1. W49 can crash at stage 11. Replace both files and start your usual record. Keep the disk.
+2. Save your work and unplug USB. Press and release [Ctrl]+[On]. Wait 15 seconds. The screen should stay off until you tap [On]. Try this twice.
+3. If you use guest Ndless, try the up and down keys and [2] and [8] in the mViewerCX file list. In GBC4nspire, check for vertical stripes. The compatibility notice is normal.
 
-To go back to W48, restore its launcher and guest runtime together from the original OS. Keep the disk.
+To roll back, restore the W48 launcher and guest runtime together from the original OS. Keep the disk.
 
 **If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 

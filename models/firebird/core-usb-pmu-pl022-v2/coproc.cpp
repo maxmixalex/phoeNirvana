@@ -91,6 +91,12 @@ void do_cp15_mcr(uint32_t insn)
     uint32_t value = reg(insn >> 12 & 15);
     pn_audit_cp15(insn, value);
     switch (insn & 0xEF00EF) {
+        case 0x070085: /* MCR p15, 0, Rd, c7, c5, 4 (later cores' ISB) */
+            // The ARM926 flushes the prefetch queue on a taken branch.
+            // This encoding enters UND on physical CX. A warning followed
+            // by a no-op let a broken stage 11 handoff reach the desktop.
+            undefined_instruction();
+            return;
         case 0x010000: { /* MCR p15, 0, <Rd>, c1, c0, 0: Control Register */
             uint32_t change = value ^ arm.control;
             if ((value & 0xFFFF8CF0) != 0x00050070)
