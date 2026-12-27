@@ -37,20 +37,22 @@ static int valid_base(uint32_t p) {
     return !(p & 7u) && p >= 0x10000000u && p <= 0x14000000u - BYTES;
 }
 
+uint32_t pncx_stride(const volatile uint32_t* lcd) {
+    return pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
+}
+
 static int live(const struct pncx_scanout* s) {
     if (!s || !s->lcd || !mapped(s->pixels) || !valid_base(s->base) || !s->stride)
         return 0;
     volatile uint32_t* r = s->lcd;
     /* VCOMP interrupt timing does not affect physical pixel storage. */
-    return r[4] == s->base && (r[6] & ~0x3000u) == s->control &&
-           pn_lcd_stride(r[0], r[1], r[2]) == s->stride;
+    return r[4] == s->base && (r[6] & ~0x3000u) == s->control && pncx_stride(r) == s->stride;
 }
 
 static int bind_current(struct pncx_scanout* s, volatile uint32_t* r, volatile uint16_t* alias) {
     if (!s || !r || ((uintptr_t)r & 3u) || !mapped(alias))
         return 0;
-    struct pncx_scanout frame = {r, alias, r[4], r[6] & ~0x3000u, pn_lcd_stride(r[0], r[1], r[2]),
-                                 0, 0};
+    struct pncx_scanout frame = {r, alias, r[4], r[6] & ~0x3000u, pncx_stride(r), 0, 0};
     if ((frame.control & 0xebfu) != 0x82du || !live(&frame))
         return 0;
     *s = frame;

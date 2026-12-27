@@ -2,6 +2,7 @@
  * Require an active guest display. Do not change LCD ownership, stride
  * or timing.
  */
+#include "pn_cx_surface.h"
 #include "pn_boot_animation.h"
 #include "pn_boot_logo.h"
 #include "pn_legacy_lcd_context.h"
@@ -21,18 +22,23 @@ static void clean(uintptr_t start, unsigned bytes) {
 }
 
 static void publish(uint32_t fb, uint32_t stride, unsigned first, unsigned end) {
-    if (pnba_columns(stride)) {
-        unsigned x = first == PNBA_BAR_Y && end == PNBA_BAR_Y + PNBA_BAR_HEIGHT ? PNBA_BAR_X : 0;
-        unsigned limit = x ? PNBA_BAR_X + PNBA_BAR_WIDTH : PNBA_WIDTH;
-        for (; x < limit; x++)
-            clean(fb + 2 * (stride * x + first), 2 * (end - first));
-    } else
-        clean(fb + 2 * stride * first, 2 * stride * (end - first));
+    if (pn_cx_cached(fb)) {
+        if (pnba_columns(stride)) {
+            unsigned x =
+                first == PNBA_BAR_Y && end == PNBA_BAR_Y + PNBA_BAR_HEIGHT ? PNBA_BAR_X : 0;
+            unsigned limit = x ? PNBA_BAR_X + PNBA_BAR_WIDTH : PNBA_WIDTH;
+            for (; x < limit; x++)
+                clean(fb + 2 * (stride * x + first), 2 * (end - first));
+        } else
+            clean(fb + 2 * stride * first, 2 * stride * (end - first));
+    }
     __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
 }
 
-static int active(uint32_t fb, uint32_t ctl, uint32_t stride) {
-    return (ctl & 0xebfu) == 0x82du && stride && !(fb & 3u) && fb >= 0x11700000u &&
+static __attribute__((target("thumb"), noinline)) int active(uint32_t fb, uint32_t ctl,
+                                                             uint32_t stride) {
+    return (ctl & 0xebfu) == 0x82du && stride && !(fb & 3u) &&
+           (fb == PN_CX_FRONT_BASE || fb >= 0x11700000u) &&
            fb <= 0x14000000u - PNBA_WIDTH * PNBA_HEIGHT * 2u;
 }
 

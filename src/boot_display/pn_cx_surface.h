@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef PN_CX_SURFACE_H
+#define PN_CX_SURFACE_H
+/* CX 6.4 non-CAS. The linker gap ends exactly at the Ndless stage.
+ * A legacy rotated screen can be square while the panel changes mode. */
+#define PN_CX_FRONT_BASE 0x114cc000
+#define PN_CX_FRONT_BYTES (320 * 320 * 2)
+#define PN_CX_FRONT_CODE (PN_CX_FRONT_BASE + PN_CX_FRONT_BYTES)
+#define PN_CX_FRONT_TABLE 0x114ffc00
+#ifndef __ASSEMBLER__
+static int pn_cx_cached(unsigned fb) {
+    /* Keep the original publication path for other display owners and
+     * for an unexpected L1 layout where the split was not installed. */
+    if (fb != PN_CX_FRONT_BASE)
+        return 1;
+    const volatile unsigned* table = (const volatile unsigned*)PN_CX_FRONT_TABLE;
+    return table[(PN_CX_FRONT_BASE >> 12) & 255] != (PN_CX_FRONT_BASE | 0xff2);
+}
+#endif
+#endif

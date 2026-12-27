@@ -9,6 +9,7 @@ import struct
 from pathlib import Path
 
 import unicorn as uc
+from guest_memory import FRONT, STAGE_PAGE, SURFACE_CODE
 from unicorn import arm_const as arm
 
 BASE = 0x10000000
@@ -72,6 +73,19 @@ def check(path: Path, request: int) -> None:
         start, size = word(addr + 32), word(addr + 36)
         name = memory[addr - BASE + 24 : addr - BASE + 32].rstrip(b"\0").decode()
         spans.append((start, start + size, name))
+    # The OS display descriptor keeps a CPU pointer and its physical
+    # PL111 base. Neither may alias an allocation, even for a 320² app.
+    assert word(0x113633D0) == 0xC0000000
+    assert word(0x113633D4) == word(0x113633D8) == FRONT
+    spans.extend(((FRONT, SURFACE_CODE, "LCD"), (SURFACE_CODE, STAGE_PAGE, "Handoff")))
+    table = STAGE_PAGE - 1024
+    for i in range(256):
+        addr = (FRONT & ~0xFFFFF) + (i << 12)
+        if i < 192:
+            desc = (addr & ~65535) | 0xFFD
+        else:
+            desc = addr | (0xFF2 if FRONT <= addr < SURFACE_CODE else 0xFFE)
+        assert word(table + 4 * i) == desc
     prev = word(0x10429E34)
     print(f"{BASE:08x}..{prev:08x} {'Guest':10} {prev - BASE:9d}")
     for start, end, name in sorted(spans):
@@ -96,8 +110,12 @@ def check(path: Path, request: int) -> None:
                 < address + request
                 <= word(psmem + 32) + word(psmem + 36)
             )
-            cpu.mem_write(address, b"BEGIN")
-            cpu.mem_write(address + request - 3, b"END")
+            # Touch the whole block. Testing only its ends missed the old
+            # decoder image buried several MiB into the free heap.
+            cpu.mem_write(address, b"\xa5" * request)
+            assert (
+                cpu.mem_read(FRONT, STAGE_PAGE - FRONT) == memory[FRONT - BASE : STAGE_PAGE - BASE]
+            )
             call(0x104200C8, address)
         assert measure() == before
 

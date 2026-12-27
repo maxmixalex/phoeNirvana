@@ -81,8 +81,8 @@ def verify(image: bytes, columns: bool) -> None:
     put(TIMER, 65535)
     put(0x116E8A80, 0x52424E50, 5)
     put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
-    # Only the paired resource on column hardware receives a mirror and
-    # the packed guest SPI ABI. A different resource must stay untouched.
+    # The live panel supplies a DMA-visible frame. Only the paired resource
+    # on column hardware may receive the first-generation send callback.
     put(0x11500D04, 0x1A000006)
     put(0x1151B018, 0x10010838)
     put(0x1151B0E0, 0x1000)
@@ -91,8 +91,56 @@ def verify(image: bytes, columns: bool) -> None:
     put(0x1151B0E0, 0)
     run(word(NDLESS_PROBE))
     assert cpu.reg_read(arm.UC_ARM_REG_R0) == 1
-    assert word(0x11500D04) == (0xEA000006 if columns else 0x1A000006)
-    assert word(0x1151B0E0) == (TASK + 8 if columns else 0)
+    assert word(0x11500D04) == 0x1A000006
+    assert word(0x1151B0E0) == (LCD + 16 if columns else 0)
+    send = word(0x1151B018)
+    if columns:
+        assert DISPLAY <= send < DISPLAY + 0x1B00
+        assert word(word(0x1151B0E0)) == FRONT
+        selector, ssp, gate, bus = 0x90000094, 0x90040000, 0x900A0004, 0x900B0018
+        for address in (selector, ssp, gate, bus):
+            cpu.mem_map(address & ~4095, 4096)
+        put(selector, 0xA3)
+        put(gate, 0x824)
+        put(bus, 0x101)
+        put(ssp, 0xCF, 0, 0, 3, 40)
+        # Repeat after a short program made only ten LCD accesses.
+        put(0x11500E70, 0xE3A0300C)
+        put(0x11500E98, 0x1151F25C)
+        put(0x1151F25C, 2)
+        put(tile, 0xF091)
+        writes: list[tuple[int, int]] = []
+
+        def trace(
+            _cpu: un.Uc, _kind: int, address: int, _width: int, value: int, _data: object
+        ) -> None:
+            writes.append((address, value))
+
+        hook = cpu.hook_add(un.UC_HOOK_MEM_WRITE, trace, begin=selector, end=bus)
+        run(send, 0xB0, tile, 2)
+        assert word(0x1151F25C) == 12
+        assert writes == [
+            (bus, 0x100),
+            (gate, 0x24),
+            (selector, 0x23),
+            (ssp, 0xC8),
+            (ssp + 8, 0xB0),
+            (ssp + 8, 0x191),
+            (ssp + 8, 0x1F0),
+            (ssp + 4, 2),
+            (ssp + 4, 0),
+            (ssp, 0xCF),
+            (selector, 0xA3),
+            (gate, 0x824),
+            (bus, 0x101),
+        ]
+        put(bus, 0x100)
+        writes.clear()
+        run(send, 0x36, tile, 1)
+        assert not writes
+        cpu.hook_del(hook)
+    else:
+        assert send == 0x10010838
     put(STAGE, 0, 0)
     run(TICK)
     assert word(STAGE) == 14 and word(STAGE + 4) == FRONT

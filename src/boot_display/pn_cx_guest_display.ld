@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 ENTRY(pn_cx_lcd_probe)
 SECTIONS {
-    .probe 0x1153d000 : { KEEP(*(.cx.probe)) }
+    .probe 0x1153d000 : { KEEP(*(.cx.probe)) *(.text.cx_wait_ticks) *(.text.pn_cx_cached) }
     .control 0x1153d100 : { KEEP(*(.cx.control)) }
     .bind 0x1153d230 : { KEEP(*(.cx.bind)) }
     .present 0x1153d300 : { KEEP(*(.cx.present)) }

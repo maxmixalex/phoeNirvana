@@ -4,6 +4,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+from cx_guest.board_io import CLOSE, OPEN
 from cx_guest.boot import BASE, BUILD, ROOT, branch
 from cx_guest.splash import BASE as SPLASH
 from cx_guest.splash import build_splash, lookup
@@ -65,6 +66,8 @@ def compile_display(out: Path, *, plate: bool) -> Path:
                 [
                     "-DPN_CX_BOOT_PLATE",
                     "-Wl,--undefined=pn_cx_ldf",
+                    f"-Wl,--defsym=pn_ssp_open={OPEN:#x}",
+                    f"-Wl,--defsym=pn_ssp_close={CLOSE:#x}",
                     f"-Wl,--defsym=pnna_tick={SPLASH + 4:#x}",
                 ]
                 if plate

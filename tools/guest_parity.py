@@ -122,13 +122,15 @@ def install_shared(image: bytearray, cx: bool, out: Path) -> None:
 
     from guest_about import install_about
     from guest_io import install_io
+    from guest_keypad import install_keypad
     from guest_memory import install_memory
 
     patch_kpc_touch(replace)
     patch_notification(replace, cx)
     patch_usb_host(replace, cx)
     install_io(image, cx, out)
-    install_memory(image, cx)
+    install_keypad(image, cx)
+    install_memory(image, cx, out)
     _loops(image, cx, out)
     _cleanup(image, cx)
     _usb(image, cx)

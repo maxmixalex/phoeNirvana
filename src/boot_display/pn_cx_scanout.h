@@ -22,6 +22,9 @@ struct pncx_rect {
     unsigned x, y, width, height;
 };
 
+/* Read the live geometry in one place, including the W panel clock count. */
+uint32_t pncx_stride(const volatile uint32_t* lcd);
+
 /* Copy only this rectangle of an RGB565 320 x 240 surface, or publish
  * in place for matching source and scanout layout. Set cached only on
  * cacheable ARM mappings. The caller owns both complete surfaces. */
