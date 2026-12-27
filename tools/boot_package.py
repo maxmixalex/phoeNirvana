@@ -414,7 +414,7 @@ def prepare(
                     inputs / "relocations",
                     stem,
                     debug_allow_cas=debug_allow_cas,
-                    welcome=cx_welcome(out, stem),
+                    welcome=cx_welcome(out, stem, symbols),
                     symbols=symbols,
                 )
             extra = data[128 + n : 128 + n + inverse] if family == 1 else b""

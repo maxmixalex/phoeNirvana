@@ -109,12 +109,8 @@ def derive(
     if welcome is not None:
         if len(welcome) != 0x5000:
             raise ValueError("unexpected Welcome size")
-        if any(
-            _word(template, BASE + offset) != _WORD.unpack_from(welcome, offset - 0x16FB000)[0]
-            for offset in operations["pointers"]
-            if offset >= 0x16FB000
-        ):
-            raise ValueError("CX Welcome service layout changed")
+        if any(off >= 0x16FB000 for off in operations["pointers"]):
+            raise ValueError("prelinked Welcome must not receive literal rewrites")
         template = template[:0x16FB000] + welcome
     imports = {int(pc): int(symbol) for pc, symbol in operations["imports"].items()}
     cas = stem.endswith("-cas")

@@ -154,6 +154,15 @@ def settings_page(phase: int, revision: str, sectors: int, model: list[str]) -> 
     return bytes(page).ljust(4096, b"\0"), size
 
 
+def welcome_imports(symbols: dict[int, int] | None) -> str:
+    """Resolve calls before ARM optimization can synthesize pointer constants."""
+    if symbols is None:
+        return ""
+    return "#define PNW_LINKED 1\n" + "".join(
+        f"#define PNW_EXPORT_{key:#x} {address:#x}u\n" for key, address in sorted(symbols.items())
+    )
+
+
 def catalog(
     raw: str,
     *,
