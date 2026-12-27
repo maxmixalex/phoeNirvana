@@ -10,7 +10,7 @@ from boot_layers import apply
 from unicorn import arm_const as arm
 
 from cx_guest.boot import BASE
-from cx_guest.display import DISPLAY, LDF_COPY, install_display
+from cx_guest.display import DISPLAY, LDF_COPY, NDLESS_PROBE, install_display
 
 LCD, TIMER = 0xC0000000, 0x900D0024
 STAGE, TICK, TASK = 0x116CA3C8, 0x116C9000, 0x11362B44
@@ -81,6 +81,18 @@ def verify(image: bytes, columns: bool) -> None:
     put(TIMER, 65535)
     put(0x116E8A80, 0x52424E50, 5)
     put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
+    # Only the paired resource on column hardware receives a mirror and
+    # the packed guest SPI ABI. A different resource must stay untouched.
+    put(0x11500D04, 0x1A000006)
+    put(0x1151B018, 0x10010838)
+    put(0x1151B0E0, 0x1000)
+    run(word(NDLESS_PROBE))
+    assert word(0x11500D04) == 0x1A000006 and word(0x1151B0E0) == 0x1000
+    put(0x1151B0E0, 0)
+    run(word(NDLESS_PROBE))
+    assert cpu.reg_read(arm.UC_ARM_REG_R0) == 1
+    assert word(0x11500D04) == (0xEA000006 if columns else 0x1A000006)
+    assert word(0x1151B0E0) == (TASK + 8 if columns else 0)
     put(STAGE, 0, 0)
     run(TICK)
     assert word(STAGE) == 14 and word(STAGE + 4) == FRONT
@@ -108,8 +120,8 @@ def verify(image: bytes, columns: bool) -> None:
     assert word(LCD + 0xC10) == park and word(cursor) == logical
     transfer()
     assert frame() == plate and word(LCD + 0xC10) == park
+    # The bar must advance even during a gap in filesystem callbacks.
     put(TIMER, 60000)
-    run(TICK)
     transfer()
     animated = frame()
     assert (

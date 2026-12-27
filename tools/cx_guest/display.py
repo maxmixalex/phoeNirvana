@@ -20,6 +20,7 @@ PROBES = (0x10BF0170, 0x10BEFD68, 0x10BEFFB8, LDF + 8)
 CONTROL = 0x10BF01D8
 CURSOR = 0x10BF0020
 VCOMP_TRANSFER = 0x10006BD4
+NDLESS_PROBE = 0x116DBD98
 
 
 def display(work: Path, out: Path) -> list[str]:
@@ -60,7 +61,15 @@ def compile_display(out: Path, *, plate: bool) -> Path:
     subprocess.run(
         [
             *BUILD,
-            *(["-DPN_CX_BOOT_PLATE", "-Wl,--undefined=pn_cx_ldf"] if plate else []),
+            *(
+                [
+                    "-DPN_CX_BOOT_PLATE",
+                    "-Wl,--undefined=pn_cx_ldf",
+                    f"-Wl,--defsym=pnna_tick={SPLASH + 4:#x}",
+                ]
+                if plate
+                else []
+            ),
             "-ffunction-sections",
             "-fdata-sections",
             "-Ilegacy/CM24/source/boot/include",
@@ -83,6 +92,8 @@ def install_display(image: bytearray, out: Path, font: Path) -> None:
     """Build the display and animation with the same glyphs as the boot manager."""
     for address, expected in (
         (SPLASH, 0xE92D47F0),
+        (NDLESS_PROBE, DISPLAY),
+        (0x116DBC94, 0xE12FFF33),
         (SPLASH + 0x26C, 0x116E8A80),
         (LDF_COPY - 8, 0xE5941004),
         (LDF_COPY - 4, 0xE3A02B96),
@@ -98,6 +109,8 @@ def install_display(image: bytearray, out: Path, font: Path) -> None:
     splash = build_splash(out, font, 0x116E8A80).read_bytes()
     image[SPLASH - BASE : 0x116CA400 - BASE] = splash.ljust(0x1400, b"\0")
     binary = compile_display(out, plate=True)
-    handler = lookup(binary.with_suffix(".elf"))["pn_cx_ldf"]
+    symbols = lookup(binary.with_suffix(".elf"))
+    handler = symbols["pn_cx_ldf"]
+    struct.pack_into("<I", image, NDLESS_PROBE - BASE, symbols["pn_cx_lcd_bind"])
     image[DISPLAY - BASE : LIMIT - BASE] = binary.read_bytes().ljust(LIMIT - DISPLAY, b"\0")
     struct.pack_into("<I", image, LDF_COPY - BASE, branch(LDF_COPY, handler, True))

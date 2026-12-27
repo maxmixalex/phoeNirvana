@@ -4,6 +4,7 @@
  * guest display supervisor owns the RGB565 row buffer and VCOMP sequence.
  */
 #include "../cx_power/cx_wait_ticks.h"
+#include "../native_app/pn_ndless_resource.h"
 #include "pn_boot_animation.h"
 #include "pn_cx_scanout.h"
 #include "pn_legacy_lcd_context.h"
@@ -155,6 +156,31 @@ void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
 #define FRAME (*(volatile uint32_t*)0x116ca3ccu)
 #define DISPLAY ((const volatile uint32_t*)0x11362b44u)
 #define FRAME_BYTES (WIDTH * HEIGHT * 2u)
+extern void pnna_tick(void);
+
+/* The paired r2023 loader normally infers scan direction from an OS
+ * mirror pointer. 6.4 leaves that slot empty on CX II. Populate it from
+ * the actual display supervisor on column panels, before any autostart.
+ * Both nl_lcd_blit and older applications then use Ndless's existing
+ * rotation support. Only its SPI send call needs the guest's packed ABI,
+ * independent of the physical ASIC. cx_activate publishes the staged RAM
+ * copy to I/D caches. No changes to the stored resource or applications. */
+ENTRY("bind") int pn_cx_lcd_bind(void) {
+    if (!pn_cx_lcd_probe())
+        return 0;
+    if (pn_lcd_stride(LCD[0], LCD[1], LCD[2]) == HEIGHT) {
+        /* r2023 spi_send branch and OS table entries for 6.4 non-CAS. */
+        volatile uint32_t* branch = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0xa6cu);
+        volatile uint32_t* send = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ad80u);
+        volatile uint32_t* mirror = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ae48u);
+        if (*branch != 0x1a000006u || *mirror || *send != 0x10010838u || !DISPLAY[2] ||
+            DISPLAY[4] != FRAME_BYTES)
+            return 0;
+        *mirror = (uintptr_t)&DISPLAY[2];
+        *branch = 0xea000006u; /* BNE -> B, same target */
+    }
+    return 1;
+}
 
 static int boot_pair(uint32_t front, const void* back) {
     uint32_t src = (uint32_t)(uintptr_t)back;
@@ -194,6 +220,9 @@ static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, c
     if (arg == (const void*)(DISPLAY + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
         if (STAGE >= PNBA_STAGE_DOCUMENTS && (LCD[0xc00 / 4] & 1u))
             pnba_park_clock(cursor, out->stride, &parked);
+        /* A blank transfer keeps the plate alive even when no filesystem
+         * calls are made. Skip the retained-event observer at entry. */
+        pnna_tick();
         return 1;
     }
     if (STAGE && arg == (const void*)(DISPLAY + 1)) {

@@ -220,12 +220,18 @@ def main():
     binding = bindings(a.runtime,a.inner_module)
     if a.capacity_parameter:
         check(binding['macros']['PNOUT_SECTORS']==8192,'capacity family requires the16MiB template')
-    source_paths = [ROOT/'src/lifecycle'/n for n in ('cm24_outer_return.c','cm24_outer_return.h','cm24_outer_return.ld',
+    source_paths = [ROOT/'src/lifecycle'/n for n in ('cm24_outer_return.c','cm24_outer_return.h','cm24_outer_return.ld','guest_outer_return.inc',
         'cm24_inner_return.h','cm24_log_pause.h','cm24_fs_sync.h')]
     source_paths += [ROOT/'src/save_service/cm24_namespace.h',Path(__file__)]
     if len(binding['prefixes'])==3:source_paths.append(ROOT/'tools/si34_nest_layout.py')
     if a.capacity_parameter:source_paths.append(ROOT/'src/lifecycle/cm24_outer_config.c')
     sources = []
+    headers = out/'save_service'
+    headers.mkdir()
+    for name in ('pn_guest_64.h','pn_guest_lifecycle64.h'):
+        target=headers/name
+        shutil.copyfile(ROOT/'src/save_service'/name,target)
+        sources.append(pin(target))
     for source in source_paths:
         target=saved/source.name;shutil.copyfile(source,target);sources.append(pin(target))
     header = saved/'outer_bindings.h'

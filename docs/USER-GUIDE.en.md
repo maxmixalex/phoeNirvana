@@ -1,6 +1,6 @@
 # phoeNirvana on CM and CX
 
-**Updating from W43–W46?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
+**Updating from W43–W47?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
 
 **Updating from W39 through W42?** Use the full package. Replace the launcher and both files under `runtime/`. Keep your existing `boot/` and `os/` folders.
 
@@ -42,11 +42,11 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## Trying W47 on CX
+## Trying W48 on CX
 
-1. Boot the existing record with guest Ndless left in place. The clock should stay below the caption during step 16.
-2. Connect USB at Home. WebTILP should still say CX II Handheld in the heading. Look for TI-Nspire CX in parentheses, in Product Name and in [5] → [4] → About.
-3. Finish transfers, save your work and unplug USB. Press [Ctrl] + [On], release both keys, wait five seconds and press [On] alone. Repeat twice. The previous screen should respond to input every time. Use [5] → [9] to return to the original OS.
+1. Keep guest Ndless in the existing record. Watch for pauses in the progress bar. At Home, compare the Product ID under [5] → [4] → About with the original OS. Keep the full ID private.
+2. Open mViewer or GBC4nspire. Look for vertical stripes and press [Esc] to return to Home. If the screen is unreadable, exit without saving. Use [5] → [9] to return to the original OS.
+3. To go back to W47, restore the previous launcher and guest runtime together from the original OS. Keep the disk.
 
 **If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 

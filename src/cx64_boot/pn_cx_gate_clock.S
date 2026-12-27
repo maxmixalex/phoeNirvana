@@ -47,8 +47,8 @@ pn_cx_clock_enable:
 .global pn_cx_on_level
 .type pn_cx_on_level,%function
 pn_cx_on_level:
-    ldr r0,=0x900b0028
-    ldr r0,[r0]
+    ldr r0,=0x900b0000
+    ldr r0,[r0,#0x28]
     mov r0,r0,lsr #4
     and r0,r0,#1
     bx lr

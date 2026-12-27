@@ -123,6 +123,9 @@ def build(runtime,inner,compiler,out,restart=False):
     for name in ('pn_guest_64.h', 'pn_guest_lifecycle64.h'):
         shutil.copyfile(ROOT/'src/save_service'/name, headers/name)
         sources.append(pin(headers/name))
+    common=saved.parent/'guest_outer_return.inc'
+    shutil.copyfile(ROOT/'src/lifecycle/guest_outer_return.inc',common)
+    sources.append(pin(common))
     names=('cx64_outer_return.c','cx64_outer_return.h','cx64_outer_return.ld','cx64_inner_return.h','cx64_namespace.h','cx64_log_pause.h','cx64_fs_sync.h')
     for name in names:
         target=saved/name;shutil.copyfile(ROOT/'src/lifecycle/cx64'/name,target);sources.append(pin(target))

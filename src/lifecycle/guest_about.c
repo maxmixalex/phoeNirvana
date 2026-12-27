@@ -89,8 +89,52 @@ void pnui_about_dialog(void* parent, const uint16_t* title, uint16_t* body, uint
     png_dialog_close(dialog);
 }
 
+/* Read the same packed guest version as the native DI service. 6.40.74
+ * encodes major 6, minor 4, maintenance 0 and build 74. */
+extern uint32_t pn_native_version(void);
+__attribute__((target("thumb"))) static const uint16_t* pnui_version(uint16_t out[16],
+                                                                     const uint16_t* unknown) {
+    uint32_t v = pn_native_version();
+    unsigned middle = (v >> 16) & 255u;
+    if (!v || middle > 99)
+        return unknown;
+    unsigned minor = 0;
+    while (middle >= 10) {
+        middle -= 10;
+        ++minor;
+    }
+    unsigned parts[] = {v >> 24, minor, middle, v & 65535u};
+    uint16_t* dst = out;
+    static const uint16_t divisors[] = {10000, 1000, 100, 10, 1};
+    for (unsigned i = 0; i < 4; ++i) {
+        if (i)
+            *dst++ = '.';
+        unsigned n = parts[i], written = 0;
+        for (unsigned j = 0; j < 5; ++j) {
+            unsigned digit = 0, d = divisors[j];
+            while (n >= d) {
+                n -= d;
+                ++digit;
+            }
+            if (written || digit || d == 1) {
+                *dst++ = '0' + digit;
+                written = 1;
+            }
+        }
+    }
+    *dst = 0;
+    return out;
+}
+
 extern uint32_t png_gc(void);
 extern int png_width(uint32_t, int, const uint16_t*, int, int);
 
+/* Keep the original ARM callback ABI. Thumb UI code fits the smaller
+ * CM reservation without borrowing any further pages from the heap. */
+#pragma GCC target("thumb")
 #define PNUI_LINKED
 #include "cm24_settings.h"
+
+__attribute__((target("arm"))) void pnui_show(void* parent) {
+    pnui_render(parent);
+}

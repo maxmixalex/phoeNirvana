@@ -40,6 +40,8 @@ struct pn_disk_progress {
     int cx;
     const char *model, *stock_version;
     unsigned ram_mib;
+    /* Optional lazy identity capture for the About page only. */
+    void (*describe)(struct pn_disk_progress*);
 };
 /* Returns the selected capacity slot and the resolved instance and PNOS paths,
  * or -1 on Exit. */

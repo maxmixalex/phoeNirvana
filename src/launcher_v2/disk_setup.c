@@ -637,6 +637,8 @@ static void number(char* dest, unsigned n) {
 }
 static int about(struct browser* b) {
     const char* rows[12];
+    if (b->ui->describe)
+        b->ui->describe(b->ui);
     const struct pn_disk_progress* ui = b->ui;
     char memory[10];
     number(memory, ui->ram_mib);

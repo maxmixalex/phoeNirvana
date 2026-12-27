@@ -89,6 +89,11 @@ static const struct host hosts[] = {
     PN_STOCK_PROFILES(PN_HOST)
 #undef PN_HOST
 };
+static const struct host *host_profile(uint32_t signature) {
+    for (unsigned n = 0; n < sizeof(hosts)/sizeof(hosts[0]); ++n)
+        if (hosts[n].signature == signature) return hosts + n;
+    return 0;
+}
 static uint32_t rd32(const void *v) {
     const uint8_t *p = v;
     return p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
@@ -520,6 +525,19 @@ static void setup_animation(struct pnla_host *animation,struct pnla_ops *ops,uin
 #include "disk_ui.h"
 #ifdef PN_UNIFIED
 #include "boot_identity.h"
+/* CX normally reads identity only at handoff. Borrow the two input pages
+ * below the retained context, and cache only the labels for this menu. */
+static void describe_on_demand(struct pn_disk_progress *ui){
+    struct pnla_host *a=ui->owner;
+    struct pn_platform_identity id;
+    uint32_t sig=*(const volatile uint32_t *)0x10000020u;
+    const struct host *h=host_profile(sig);
+    if(h && pn_identity_read(&id,(uint8_t *)a->scratch,sig,h->read_nand,
+                             PN_STAGE_BUILD_TAG0,PN_STAGE_BUILD_TAG1)){
+        pn_describe_host(ui,sig,&id);
+        ui->describe=0;
+    }
+}
 #endif
 static void setup_close(struct pnla_host *a){
     pnla_restore(&a->state);
@@ -614,9 +632,7 @@ int pn_main(int argc, char **argv) {
     cx=pn_cx_host(signature);
     if(cx<0)return 1;
 #endif
-    const struct host *host = 0;
-    for (unsigned n = 0; n < sizeof(hosts)/sizeof(hosts[0]); ++n)
-        if (hosts[n].signature == signature) host = hosts + n;
+    const struct host *host = host_profile(signature);
     if (!cx && (!host || host->model != PN_EXPECTED_MODEL ||
         !pn_board_matches_guest(host->product, PN_GUEST_CAS) ||
         (*(volatile uint32_t *)0x900a0000u & 0x00ffffffu) != 0x101)) {
@@ -668,8 +684,8 @@ int pn_main(int argc, char **argv) {
         (const volatile uint16_t *)0x900e0014u:0;
 #ifdef PN_UNIFIED
     ui.cx=cx;
-    ui.ram_mib=ram>>20;
-    pn_describe_host(&ui,signature);
+    pn_describe_host(&ui,signature,cx?0:platform_identity);
+    if(cx)ui.describe=describe_on_demand;
 #endif
     ui.force_menu=0;
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);

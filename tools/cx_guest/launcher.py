@@ -59,15 +59,23 @@ def host_profiles() -> list[tuple[str, str, str, str]]:
 
 
 def host_labels() -> str:
-    cases = [
-        f'if(sig=={word}u){{ui->model="TI-Nspire {device}";ui->stock_version="{version}";return;}}'
-        for word, _, device, version in host_profiles()
+    profiles = host_profiles()
+    versions = [
+        f'if(sig=={word}u)ui->stock_version="{version}";' for word, _, _, version in profiles
+    ]
+    boards = {board: device for _, board, device, _ in profiles}
+    labels = [
+        f'case {board}:ui->model="TI-Nspire {device}";break;' for board, device in boards.items()
     ]
     return (
         '#include "disk_setup.h"\n'
-        "static void pn_describe_host(struct pn_disk_progress *ui,uint32_t sig){\n"
-        + "\n".join(cases)
-        + "\n}\n"
+        "static void pn_describe_host(struct pn_disk_progress *ui,uint32_t sig,"
+        "const struct pn_platform_identity *id){\n"
+        + "\n".join(versions)
+        + "\nif(!id)return;\nui->ram_mib=id->ram_profile_bytes>>20;\n"
+        + "switch(id->manufacturing_product){\n"
+        + "\n".join(labels)
+        + "\n}\n}\n"
     )
 
 

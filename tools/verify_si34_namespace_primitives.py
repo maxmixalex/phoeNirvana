@@ -160,7 +160,7 @@ def main():
         check(actual_receipt[0]==2 and actual_receipt[3]==actual_receipt[2]+1 and
               actual_receipt[4]&1==0 and actual_receipt[5:]==[7,0,0,0] and
               actual_closes==[actual_receipt[3],0,0,0],'native pause and checked close proof')
-    for name in ('cm24_namespace.c','cm24_namespace.h','pn_guest_64.h','pn_guest_lifecycle64.h'):(out/name).write_bytes((ROOT/'src/save_service'/name).read_bytes())
+    for name in ('cm24_namespace.c','cm24_namespace.h','guest_namespace.inc','pn_guest_64.h','pn_guest_lifecycle64.h'):(out/name).write_bytes((ROOT/'src/save_service'/name).read_bytes())
     elf=out/'namespace.elf'
     command=[str(args.compiler),'-std=c11','-Os','-Wall','-Wextra','-Werror','-mcpu=arm926ej-s','-marm',
         '-ffreestanding','-fno-builtin','-fstack-usage','-nostdlib',
@@ -271,7 +271,7 @@ def main():
     if args.pause_observation:paths.append(args.pause_observation)
     check(inputs==[pin(p) for p in paths],'source changed')
     report=dict(schema='si34-namespace-original-ARM-primitives/1',passed=True,inputs=inputs,
-        compiler=pin(args.compiler),command=command,elf=pin(elf),sources=[pin(out/n) for n in ('cm24_namespace.c','cm24_namespace.h','pn_guest_64.h','pn_guest_lifecycle64.h')],
+        compiler=pin(args.compiler),command=command,elf=pin(elf),sources=[pin(out/n) for n in ('cm24_namespace.c','cm24_namespace.h','guest_namespace.inc','pn_guest_64.h','pn_guest_lifecycle64.h')],
         cases=cases,OS_service_replacements=0,original_task_state_manufactured=False,
         native_scheduler_executed=False,NAND_access=False,publication_executed=False,
         full_IRQ_HISR_exclusion_proven=False,whole_OS_namespace_qualification=False,

@@ -9,7 +9,9 @@ extern const volatile uint32_t pnbr_cm24[];
 #define REG(address) (*(const volatile uint32_t*)(uintptr_t)(address))
 
 struct progress {
-    uint32_t frame, tick, stage, buffer;
+    uint32_t frame, tick;
+    volatile uint32_t stage;
+    uint32_t buffer;
 };
 static struct progress progress;
 
@@ -20,7 +22,9 @@ static void clean(uintptr_t start, unsigned bytes) {
 
 static void publish(uint32_t fb, uint32_t stride, unsigned first, unsigned end) {
     if (pnba_columns(stride)) {
-        for (unsigned x = 0; x < PNBA_WIDTH; x++)
+        unsigned x = first == PNBA_BAR_Y && end == PNBA_BAR_Y + PNBA_BAR_HEIGHT ? PNBA_BAR_X : 0;
+        unsigned limit = x ? PNBA_BAR_X + PNBA_BAR_WIDTH : PNBA_WIDTH;
+        for (; x < limit; x++)
             clean(fb + 2 * (stride * x + first), 2 * (end - first));
     } else
         clean(fb + 2 * stride * first, 2 * stride * (end - first));
@@ -76,10 +80,12 @@ __attribute__((section(".start"))) void pnna_tick(void) {
         return;
     /* Receipt 8 starts the UI. Only its first populated VCOMP transfer
      * releases the plate, including when the OS presents a second LDF. */
-    unsigned now = REG(0x900d0024u) & 65535u;
-    if (progress.stage == stage && ((progress.tick - now) & 65535u) < PNBA_FRAME_TICKS)
-        return;
     uint32_t old = pnba_lock();
+    unsigned now = REG(0x900d0024u) & 65535u;
+    if (progress.stage == stage && ((progress.tick - now) & 65535u) < PNBA_FRAME_TICKS) {
+        pnba_unlock(old);
+        return;
+    }
     const volatile uint32_t* lcd = (const volatile uint32_t*)0xc0000000u;
     uint32_t fb = lcd[4], ctl = lcd[6], stride = pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
     if (stage >= progress.stage && active(fb, ctl, stride)) {

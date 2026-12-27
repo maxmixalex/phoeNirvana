@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MIT
- * Complete only getNodeInfo, just before the native encoders run. Neither
+ * Adapt About and getNodeInfo at their presentation boundaries. Neither
  * first-generation board supplies the CX II configuration getters. Preserve
  * the guest's serial, protocol, PID, descriptors and global hardware APIs.
  */
 #include "pn_cm_usb_info.h"
 #ifdef PN_NODE_INFO
 #include "guest_identity.h"
+extern int pn_native_product_id(uint8_t* text, unsigned capacity);
+#pragma GCC target("thumb")
 extern uint32_t pn_native_get_node_info(void* node);
 #else
 extern int pncm31_service_identity(uint32_t* product, uint32_t* revision);
@@ -34,6 +36,43 @@ static void write_hex(uint8_t* s, uint32_t value, uint32_t n) {
     }
 }
 
+/* Both native callers supply a 27-character formatted ID. The unit
+ * serial comes from the guest's hardware service on this invocation.
+ * Only the board prefix and its dependent check can change. */
+static int label_id(uint8_t* old, const uint8_t* serial, uint32_t product, uint32_t revision) {
+    /* Refuse an incomplete native serial/product result. No partial identity
+     * is published if its serial or its original check has been corrupted. */
+    if (old[27])
+        return -1;
+    for (unsigned i = 0; i < 16; i++)
+        if (serial && serial[i] != old[i + 3])
+            return -1;
+    for (unsigned i = 0; i < 27; i++)
+        if (!digit(old[i]))
+            return -1;
+    uint32_t observed = 0;
+    for (unsigned i = 19; i < 27; i++)
+        observed = (observed << 4) |
+                   (old[i] <= '9' ? (uint32_t)(old[i] - '0') : (uint32_t)(old[i] - 'A') + 10u);
+    if (check(old, 19) != observed)
+        return -1;
+    if (product > 255u || revision > 65535u)
+        return -1;
+    write_hex(old, (product << 4) | (revision & 15u), 3);
+    write_hex(old + 19, check(old, 19), 8);
+    return 0;
+}
+
+#ifdef PN_NODE_INFO
+__attribute__((target("arm"))) int pn_guest_product_id(uint8_t* dst, unsigned capacity) {
+    int length = pn_native_product_id(dst, capacity);
+    uint32_t product, revision;
+    if (length == 27 && capacity >= 28 && pn_guest_board(&product, &revision))
+        (void)label_id(dst, 0, product, revision);
+    return length;
+}
+#endif
+
 int pncu_apply_identity(void* node, uint32_t bytes, uint32_t product, uint32_t revision) {
     uint8_t* p = node;
     if (!p || bytes < PNCU_NODE_MIN_BYTES || revision > 0xffffu)
@@ -51,36 +90,11 @@ int pncu_apply_identity(void* node, uint32_t bytes, uint32_t product, uint32_t r
     const char* name = "TI-Nspire CM CAS";
     const uint8_t device_type = 0x10;
 #endif
-    const uint8_t *serial = p + 0x41u, *old = p + 0x62u;
-    /* Refuse an incomplete native serial/product result. No partial identity
-     * is published if its serial or its original check has been corrupted. */
-    if (serial[16] || old[27])
+    if (p[0x51] || label_id(p + 0x62, p + 0x41, product, revision))
         return -1;
-    for (unsigned i = 0; i < 16; i++)
-        if (!digit(serial[i]) || serial[i] != old[i + 3])
-            return -1;
-    for (unsigned i = 0; i < 27; i++)
-        if (!digit(old[i]))
-            return -1;
-    uint32_t observed = 0;
-    for (unsigned i = 19; i < 27; i++)
-        observed = (observed << 4) |
-                   (old[i] <= '9' ? (uint32_t)(old[i] - '0') : (uint32_t)(old[i] - 'A') + 10u);
-    if (check(old, 19) != observed)
-        return -1;
-    uint8_t value[28];
-    write_hex(value, (product << 4) | (revision & 15u), 3);
-    for (unsigned i = 0; i < 16; i++)
-        value[i + 3] = serial[i];
-    write_hex(value + 19, check(value, 19), 8);
-    value[27] = 0;
-    /* Prepare everything before the first output write. The native callback
-     * owns this record until it returns to the unchanged protocol encoder. */
     for (unsigned i = 0; i < 4; i++)
         p[0x30 + i] = (uint8_t)(revision >> (8 * i));
     p[0x40] = device_type;
-    for (unsigned i = 0; i < sizeof value; i++)
-        p[0x62 + i] = value[i];
     for (unsigned i = 0; i < 64; i++)
         p[0x97 + i] = *name ? (uint8_t)*name++ : 0;
     return 0;

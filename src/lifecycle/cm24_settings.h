@@ -85,7 +85,7 @@ static const uint16_t *pnui_mib(uint16_t size[9], unsigned mib) {
 /* Keep the native About text view, separator rules, scroll and local OK
  * button. The owner destroys the dialog synchronously on Enter or Esc. */
 #ifdef PNUI_LINKED
-void pnui_show(void *parent) {
+__attribute__((noinline)) static void pnui_render(void *parent) {
 #else
 __attribute__((target("thumb"),noinline))
 static void pnui_show(void *parent) {
@@ -94,7 +94,7 @@ static void pnui_show(void *parent) {
     const struct pnui_text *t=localized();
 #ifdef PNUI_LINKED
     const struct pn_platform_identity *id=pn_guest_identity();
-    uint16_t ram[9];
+    uint16_t ram[9],version[16];
 #elif defined(PN_CX_UI_PAGE)
     /* The CX launcher admitted only the exact non-CAS host before loading
      * this profile. Never call the CM board-service entry on a CX. */
@@ -114,7 +114,7 @@ static void pnui_show(void *parent) {
     const uint16_t *values[]={
 #ifdef PNUI_LINKED
         id?pnui_device(id->manufacturing_product):unknown,
-        id?pnui_stock(id->original_OS_signature):unknown,PNUI_STRING(PNUI->guest),
+        id?pnui_stock(id->original_OS_signature):unknown,pnui_version(version,unknown),
         id?pnui_mib(ram,id->ram_profile_bytes>>20):unknown,
 #else
         PNUI_STRING(known?PNUI->model:PNUI->unknown),

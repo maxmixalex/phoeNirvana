@@ -73,7 +73,10 @@ int pn_platform_identity_capture(struct pn_platform_identity* out, const uint8_t
     p.manufacturing_product = rd16(a + 0x804);
     p.product = p.manufacturing_product << 4;
     p.memory_config = rd32(a + 0x840);
-    p.ram_profile_bytes = PN_BOARD_MODEL(product) == 2u ? 0x02000000u : 0x04000000u;
+    /* The two SDRAM geometry fields give the row and column increments
+     * over 4 MiB. The layout check above bounds their sum to 3 or 4. */
+    unsigned geometry = (p.memory_config & 7u) + ((p.memory_config >> 3) & 7u);
+    p.ram_profile_bytes = (4u << 20) << geometry;
     p.raw_asic = asic;
     p.original_OS_signature = signature;
     p.manufacturing_crc32 = pn_platform_identity_crc32(a, 4096);

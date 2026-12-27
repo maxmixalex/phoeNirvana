@@ -7,7 +7,7 @@ from zlib import crc32
 import unicorn as uc
 from cx_guest.boot import BASE
 from cx_guest.splash import lookup
-from guest_about import IDENTITY, MODEL_CALL, PANEL_POINTER, PNUI, UI
+from guest_about import IDENTITY, MODEL_CALL, PANEL_POINTER, PNUI, PRODUCT_CALL, UI
 from unicorn import arm_const as arm
 
 
@@ -65,6 +65,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     assert registered == syms["pn_guest_get_node_info"]
     node = bytearray(b"_" * 256)
     serial = b"0123456789ABCDEF"
+    version = 0x0628004A
     node[0x41:0x52] = serial + b"\0"
 
     def identifier(prefix: int) -> bytes:
@@ -89,6 +90,12 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
             assert a == dest
             cpu.mem_write(a, bytes(node))
             result = 0x2468
+        elif pc == UI["pn_native_product_id"][cx]:
+            assert a == dest and b == 128
+            cpu.mem_write(a, identifier(0))
+            result = 27
+        elif pc == UI["pn_native_version"][cx]:
+            result = version
         elif pc == lang:
             result = locale
         elif pc == UI["png_create_message"][cx]:
@@ -103,6 +110,8 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         lang,
         original,
         provider,
+        UI["pn_native_version"][cx],
+        UI["pn_native_product_id"][cx],
         UI["png_gc"][cx],
         UI["png_create_message"][cx],
         UI["png_orig_model"][cx],
@@ -123,7 +132,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
 
     # Poison the old profile labels. A valid menu must not consult any of them.
     page = PNUI[cx]
-    for field in (16, 18, 22):
+    for field in (16, 18, 20, 22):
         u.mem_write(page + int.from_bytes(u.mem_read(page + field, 2), "little"), b"!\0\0\0")
     put(get(page + 8), 4)
     put(get(page + 12), 80 << 9)
@@ -143,20 +152,33 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         assert u.mem_read(usb, 40).split(b"\0")[0].decode() == "TI-Nspire " + name.replace(
             "CM-C", "CM"
         )
-        expected = node.copy()
-        expected[0x30:0x34] = struct.pack("<I", revision)
-        expected[0x40] = {0x10: 0x1F, 0x0F: 0x0F, 0x11: 0x10}[product]
-        expected[0x62:0x7E] = identifier((product << 4) | (revision & 15))
-        label = "TI-Nspire " + name.replace("CM-C", "CM")
-        expected[0x97:0xD7] = label.encode().ljust(64, b"\0")
-        assert call(registered, dest) == 0x2468 and u.mem_read(dest, 256) == expected
-        node[0x41] ^= 1
-        assert call(registered, dest) == 0x2468 and u.mem_read(dest, 256) == node
-        node[0x41] ^= 1
+        # Vary the native serial without changing any boot or runtime byte.
+        for _ in range(2):
+            serial = serial[::-1]
+            node[0x41:0x51] = serial
+            node[0x62:0x7E] = identifier(0)
+            expected = node.copy()
+            expected[0x30:0x34] = struct.pack("<I", revision)
+            expected[0x40] = {0x10: 0x1F, 0x0F: 0x0F, 0x11: 0x10}[product]
+            expected[0x62:0x7E] = identifier((product << 4) | (revision & 15))
+            label = "TI-Nspire " + name.replace("CM-C", "CM")
+            expected[0x97:0xD7] = label.encode().ljust(64, b"\0")
+            assert call(registered, dest) == 0x2468 and u.mem_read(dest, 256) == expected
+            site = PRODUCT_CALL[cx]
+            assert call(site, dest, 128, site + 4) == 27
+            assert u.mem_read(dest, 28) == expected[0x62:0x7E]
+            node[0x41] ^= 1
+            assert call(registered, dest) == 0x2468 and u.mem_read(dest, 256) == node
+            node[0x41] ^= 1
         assert text(call(model, stop=model + 4)) == name.split()[0]
         call(get(PANEL_POINTER[cx]))
         values = ("TI-Nspire™ " + name, release, "64 MiB" if cx else "32 MiB", "80 MiB", "已启用")
         assert all(v in panels[-1] for v in values) and "!" not in panels[-1]
+        assert "6.4.0.74" in panels[-1]
+        version = 0x072B0384
+        call(get(PANEL_POINTER[cx]))
+        assert "7.4.3.900" in panels[-1]
+        version = 0x0628004A
     if cx:
         put(IDENTITY[cx] - 4, revision)
         assert call(syms["pn_guest_board"], dest, dest + 4) == 0

@@ -12,6 +12,7 @@ from cx_guest.splash import lookup
 # The CM Welcome and font pages can be reclaimed after first setup.
 REGIONS = ((0x116C4700, 0x116C5000), (0x116C3400, 0x116C4000))
 MODEL_CALL = (0x10A41398, 0x109D961C)
+PRODUCT_CALL = (0x10A414BC, 0x109D9718)
 PANEL_POINTER = (0x116C2CC0, 0x116D3380)
 PNUI = (0x11716000, 0x116FA000)
 # The immutable, paired critical module already has the launcher's PNPI
@@ -19,6 +20,8 @@ PNUI = (0x11716000, 0x116FA000)
 IDENTITY = (0x116FDAE4, 0x11537FC0)
 UI = {
     "pnui_table": PNUI,
+    "pn_native_product_id": (0x100F6478, 0x100F624C),
+    "pn_native_version": (0x100F6AFC, 0x100F68D0),
     "pnui_identity": IDENTITY,
     "pn_platform_identity_valid": (0x116FD434, 0x115363A8),
     "png_orig_model": (0x10A41228, 0x109D94AC),
@@ -134,6 +137,15 @@ SECTIONS {{
         call,
     ):
         raise ValueError("unexpected native model formatter")
+
+    product = PRODUCT_CALL[cx]
+    label = branch(product, syms["pn_guest_product_id"], True)
+    if struct.unpack_from("<I", image, product - BASE)[0] not in (
+        branch(product, UI["pn_native_product_id"][cx], True),
+        label,
+    ):
+        raise ValueError("unexpected About product ID producer")
+    struct.pack_into("<I", image, product - BASE, label)
 
     if current == old:
         # Use the launcher's source revision instead of the seed module ID.

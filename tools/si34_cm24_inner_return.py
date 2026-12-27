@@ -91,10 +91,16 @@ def main():
     p.add_argument('--outer-return',action='store_true',help='require the paired outer coordinator at 0x116c3000 after successful inner detach')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);saved=out/'source';saved.mkdir()
     rm,_,rs=load_module(a.return_module);check(rm.get('logger_pause_probe')and rm.get('inner_detach_probe'),'inner menu required')
-    source_paths=[ROOT/'src/lifecycle'/n for n in ('cm24_inner_return.c','cm24_inner_return.h','cm24_inner_return.ld','cm24_log_pause.h','cm24_fs_sync.h')]
-    source_paths += [ROOT/'src/save_service'/n for n in ('cm24_namespace.c','cm24_namespace.h','pn_guest_64.h','pn_guest_lifecycle64.h')]
+    source_paths=[ROOT/'src/lifecycle'/n for n in ('cm24_inner_return.c','cm24_inner_return.h','guest_inner_return.inc','cm24_inner_return.ld','cm24_log_pause.h','cm24_fs_sync.h')]
+    source_paths += [ROOT/'src/save_service'/n for n in ('cm24_namespace.c','cm24_namespace.h','guest_namespace.inc')]
     if a.nest_module:source_paths += [ROOT/'src/nest'/n for n in ('pn_nest.h','pn_nest_native_cm24.h')]
     source_paths.append(Path(__file__));sources=[]
+    headers=out/'save_service'
+    headers.mkdir()
+    for name in ('pn_guest_64.h','pn_guest_lifecycle64.h','pn_guest_ui64.h'):
+        target=headers/name
+        shutil.copyfile(ROOT/'src/save_service'/name,target)
+        sources.append(pin(target))
     for source in source_paths:
         target=saved/source.name;shutil.copyfile(source,target);sources.append(pin(target))
     imports={n:rs[n]for n in IMPORTS};close=gateway_close(a.gateway_elf)
@@ -107,7 +113,7 @@ def main():
     command=[str(compiler),'-std=c11','-Os','-mcpu=arm926ej-s','-marm','-ffreestanding','-fno-builtin','-fno-stack-protector',
         '-fno-pic','-fno-pie','-fno-lto','-ffunction-sections','-fdata-sections','-fno-unwind-tables','-fno-asynchronous-unwind-tables',
         '-fstack-usage','-Wall','-Wextra','-Werror','-nostdlib','-DPNRET_FX_CLOSE='+hex(close['address']),
-        '-DPNRET_OUTER_RETURN='+str(int(a.outer_return)),
+        '-DPNRET_OUTER_RETURN='+str(int(a.outer_return)),'-I'+str(headers),
         '-Wl,--build-id=none','-Wl,--gc-sections','-Wl,-T,'+str(saved/'cm24_inner_return.ld')]
     if a.nest_module:command+=['-DPN_NEST_RUNTIME','-I'+str(saved)]
     command += ['-Wl,--defsym='+n+'='+hex(v)for n,v in imports.items()]

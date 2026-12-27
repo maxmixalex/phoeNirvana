@@ -26,7 +26,13 @@ pn_cx_ssp_open:
     msr cpsr_c,r0
     bx lr
 .size pn_cx_ssp_open,.-pn_cx_ssp_open
+/* Keep both entry addresses of the paired service. The CM service
+ * reserved two words between the functions for its old literal pool. */
+#ifdef PN_SSP_SPLIT
+.org 0x48
+#else
 .org 0x40
+#endif
 .type pn_cx_ssp_close,%function
 pn_cx_ssp_close:
     mrs r0,cpsr

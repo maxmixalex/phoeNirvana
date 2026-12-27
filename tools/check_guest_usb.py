@@ -112,6 +112,43 @@ def _check_usb_power(cpu: uc.Uc, noncas: bool) -> None:
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0x53
         return int(cpu.reg_read(arm.UC_ARM_REG_R0))
 
+    # The same PL022 controller and PMU input exist on CM and CX. Check
+    # actual service entry points, write order and untouched clock bits.
+    from guest_io import CLOSE, ON, OPEN
+
+    other = 0x900A0004
+
+    def read(a: int) -> int:
+        return int.from_bytes(cpu.mem_read(a, 4), "little")
+
+    writes: list[int] = []
+
+    def write_hook(
+        em: uc.Uc, access: int, address: int, size: int, value: int, data: object
+    ) -> None:
+        writes.append(address)
+
+    hook = cpu.hook_add(uc.UC_HOOK_MEM_WRITE, write_hook, begin=other, end=base + 0x28)
+    cpu.mem_write(other, struct.pack("<I", 0x5432F841))
+    initial = read(other)
+    call(OPEN, 0)
+    assert (
+        writes == [base + 0x18, other]
+        and read(other) == initial & ~0x800
+        and read(base + 0x18) == closed_bus & ~1
+    )
+    writes.clear()
+    call(CLOSE, 0)
+    assert (
+        writes == [other, base + 0x18]
+        and read(other) == initial
+        and read(base + 0x18) == closed_bus
+    )
+    cpu.hook_del(hook)
+    for value in (0x110, 0x100, 0x110):
+        cpu.mem_write(base + 0x28, struct.pack("<I", value))
+        assert call(ON, 0) == (value >> 4) & 1
+
     for port in (0, 1):
         assert call(0x10001EE0, port) == 2
         power = 4 << port
