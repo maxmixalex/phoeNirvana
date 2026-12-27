@@ -1,0 +1,89 @@
+"""Replay the 6.4 root-hub path from both packaged guests, without a USB device."""
+
+import struct
+
+import unicorn as uc
+from unicorn import arm_const as arm
+
+
+def check_usb_host(cpu: uc.Uc, noncas: bool) -> None:
+    # Use isolated fake objects, leaving the real guest code and vectors alone.
+    delta = 0 if noncas else 0x67DA4
+    host, table, methods, ready = 0x11FA0000, 0x11FA1000, 0x11FA1100, 0x11FA1200
+    request, pipe, dev, out = 0x11FA2000, 0x11FA2100, 0x11FA2200, 0x11FA2300
+    stack, done = 0x11FA8000, 0x11FA3000
+    descriptor = host + 0x24
+
+    def put(addr: int, *values: int) -> None:
+        cpu.mem_write(addr, struct.pack(f"<{len(values)}I", *values))
+
+    def run(start: int, stop: int, *args: int) -> None:
+        cpu.reg_write(arm.UC_ARM_REG_SP, stack)
+        cpu.reg_write(arm.UC_ARM_REG_LR, done)
+        for i, value in enumerate(args):
+            cpu.reg_write(arm.UC_ARM_REG_R0 + i, value)
+        cpu.emu_start(start, stop, count=300)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == stop, (
+            hex(start),
+            hex(stop),
+            hex(cpu.reg_read(arm.UC_ARM_REG_PC)),
+        )
+
+    def submit(kind: int, value: int, index: int, length: int, stop: int) -> None:
+        cpu.mem_write(
+            request + 41, kind.to_bytes(2, "big") + struct.pack("<3H", value, index, length)
+        )
+        run(0x10A11324 + delta, stop, request)
+
+    put(ready, 0xE3A00001, 0xE12FFF1E)  # host operational
+    put(methods + 24, ready)
+    put(table, done, done + 4, done + 8)
+    put(request, pipe, 0, out)
+    put(out, out + 4)
+    put(pipe + 4, dev)
+    put(dev, host)
+    put(host + 8, methods)
+    init = 0x10A11BEC + delta
+    run(init, done, host + 12, table, 0, host)
+    assert not any(cpu.mem_read(host + 24, 12))
+    for ports in (0, 1):
+        cpu.mem_write(host + 12, bytes(24))
+        put(descriptor, 0x002B00C8 | ports << 8)
+        run(init, 0x10477428 if noncas else 0x10478448, host + 12, table, descriptor, host)
+        assert cpu.mem_read(host + 24, 12) == struct.pack("<3I", table, descriptor, host)
+        # Stop just before the original copy. Empty hubs have a nine-byte descriptor.
+        submit(0xA006, 0x2900, 0, 32, 0x10A11620 + delta)
+        header = cpu.mem_read(cpu.reg_read(arm.UC_ARM_REG_R1), 3)
+        assert header == bytes((9 + ports * 2, 0x29, ports))
+        assert cpu.reg_read(arm.UC_ARM_REG_R2) == header[0]
+        for port in (1, 2):
+            rejected = 0x10A113D4 + delta
+            for op in (1, 3):  # CLEAR_FEATURE, SET_FEATURE(PORT_POWER)
+                submit(0x2300 | op, 8, port, 0, done if port <= ports else rejected)
+                if port <= ports:
+                    args = tuple(cpu.reg_read(arm.UC_ARM_REG_R0 + i) for i in range(4))
+                    assert args == (host, port, 8, int(op == 3))
+            submit(0xA300, 0, port, 4, done + 4 if port <= ports else rejected)
+
+    board = 0x109E1EDC if noncas else 0x10A49C80
+    for i, base in enumerate((0xB0000000, 0xB4000000)):
+        cpu.mem_map(base, 4096)
+        put(base + 0x148, 0x140)
+        run(board, done, i)
+        assert cpu.mem_read(base + 0x148, 4) == struct.pack("<I", 0x144)
+        assert not any(cpu.mem_read(base + 0x18, 4))
+    for status in (0x1120, 0xF20, 0x120, 0x1320):
+        for base in (0xB0000000, 0xB4000000):
+            put(base + 0x1A4, status)
+        ended = status >> 12 & 1
+        for offset, result in ((0x28, 1 - ended), (0x40, ended), (0x54, status >> 9 & 1)):
+            run(board + offset, done)
+            assert cpu.reg_read(arm.UC_ARM_REG_R0) == result
+    for offset in (0xC8, 0x11C, 0x174):
+        run(board + offset, done)
+    bus = 0x10489C58 if noncas else 0x1048AC78
+    for offset in (0x24, 0x88, 0xA8):
+        run(bus + offset, bus + offset + 20)
+    for base in (0xB0000000, 0xB4000000):
+        assert not any(cpu.mem_read(base + 0x80, 4))
+        assert cpu.mem_read(base + 0x1A4, 4) == struct.pack("<I", 0x1320)

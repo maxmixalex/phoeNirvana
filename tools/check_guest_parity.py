@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import unicorn as uc
+from check_guest_usb import check_usb_host
 from guest_parity import BASE, FIELDS, LOOPS, SITES, install_shared
 from unicorn import arm_const as arm
 
@@ -289,6 +290,7 @@ def _run(image: bytes, cx: bool) -> None:
     _channels(cpu, cx)
     _touch(cpu, cx)
     _note(cpu, cx)
+    check_usb_host(cpu, cx)
 
 
 def check(cas: Path, noncas: Path) -> None:

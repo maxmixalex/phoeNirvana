@@ -118,7 +118,7 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
             1,
             1,
             0x1D064074,
-            0x4358002C,
+            0x4358002D,
             stage,
             *([0] * 7),
         )

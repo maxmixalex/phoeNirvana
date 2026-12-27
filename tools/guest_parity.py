@@ -12,6 +12,7 @@ from zlib import crc32
 
 from elftools.elf.elffile import ELFFile
 from phoeplatform.guest64_sync import patch_kpc_touch, patch_notification
+from phoeplatform.guest64_usb import patch_usb_host
 
 if TYPE_CHECKING:
     SITES: tuple[tuple[int, int, int, str, str], ...]
@@ -121,6 +122,7 @@ def install_shared(image: bytearray, cx: bool, out: Path) -> None:
 
     patch_kpc_touch(replace)
     patch_notification(replace, cx)
+    patch_usb_host(replace, cx)
     _loops(image, cx, out)
     _cleanup(image, cx)
     _usb(image, cx)

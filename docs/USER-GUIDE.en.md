@@ -1,10 +1,10 @@
 # phoeNirvana on CM and CX
 
-**Updating from W43?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
+**Updating from W43 or W44?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
 
 **Updating from W39 through W42?** Use the full package. Replace the launcher and both files under `runtime/`. Keep your existing `boot/` and `os/` folders.
 
-W44 is a CX hardware test build. Both handhelds use the same package and require working Ndless on the original OS.
+W45 is a CX hardware test build. Both handhelds use the same package and require working Ndless on the original OS.
 
 | Handheld and original OS | Available guest |
 | --- | --- |
@@ -44,7 +44,7 @@ The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `
 
 ## Slow startup or unexpected restart
 
-At step 14 the 6.4 background and clock should leave the caption and progress bar visible. The first language screen or Home should fully replace the splash. If the handheld restarts, read Last Boot before another attempt.
+For the first W45 test, disconnect USB and start the existing record. Reconnect the computer after the language screen or Home appears. If the handheld restarts at step 14, read Last Boot before another attempt.
 
 If a line starting with `S62` appears below step 12 on CX, note the whole line or photograph it. Changing numbers indicate activity. If the system starts normally, skip Last Boot.
 

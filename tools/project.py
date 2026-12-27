@@ -14,6 +14,7 @@ PYTHON = (
     "tools/boot_package.py",
     "tools/guest_parity.py",
     "tools/check_guest_parity.py",
+    "tools/check_guest_usb.py",
     "tools/cx_guest/check_boot_plate.py",
     "tools/cx_guest/check_prefetch.py",
     "tools/resident_pages.py",
@@ -142,6 +143,7 @@ NAND_ARM = (
 )
 PLATFORM = (
     "host/phoeplatform/guest64_sync.py",
+    "host/phoeplatform/guest64_usb.py",
     "host/phoeplatform/board.py",
     "host/phoeplatform/guest64_services.py",
 )
