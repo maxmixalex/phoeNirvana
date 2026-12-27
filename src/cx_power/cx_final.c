@@ -15,7 +15,7 @@ struct cx_final_record {
 };
 volatile struct cx_final_record cx_final_record;
 
-__attribute__((noinline,noreturn)) void cx_final_return_stock(void) {
+__attribute__((noinline, noreturn)) void cx_final_return_stock(void) {
     /* No suspend context is being returned to. */
     WORD(0x90030000u) = 0;
     pn_watchdog_reset_original();
@@ -31,29 +31,27 @@ __attribute__((section(".cx.final"))) int cx_final(void) {
     r->native = rc;
     if (rc != -4 || r->stage)
         return rc;
-    __asm__ volatile("mrs %0,cpsr\n mrc p15,0,%1,c2,c0,0":"=r"(cpsr),"=r"(ttbr));
+    __asm__ volatile("mrs %0,cpsr\n mrc p15,0,%1,c2,c0,0" : "=r"(cpsr), "=r"(ttbr));
     if ((cpsr & 0xffu) != 0xd3u || ttbr != 0xa4004000u ||
         (WORD(0x900a0000u) & 0x00ffffffu) != 0x101u)
         return rc;
     const struct pn_platform_identity* p = (const void*)(0x10000000u + CX_POWER_ID_OFFSET);
-    if (!pn_platform_identity_valid(p) || p->manufacturing_product != PN_BOARD_CX ||
-        p->original_OS_signature != CX_POWER_ORIGINAL || p->build_tag0 != CX_POWER_GUEST ||
-        p->build_tag1 != CX_POWER_ORIGINAL)
+    if (!pn_platform_identity_valid(p) || p->model != 1u || p->build_tag0 != CX_POWER_TAG ||
+        p->build_tag1 != p->original_OS_signature)
         return rc;
     r->stage = 1;
     if (WORD(PNOUT_CONFIG) != 0x33475350u || WORD(PNOUT_BUSY) || WORD(PNOUT_FAULT) ||
-        WORD(PNOUT_CLOSED) || WORD(PNOUT_READY) != 1 || WORD(PNOUT_REQUEST+28) == ~0u)
+        WORD(PNOUT_CLOSED) || WORD(PNOUT_READY) != 1 || WORD(PNOUT_REQUEST + 28) == ~0u)
         return rc;
     r->calls = WORD(PNOUT_CALLS);
-    r->sequence = WORD(PNOUT_REQUEST+28);
+    r->sequence = WORD(PNOUT_REQUEST + 28);
     r->closed = ((int (*)(void))PNOUT_SHUTDOWN)();
-    if (r->closed || WORD(PNOUT_READY) || WORD(PNOUT_CLOSED) != 1 ||
-        WORD(PNOUT_BUSY) || WORD(PNOUT_FAULT) || WORD(PNOUT_CALLS) != r->calls+1 ||
-        WORD(PNOUT_REQUEST+8) != 4 || WORD(PNOUT_REQUEST+12) != PNOUT_EPOCH ||
-        WORD(PNOUT_REQUEST+28) != r->sequence+1 || WORD(PNOUT_REQUEST+32) ||
-        WORD(PNOUT_LIFECYCLE) != 3 || WORD(PNOUT_PHYSICAL) != 4 || WORD(PNOUT_RELEASE) != 1 ||
-        WORD(PNOUT_RELEASE+4) != 4 || WORD(PNOUT_RELEASE+20) || WORD(PNOUT_RELEASE+24) ||
-        WORD(PNOUT_RELEASE+28) || (WORD(PNOUT_CONTROLLER) & 1u) ||
+    if (r->closed || WORD(PNOUT_READY) || WORD(PNOUT_CLOSED) != 1 || WORD(PNOUT_BUSY) ||
+        WORD(PNOUT_FAULT) || WORD(PNOUT_CALLS) != r->calls + 1 || WORD(PNOUT_REQUEST + 8) != 4 ||
+        WORD(PNOUT_REQUEST + 12) != PNOUT_EPOCH || WORD(PNOUT_REQUEST + 28) != r->sequence + 1 ||
+        WORD(PNOUT_REQUEST + 32) || WORD(PNOUT_LIFECYCLE) != 3 || WORD(PNOUT_PHYSICAL) != 4 ||
+        WORD(PNOUT_RELEASE) != 1 || WORD(PNOUT_RELEASE + 4) != 4 || WORD(PNOUT_RELEASE + 20) ||
+        WORD(PNOUT_RELEASE + 24) || WORD(PNOUT_RELEASE + 28) || (WORD(PNOUT_CONTROLLER) & 1u) ||
         (WORD(PNOUT_NAND) & 0xc1u) != 0x40u)
         return rc;
     r->stage = 2;

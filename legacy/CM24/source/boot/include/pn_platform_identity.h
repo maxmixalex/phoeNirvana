@@ -50,6 +50,8 @@ static inline int pn_nand_matches_layout(uint32_t id, int has_toshiba_a1) {
 /* Signature, board, NAND read, ADC state, ADC and NAND (start, bytes, CRC).
  * Generate only the fields needed by each independently linked target. */
 #define PN_STOCK_PROFILES(X)                                                                       \
+    X(0x102dbf20, PN_BOARD_CM, 0x1006e0ac, 0x10aafde8, 0x100afad8, 4464, 0x4ebce9a2, 0x1006c040,   \
+      4184, 0xbb55ada4)                                                                            \
     X(0x102dc6b0, PN_BOARD_CM_CAS, 0x1006e03c, 0x10b0bde8, 0x100afdc0, 4464, 0x4260a25f,           \
       0x1006bfd0, 4184, 0xd08b70ed)                                                                \
     X(0x102f0a10, PN_BOARD_CX, 0x10071658, 0x10ab85e8, 0x100b32b8, 4464, 0x6a8837f3, 0x1006f5ec,   \
@@ -58,6 +60,8 @@ static inline int pn_nand_matches_layout(uint32_t id, int has_toshiba_a1) {
       0x1006f57c, 4184, 0xd5e5c746)                                                                \
     X(0x103b1860, PN_BOARD_CX, 0x1008e5f4, 0x11369a14, 0x100dc948, 5572, 0xb3dc52d5, 0x1008c39c,   \
       4332, 0x6f0ce04b)                                                                            \
+    X(0x103b1e60, PN_BOARD_CX_CAS, 0x1008e0b0, 0x113d1a14, 0x100dc784, 5572, 0xe43a4055,           \
+      0x1008be58, 4332, 0x64c311af)                                                                \
     X(0x103b18e0, PN_BOARD_CX, 0x1008ece8, 0x1136da14, 0x100dd318, 5572, 0x91b2f184, 0x1008ca90,   \
       4332, 0xfd39f9e9)                                                                            \
     X(0x103b1f80, PN_BOARD_CX_CAS, 0x1008e7cc, 0x113d1a14, 0x100dd200, 5572, 0x39783c42,           \

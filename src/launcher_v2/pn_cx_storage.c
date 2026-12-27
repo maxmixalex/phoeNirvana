@@ -40,14 +40,21 @@ static int inspect(const char* launcher, const char* name, uint8_t* scratch,
 }
 
 static int media_ready(void) {
-    const uint32_t* bus = (const uint32_t*)PNR31_NTM_INTERFACE;
+    uint32_t interface = PNR31_NTM_INTERFACE, sample = PNR31_NAND_SAMPLE;
+#ifdef PN_UNIFIED
+    if (*(const volatile uint32_t*)0x10000020u == 0x103b1e60u) {
+        interface = 0x113ef5a4u;
+        sample = 0x10461c70u;
+    }
+#endif
+    const uint32_t* bus = (const uint32_t*)interface;
     if (bus[0] != PNR31_CONTROLLER || bus[1] != PNR31_APERTURE || (bus[2] & 65535u) != 1 ||
         !PNR31_CONTROLLER_ACTIVE(*(volatile const uint32_t*)PNR31_CONTROLLER))
         return 0;
     /* Same single status sample used at a normal resident flush. No
      * interrupt-dependent wait after the stock task has stopped. */
     uint32_t status = 0;
-    ((void (*)(const void*, uint32_t*))PNR31_NAND_SAMPLE)(bus, &status);
+    ((void (*)(const void*, uint32_t*))sample)(bus, &status);
     return (status & 0xc1u) == 0x40u;
 }
 

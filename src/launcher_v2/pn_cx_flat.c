@@ -18,7 +18,7 @@ extern uint32_t pn_compressed_icache_enable(void);
 extern void pn_compressed_icache_restore(uint32_t);
 
 #define DECODE_TABLE 0x11840000u
-_Static_assert(PNCP_OUTPUT_BASE + CX_LENGTH < DECODE_TABLE, "temporary table");
+_Static_assert(PNCP_OUTPUT_BASE + CX_MAX_LENGTH < DECODE_TABLE, "temporary table");
 _Static_assert(CX_RESIDENT + PN_CX_NEST_OFFSET + 528 <= CX_LENGTH, "authority range");
 _Static_assert(PNNEST_RETAINED_ADDRESS + PNNEST_RETAINED_BYTES <= CX_RAM + CX_LENGTH,
                "retained handoff range");
@@ -115,7 +115,8 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
     uint32_t total = bytes + transfer.trailing;
     pnda_move_input(gather(total), total);
     const uint32_t* header = (const void*)PNCP_INPUT_BASE;
-    if (header[4] != CX_LENGTH || header[27] != model || !pnda_begin())
+    if ((header[4] != CX_LENGTH && header[4] != CX_MAX_LENGTH) || header[27] != model ||
+        !pnda_begin())
         pn_watchdog_reset_original();
 
     /* Same transient L1 and cached ARM decoder as CM, with CX bounds.
@@ -128,8 +129,8 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
     table[0xa40] = 0xa400041eu;
     table[0x900] = 0x90000412u;
     table[0xc00] = 0xc0000412u;
-    pn_stage_note(PN_STAGE_LZMA, bytes, CX_LENGTH);
-    int rc = pn_cm_decode_cached(header, bytes, (void*)CX_RAM, CX_LENGTH);
+    pn_stage_note(PN_STAGE_LZMA, bytes, header[4]);
+    int rc = pn_cm_decode_cached(header, bytes, (void*)CX_RAM, header[4]);
     if (rc || !bind_guest(&transfer.bindings) || !pnda_handoff()) {
         pn_stage_failure(rc ? PN_STAGE_ERROR_DECODE : PN_STAGE_ERROR_RUNTIME_BINDING, rc, bytes);
         pn_watchdog_reset_original();

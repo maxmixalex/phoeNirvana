@@ -12,6 +12,7 @@ PYTHON = (
     "tools/boot_disk39.py",
     "tools/boot_layers.py",
     "tools/boot_package.py",
+    "tools/guest_link.py",
     "tools/check_shared_build.py",
     "tools/stock_storage_layout.py",
     "tools/guest_parity.py",

@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "model_profile.h"
+#include <ctime>
 
 #include "core-usb-pmu-pl022-v2/debug.h"
 #include "core-usb-pmu-pl022-v2/emu.h"
@@ -141,6 +142,14 @@ static uint64_t guest_now_ns() {
     return elapsed;
 }
 
+// Optionally advance the RTC from the same oscillator as the guest timers.
+// The unmodified wall clock can appear frozen in a fast WFI loop. Retain it
+// for normal runs. An explicit epoch sets the oscillator before rtc.offset.
+static bool scheduler_rtc;
+static uint32_t rtc_epoch;
+extern "C" uint32_t pn_rtc_seconds() {
+    return scheduler_rtc ? rtc_epoch + uint32_t(observing ? guest_now_ns() / 1000000000ULL : 0) : uint32_t(std::time(nullptr));
+}
 extern "C" void pn_schedule_second() { if (observing) ++scheduler_seconds; }
 extern "C" void pn_schedule_reset() {
     if (observing) {
@@ -527,6 +536,7 @@ extern "C" void pn_usb_pmu_fault(uint32_t address, uint32_t value,
 }
 
 static void pn_print_usbmode_profile(FILE *out) {
+    if (scheduler_rtc) fprintf(out, ",\"rtc_scheduler_epoch\":%u", rtc_epoch);
     fputs(",\"canonical_model_profile\":\"" PHOE_MODEL_PROFILE "\","
           "\"cp15_user_privilege_enforced\":true,\"uart_snapshot_supported\":" PHOE_UART_SNAPSHOT_JSON, out);
     fprintf(out,",\"%s_identity_profile\":{\"name\":\"%s\",\"asic_900a0000\":%u,\"user_hi_900a002c\":%u,\"user_lo_900a0028\":%u,\"physical_equivalence_claimed\":false}",
@@ -877,6 +887,7 @@ static void help() {
          "  --frame-dir DIR      existing output directory for frame-NNN files\n"
          "  --touch-at N X Y CONTACT DOWN  original touchpad input; X/Y=0..1, flags=0/1\n"
          "  --touch-at-us US X Y CONTACT DOWN  touchpad input at observed guest time\n"
+         "  --rtc-epoch N        run the RTC from scheduler seconds, starting at N\n"
          "  --max-wall-seconds N stop after this wall time, including sleeping CPU\n"
          "  --max-instructions N default 1000000\n"
          "  --trace FILE         JSONL instructions and physical MMIO\n"
@@ -969,6 +980,7 @@ int main(int argc, char **argv) {
             timed_key_events.push_back({at, int(row), int(col), bool(pressed), false});
         }
         else if (arg == "--no-instruction-tail") record_instruction_tail = false;
+        else if (arg == "--rtc-epoch") { scheduler_rtc = true; rtc_epoch = number(next()); }
         else if (arg == "--max-wall-seconds") wall_seconds = count_number(next());
         else if (arg == "--key-at") { uint64_t at = count_number(next()); uint32_t row = number(next()), col = number(next()), pressed = number(next());
             if (row >= KEYPAD_ROWS || col >= KEYPAD_COLS || pressed > 1) { fprintf(stderr, "Invalid keypad row, column or state\n"); return 2; }

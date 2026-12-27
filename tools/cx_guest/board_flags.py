@@ -1,4 +1,4 @@
-"""Read the same five hardware product bits on both generations of CX."""
+"""Translate the first-generation hardware product field for a CX II guest."""
 
 import struct
 from pathlib import Path
@@ -11,7 +11,7 @@ ASIC_USER_HI = 0x900A002C
 
 
 def product_reads(image: bytes) -> list[tuple[int, int]]:
-    """Match only the product field consumers in the non-CAS 6.4 driver.
+    """Match only the product field consumers in the guest driver.
 
     The paired serial register access uses both words and stays native. Never
     change any comparisons, branches, serial values or product decisions.
@@ -45,15 +45,18 @@ def product_reads(image: bytes) -> list[tuple[int, int]]:
     return matches
 
 
-def read_field(address: int, dest: int, resume: int) -> bytes:
-    """Move CX ASIC_USER_HI[30:26] intact to CX II [24:20]. No stack or CPSR effects."""
+def read_field(address: int, dest: int, resume: int, *, cm: bool = False) -> bytes:
+    """Move ASIC_USER_HI[30:26] to CX II [24:20]. No stack or CPSR effects."""
+    # CM identifies its family in bit 1 (2/3). CX II only recognizes the
+    # corresponding CX editions (0/1). Preserve bit 0 and all other flags.
+    mask = 0x1D if cm else 0x1F
     rd = dest << 12
     return struct.pack(
         "<7I",
         0xE59F0010 | rd,
         0xE5900000 | (dest << 16) | rd,
         0xE1A00D20 | rd | dest,
-        0xE200001F | (dest << 16) | rd,
+        0xE2000000 | mask | (dest << 16) | rd,
         0xE1A00A00 | rd | dest,
         branch(address + 20, resume),
         ASIC_USER_HI,

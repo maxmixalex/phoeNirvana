@@ -9,6 +9,16 @@
 #include "expected_stock_code.h"
 
 #include "pn_live_platform.h"
+#include "pn_live_layout.h"
+#ifdef PN_UNIFIED
+#include "pn_platform_identity.h"
+#endif
+
+#if defined(PN_UNIFIED) && defined(PNL_CX_EXACT_ABI)
+uint32_t pnl_live_rel_entry(unsigned index) {
+    return index < 27 ? pnl_native()->rel[index] : 0;
+}
+#endif
 
 static void clear(void *p,uint32_t n) { uint8_t *b=p;while(n--)*b++=0; }
 static int span(uint32_t a,uint32_t n,uint32_t lo,uint32_t hi) {
@@ -31,31 +41,31 @@ uint32_t __attribute__((noinline)) pnl_live_interrupts(uint32_t mask) {
     return old&0xc0u;
 }
 uint32_t __attribute__((noinline)) pnl_live_preemption(uint32_t v) {
-    return ((uint32_t(*)(uint32_t))PNL_NATIVE_PREEMPTION)(v);
+    return ((uint32_t(*)(uint32_t))pnl_native()->v_native_preemption)(v);
 }
 int32_t __attribute__((noinline)) pnl_live_unmount(void) {
-    return ((int32_t(*)(const char *))PNL_NATIVE_UNMOUNT)("A");
+    return ((int32_t(*)(const char *))pnl_native()->v_native_unmount)("A");
 }
 int32_t __attribute__((noinline)) pnl_live_mount(void) {
-    return ((int32_t(*)(const char *,const char *,const char *,uint32_t))PNL_NATIVE_MOUNT)
+    return ((int32_t(*)(const char *,const char *,const char *,uint32_t))pnl_native()->v_native_mount)
            ("REL","A","fx000",0);
 }
 static int cpu_profile(const struct pnl_live_cpu *c) {
     return (c->cpsr&0x3fu)==0x13u&&c->control==0x5107fu&&
-        c->ttbr==TTBR&&c->dacr==3u;
+        c->ttbr==pnl_native()->v_ttbr&&c->dacr==3u;
 }
 static int table_word(uint32_t address,uint32_t *word) {
     if((address&3u)||!span(address,4,RAM_BASE,IDENTITY_END))return 0;
     *word=*(const volatile uint32_t *)(uintptr_t)address;return 1;
 }
-/* The exact original TTBR and its selected low identity sections are checked
+/* The exact original pnl_native()->v_ttbr and its selected low identity sections are checked
  * before these identity-addressed page-table reads. The final 2 MiB and
  * task stacks may use original coarse small/large pages, not identity VAs.
  * Domain0 is the observed manager domain. Other domains/fine/tiny mappings
  * are deliberately refused instead of guessing their access semantics. */
 static int translate(const struct pnl_live_cpu *c,uint32_t va,uint32_t *pa) {
     uint32_t l1,l2,kind;
-    if(!cpu_profile(c)||!table_word(TTBR+4u*(va>>20),&l1)||((l1>>5)&15u))return 0;
+    if(!cpu_profile(c)||!table_word(pnl_native()->v_ttbr+4u*(va>>20),&l1)||((l1>>5)&15u))return 0;
     kind=l1&3u;
     if(kind==2u)*pa=(l1&0xfff00000u)|(va&0xfffffu);
     else if(kind==1u) {
@@ -112,6 +122,19 @@ static int custom_mutex(struct pnl_live_context *c,uint32_t m) {
     return semaphore(c,m+16);
 }
 static int code_identity(struct pnl_live_context *c) {
+#ifdef PN_UNIFIED
+    if (pnl_native() == &peer_layout) {
+        /* These windows are within the immutable identity map checked above.
+         * Retain the same spans without shipping a second copy of stock code. */
+        for (unsigned i = 0; i < sizeof(peer_code) / sizeof(*peer_code); ++i) {
+            const struct pnl_live_window *w = peer_code + i;
+            if (!span(w->address, w->size, RAM_BASE, IDENTITY_END) ||
+                pn_platform_identity_crc32((const void *)w->address, w->size) != w->crc)
+                return fail(c, PNL_LIVE_CODE, w->address);
+        }
+        return 0;
+    }
+#endif
     uint8_t actual[32];
     for(uint32_t i=0;i<PNL_STOCK_RANGE_COUNT;i++) {
         const struct pnl_stock_range *r=&pnl_stock_ranges[i];
@@ -130,10 +153,10 @@ static int task(struct pnl_live_context *c) {
     struct pnl_live_cpu now;uint32_t t,lo,hi,pa;
     pnl_live_cpu_read(&now);
     if(!cpu_profile(&now)||(now.cpsr&0xc0u)!=0xc0u)return fail(c,PNL_LIVE_CPU,now.cpsr);
-    t=word(c,CURRENT);
-    if(!span(t,0x5c,RAM_BASE,RAM_END)||t!=word(c,EXECUTE)||
+    t=word(c,pnl_native()->v_current);
+    if(!span(t,0x5c,RAM_BASE,RAM_END)||t!=word(c,pnl_native()->v_execute)||
         word(c,t+12)!=0x5441534bu||byte(c,t+0x18)||byte(c,t+0x5a)||
-        byte(c,t+0x1b)>1u||word(c,t+0x38)||word(c,PROTECT)||word(c,PROTECT+4)||c->error)
+        byte(c,t+0x1b)>1u||word(c,t+0x38)||word(c,pnl_native()->v_protect)||word(c,pnl_native()->v_protect+4)||c->error)
         return fail(c,PNL_LIVE_TASK,t);
     if(c->task&&c->task!=t)return fail(c,PNL_LIVE_TASK,t);
     lo=word(c,t+0x24);hi=word(c,t+0x28);
@@ -186,52 +209,52 @@ static int task(struct pnl_live_context *c) {
 }
 int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
                          uint32_t same_owner,uint32_t check_code) {
-    static const uint32_t ops[27]=PNL_REL_OPS;
-    static const uint32_t device_ops[5]=PNL_DEVICE_OPS;
+    const uint32_t *ops=pnl_native()->rel;
+    const uint32_t *device_ops=pnl_native()->fx;
     uint32_t table,entries,count,tm,lm,sm,drive,volume,dt,held=0;
     if(!c||attached>1u||same_owner>2u||check_code>1u)return PNL_LIVE_ARGUMENT;
     c->error=0;c->detail=0;
     if(!cpu_profile(&c->entry))return fail(c,PNL_LIVE_CPU,c->entry.control);
     for(uint32_t i=0x100u;i<(IDENTITY_END>>20);i++) {
         uint32_t x;
-        if(!table_word(TTBR+4u*i,&x)||x!=((i<<20)|0xc1eu))
-            return fail(c,PNL_LIVE_MAPPING,TTBR+4u*i);
+        if(!table_word(pnl_native()->v_ttbr+4u*i,&x)||x!=((i<<20)|0xc1eu))
+            return fail(c,PNL_LIVE_MAPPING,pnl_native()->v_ttbr+4u*i);
     }
     if(check_code&&code_identity(c))return c->error;
     if(task(c))return c->error;
     if(same_owner&&byte(c,c->task+0x1b))return fail(c,PNL_LIVE_PREEMPTION,c->task);
-    for(uint32_t i=0;i<8;i++)if(semaphore(c,LOCKS+40u*i))return c->error;
+    for(uint32_t i=0;i<8;i++)if(semaphore(c,pnl_native()->v_locks+40u*i))return c->error;
     for(uint32_t i=0;i<10;i++) {
-        if(word(c,FILES+16u*i+8)&1u) {
+        if(word(c,pnl_native()->v_files+16u*i+8)&1u) {
 #ifdef PNL_LOG_CLOSE
             /* The initial CX observation must check the native callbacks,
              * volume and locks before the logger can make a VFS call. */
             if(attached && !same_owner && check_code && c->stage==1) {
-                held=FILES+16u*i;
+                held=pnl_native()->v_files+16u*i;
             } else
 #endif
-            return fail(c,PNL_LIVE_HANDLES,FILES+16u*i);
+            return fail(c,PNL_LIVE_HANDLES,pnl_native()->v_files+16u*i);
         }
-        if(i&&(word(c,MOUNTS+40u*i+12)&1u))return fail(c,PNL_LIVE_MOUNT,MOUNTS+40u*i);
-        if(i&&(word(c,DRIVERS+0x88u*i+8)&1u))return fail(c,PNL_LIVE_MOUNT,DRIVERS+0x88u*i);
+        if(i&&(word(c,pnl_native()->v_mounts+40u*i+12)&1u))return fail(c,PNL_LIVE_MOUNT,pnl_native()->v_mounts+40u*i);
+        if(i&&(word(c,pnl_native()->v_drivers+0x88u*i+8)&1u))return fail(c,PNL_LIVE_MOUNT,pnl_native()->v_drivers+0x88u*i);
     }
     /* Registration stores an eight-byte name area; bytes after REL's NUL
      * are not padding (the actual table contains adjacent "fx0" bytes). */
-    if(word(c,DRIVERS)!=0x004c4552u||word(c,DRIVERS+8)!=1u||
-        word(c,MOUNTS)!=DRIVERS+0x14u||word(c,MOUNTS+4)!=DRIVERS||
-        word(c,MOUNTS+8)!=DEVICE||half(c,MOUNTS+20)||half(c,MOUNTS+22)!=1u||
-        word(c,MOUNTS+32)!=0x78660041u||word(c,MOUNTS+36)!=0x00303030u||c->error)
-        return fail(c,PNL_LIVE_MOUNT,MOUNTS);
-    for(uint32_t i=0;i<27;i++)if(word(c,DRIVERS+0x14u+4u*i)!=ops[i])
-        return fail(c,PNL_LIVE_CODE,DRIVERS+0x14u+4u*i);
-    for(uint32_t i=0;i<5;i++)if(word(c,DEVICE+4u*i)!=device_ops[i])
-        return fail(c,PNL_LIVE_CODE,DEVICE+4u*i);
-    if(word(c,DRIVERS+12)!=attached||word(c,DEVICE+28)!=attached||
-        word(c,MOUNTS+12)!=attached||word(c,MOUNTS+16)!=attached||
-        ((word(c,MOUNTS+28)!=0u)!=attached)||half(c,DEVICE+20)!=1u||c->error)
-        return fail(c,PNL_LIVE_REFERENCES,MOUNTS);
-    table=word(c,TABLE_SLOT);tm=word(c,table);entries=word(c,table+4);count=half(c,table+8);
-    lm=word(c,LIST_MUTEX);sm=word(c,SERIAL_MUTEX);
+    if(word(c,pnl_native()->v_drivers)!=0x004c4552u||word(c,pnl_native()->v_drivers+8)!=1u||
+        word(c,pnl_native()->v_mounts)!=pnl_native()->v_drivers+0x14u||word(c,pnl_native()->v_mounts+4)!=pnl_native()->v_drivers||
+        word(c,pnl_native()->v_mounts+8)!=pnl_native()->v_device||half(c,pnl_native()->v_mounts+20)||half(c,pnl_native()->v_mounts+22)!=1u||
+        word(c,pnl_native()->v_mounts+32)!=0x78660041u||word(c,pnl_native()->v_mounts+36)!=0x00303030u||c->error)
+        return fail(c,PNL_LIVE_MOUNT,pnl_native()->v_mounts);
+    for(uint32_t i=0;i<27;i++)if(word(c,pnl_native()->v_drivers+0x14u+4u*i)!=ops[i])
+        return fail(c,PNL_LIVE_CODE,pnl_native()->v_drivers+0x14u+4u*i);
+    for(uint32_t i=0;i<5;i++)if(word(c,pnl_native()->v_device+4u*i)!=device_ops[i])
+        return fail(c,PNL_LIVE_CODE,pnl_native()->v_device+4u*i);
+    if(word(c,pnl_native()->v_drivers+12)!=attached||word(c,pnl_native()->v_device+28)!=attached||
+        word(c,pnl_native()->v_mounts+12)!=attached||word(c,pnl_native()->v_mounts+16)!=attached||
+        ((word(c,pnl_native()->v_mounts+28)!=0u)!=attached)||half(c,pnl_native()->v_device+20)!=1u||c->error)
+        return fail(c,PNL_LIVE_REFERENCES,pnl_native()->v_mounts);
+    table=word(c,pnl_native()->v_table_slot);tm=word(c,table);entries=word(c,table+4);count=half(c,table+8);
+    lm=word(c,pnl_native()->v_list_mutex);sm=word(c,pnl_native()->v_serial_mutex);
     if(!span(table,12,RAM_BASE,RAM_END)||!count||count>256u||
         !span(entries,count*0x368u,RAM_BASE,RAM_END)||c->error)
         return fail(c,PNL_LIVE_HANDLES,table);
@@ -240,8 +263,8 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
     if(custom_mutex(c,tm)||custom_mutex(c,lm)||custom_mutex(c,sm))return c->error;
     for(uint32_t i=0;!held && i<count;i++)if(word(c,entries+i*0x368u+0x35cu))
         return fail(c,PNL_LIVE_HANDLES,entries+i*0x368u);
-    if(word(c,SPECIAL_DRIVE))return fail(c,PNL_LIVE_LOCK,SPECIAL_DRIVE);
-    drive=word(c,DRIVE_HEAD);
+    if(word(c,pnl_native()->v_special_drive))return fail(c,PNL_LIVE_LOCK,pnl_native()->v_special_drive);
+    drive=word(c,pnl_native()->v_drive_head);
     if(!attached) {
         /* Native detach frees the old drive and its mutex. Never dereference
          * the saved freed address. A single-volume baseline now has no head. */
@@ -293,7 +316,7 @@ int32_t pnl_live_begin(struct pnl_live_context *c) {
     pnl_live_interrupts(0xc0u);c->stage=1;
     status=pnl_live_validate(c,1,0,1);
 #ifdef PNL_LOG_CLOSE
-    if(status==PNL_LIVE_HANDLES && c->drive && span(c->detail,16,FILES,FILES+160u)) {
+    if(status==PNL_LIVE_HANDLES && c->drive && span(c->detail,16,pnl_native()->v_files,pnl_native()->v_files+160u)) {
         c->error=0;
         c->log_worker=logger_owner(c);
         if(c->log_worker)status=0;
@@ -313,9 +336,9 @@ int32_t pnl_live_begin(struct pnl_live_context *c) {
         /* Native helper flushes, closes and marks the stock stream
          * closed. Never change a descriptor, task or flag by hand. */
         pnl_live_interrupts(0);
-        ((void(*)(void))PNL_LOG_CLOSE)();
+        ((void(*)(void))pnl_native()->v_log_close)();
         pnl_live_interrupts(0xc0u);
-        c->log_paused=word(c,PNL_LOG_STATE+0x1c)==1u;
+        c->log_paused=word(c,pnl_native()->v_log_state+0x1c)==1u;
         if(!c->log_paused) {
             restore_scheduling(c);
             return fail(c,PNL_LIVE_LOGGER,c->log_worker);

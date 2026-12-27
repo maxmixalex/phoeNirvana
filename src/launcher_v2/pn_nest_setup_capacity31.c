@@ -11,9 +11,9 @@ static int identity(const struct pnnest_rel_host *host, const struct pnnest_hand
                     struct namespace_identity *id) {
     uint32_t q=host->mount,d=q;
     if(!q){
-        if(FN(int32_t (*)(void),0x1036a0e8u)()!=0)return -6102;
-        q=FN(uint32_t (*)(const char *),0x1036d4bcu)(r->launcher_queue);
-        d=FN(uint32_t (*)(const char *),0x1036d4bcu)(r->host_documents);
+        if(FN(int32_t (*)(void),host->drive_getter)()!=0)return -6102;
+        q=FN(uint32_t (*)(const char *),host->resolver)(r->launcher_queue);
+        d=FN(uint32_t (*)(const char *),host->resolver)(r->host_documents);
     }
     uint32_t drive=*(const volatile uint32_t *)(uintptr_t)host->drive_head;
     if(q!=d||!aligned(host,q,0x20))return -6102;
@@ -61,6 +61,12 @@ int pnnest_launcher_argument31(const char *program,const char *documents,const c
 }
 int pnnest_launcher_capture31(struct pnnest_handoff *out,uint32_t bytes,
                              const char *program,uint32_t signature) {
+#ifdef PN_UNIFIED
+    const struct pnnest_rel_host *host=pnnest_launcher_rel();
+    if(!host||host->mount||
+       (signature!=host->signature&&signature!=*(const volatile uint32_t*)0x10000020u))return -6101;
+    signature=host->signature;
+#endif
     if(!out||bytes!=PNNEST_BOOT_CONTEXT_BYTES||signature!=PNNEST_STOCK_SIGNATURE)return -6101;
     const char *documents=FN(const char *(*)(void),0x10005d40u)();
     const char *normalized;

@@ -22,6 +22,9 @@ def check(build: Path, *, cx: bool) -> None:
     end = ctx + 0xFFF0
     cpu.mem_map(CODE, end + 16 - CODE)
     cpu.mem_write(CODE, binary)
+    # Live VFS selects the board ABI from the original reset vector.
+    cpu.mem_map(0x10000000, 4096)
+    cpu.mem_write(0x10000020, struct.pack("<I", 0x103B1860 if cx else 0x102DC6B0))
     if cx:
         prefix = "cx_"
         ttbr, task, current = 0x11344000, 0x1141F754, 0x1140760C

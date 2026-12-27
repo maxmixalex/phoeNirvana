@@ -1,0 +1,3 @@
+from pathlib import Path
+
+def cx_welcome(out: Path, stem: str) -> bytes: ...

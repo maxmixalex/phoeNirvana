@@ -1,4 +1,4 @@
-"""Resource and model inputs from a local CX II non-CAS update."""
+"""Resource and model inputs from an original CX II update."""
 
 from __future__ import annotations
 
@@ -12,7 +12,13 @@ from .image import inspect
 RESOURCES = ("samples.zip", "resources.zip", "embedresources.zip")
 
 
-class Package:
+class Update:
+    """Read the signed archive as supplied. The stock installer verifies it."""
+
+    @property
+    def model(self) -> str:
+        return "cx2-cas" if self.image.cas else "cx2"
+
     def __init__(self, source: Path):
         self.path = source
         with zipfile.ZipFile(source) as z:
@@ -23,14 +29,15 @@ class Package:
             if not index or index[0].filename != "manifest.txt" or index[0].file_size > 16384:
                 raise ValueError("expected a CX II manifest")
             header = z.read("manifest.txt").splitlines()
-            if len(header) < 2 or not re.fullmatch(rb"#\s*TI-Nspire\.tco2\s*", header[0]):
-                raise ValueError("expected a CX II non-CAS update")
-            self.version = header[1].strip().decode("ascii")
+            if len(header) < 2:
+                raise ValueError("truncated CX II manifest")
             self.image = inspect(z)
-            if self.image.cas or self.image.version != self.version:
-                raise ValueError("the OS descriptor does not match the non-CAS manifest")
-            if self.version != "6.40.74":
-                raise ValueError("resource layout is defined for OS 6.4.0.74")
+            suffix = b"tcc2" if self.image.cas else b"tco2"
+            self.version = header[1].strip().decode("ascii")
+            if self.image.version != self.version or not re.fullmatch(
+                rb"#\s*TI-Nspire\." + suffix + rb"\s*", header[0]
+            ):
+                raise ValueError("the OS descriptor does not match the manifest")
 
     def get(self, name: str, limit: int) -> bytes:
         with zipfile.ZipFile(self.path) as z:
@@ -60,4 +67,14 @@ class Package:
                 entry.create_system = 3
                 entry.external_attr = 0o100444 << 16
                 out.writestr(entry, data)
-        return {"phoe-os.tco2": stream.getvalue(), "phoe-embed.zip": members["embedresources.zip"]}
+        name = "phoe-os.tcc2" if self.image.cas else "phoe-os.tco2"
+        return {name: stream.getvalue(), "phoe-embed.zip": members["embedresources.zip"]}
+
+
+class Package(Update):
+    """The legacy blank-disk factory still assumes the 6.4 non-CAS layout."""
+
+    def __init__(self, source: Path):
+        super().__init__(source)
+        if self.image.cas or self.version != "6.40.74":
+            raise ValueError("this factory expects CX II non-CAS 6.4.0.74")

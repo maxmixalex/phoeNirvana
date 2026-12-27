@@ -601,6 +601,7 @@ void unknown_9008_write(uint32_t addr, uint32_t value) {
 
 /* 90090000 */
 struct rtc_state rtc;
+extern uint32_t pn_rtc_seconds(void);
 
 void rtc_reset() {
     rtc.offset = 0;
@@ -608,7 +609,7 @@ void rtc_reset() {
 
 uint32_t rtc_read(uint32_t addr) {
     switch (addr & 0xFFFF) {
-        case 0x00: return time(NULL) - rtc.offset;
+        case 0x00: return pn_rtc_seconds() - rtc.offset;
         case 0x14: return 0;
         case 0xFE0: return 0x31;
         case 0xFE4: return 0x10;
@@ -620,7 +621,7 @@ uint32_t rtc_read(uint32_t addr) {
 void rtc_write(uint32_t addr, uint32_t value) {
     switch (addr & 0xFFFF) {
         case 0x04: return;
-        case 0x08: rtc.offset = time(NULL) - value; return;
+        case 0x08: rtc.offset = pn_rtc_seconds() - value; return;
         case 0x0C: return;
         case 0x10: return;
         case 0x1C: return;

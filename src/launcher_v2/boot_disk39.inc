@@ -237,6 +237,13 @@ static void bd_inode(uint8_t* p, unsigned number, unsigned size, unsigned flags)
     }
     bd_set(p + 40, flags);
 }
+static void bd_name(uint8_t* q, const struct bd_spec* d, unsigned n) {
+    q[1] = (uint8_t)d->key;
+    q[2] = (uint8_t)(d->key >> 8);
+    q[7] = (uint8_t)(n * 2);
+    for (unsigned k = 0; k < n; k++)
+        q[18 + 2 * k + (k >= 7 ? 2 : 0)] = (uint8_t)d->name[k];
+}
 static int bd_directory(struct bd_job* j, unsigned parent) {
     uint8_t* p = j->temp;
     bd_inode(p, parent ? j->node[parent - 1].number : 2, 0, parent ? 0x11100 : 0x11040);
@@ -248,17 +255,13 @@ static int bd_directory(struct bd_job* j, unsigned parent) {
         unsigned n = length(d->name), size = n > 7 ? 48 : 32;
         uint8_t* q = p + index;
         q[0] = 128;
-        q[1] = (uint8_t)d->key;
-        q[2] = (uint8_t)(d->key >> 8);
+        bd_name(q, d, n);
         q[3] = (uint8_t)size;
-        q[7] = (uint8_t)(n * 2);
         q[9] = d->kind == BD_DIR ? 3 : 1;
         bd_set(q + 11, j->node[i].number);
         q[16] = size == 48 ? 2 : 1;
         if (size == 48)
             q[32] = 1;
-        for (unsigned k = 0; k < n; k++)
-            q[18 + 2 * k + (k >= 7 ? 2 : 0)] = (uint8_t)d->name[k];
         index += size;
     }
     bd_set(p + 8, index - 64);
@@ -414,6 +417,7 @@ struct bd_install {
     uint8_t *meta, *maps, *index, *inode, *indirect, *entries;
     unsigned capacity, external, extra;
     unsigned map_at[2], index_at, ids[2], free, used, next, gen;
+    unsigned rename_lba, rename_at;
 };
 static int bd_write(struct bd_job* j, unsigned lba, unsigned n, const uint8_t* p) {
     unsigned bytes = n * BD_SEC;
@@ -463,11 +467,31 @@ static unsigned bd_entry(struct bd_install* u, unsigned id) {
         return 0;
     return bd_u32(u->entries + 4 * id);
 }
+static int bd_named(const uint8_t* q, const char* name) {
+    unsigned n = length(name);
+    if (q[7] != n * 2)
+        return 0;
+    for (unsigned k = 0; k < n; k++) {
+        const uint8_t* c = q + 18 + k * 2 + (k >= 7 ? 2 : 0);
+        if (c[0] != (uint8_t)name[k] || c[1])
+            return 0;
+    }
+    return 1;
+}
 static int bd_load_maps(struct bd_install* u) {
     struct bd_job* j = u->j;
     uint8_t* p = j->temp;
     if (!bd_read(j, BD_HDR, 1, p) || bd_u32(p + 96) != j->maps)
         return 0;
+    /* The archive extension belongs to the guest edition, not the host.
+     * Both factory names have exactly the same on-disk record length. */
+    unsigned edition = bd_u32(p + BD_META + 8) >> 24;
+    const char* prior = 0;
+    if (edition != j->os.os_id >> 24) {
+        prior = edition == 0x1du ? "phoe-os.tco2" : "phoe-os.tcc2";
+        if (same(prior, j->file[0].name))
+            return 0;
+    }
     u->map_at[0] = bd_u32(p + 80) - j->maps;
     u->map_at[1] = bd_u32(p + 84) - j->maps;
     if (!u->map_at[0] || u->map_at[0] >= j->sectors || u->map_at[1] != u->map_at[0] + j->maps + 1 ||
@@ -523,12 +547,14 @@ static int bd_load_maps(struct bd_install* u) {
         return 0;
     if (bd_u32(u->entries) != 0x58444e49u)
         return 0;
-    if (!bd_fetch(j, bd_entry(u, 2), p) || bd_u32(p) != 0x444f4e49u || bd_u32(p + 4) != 2)
+    unsigned root = bd_entry(u, 2);
+    if (!bd_fetch(j, root, p) || bd_u32(p) != 0x444f4e49u || bd_u32(p + 4) != 2)
         return 0;
     unsigned dirbytes = bd_u32(p + 8);
     if (bd_u32(p + 40) == 0x11041u) {
         /* The two factory entries always precede user-added root files. */
-        if (!bd_fetch(j, bd_u32(p + 64), p))
+        root = bd_u32(p + 64);
+        if (!bd_fetch(j, root, p))
             return 0;
         if (dirbytes > BD_SEC)
             dirbytes = BD_SEC;
@@ -542,18 +568,18 @@ static int bd_load_maps(struct bd_install* u) {
             continue;
         for (unsigned i = 0; i < 2; i++) {
             const struct bd_spec* spec = j->file + i;
-            unsigned n = length(spec->name);
-            if (q[7] != n * 2 || (q[1] | (unsigned)q[2] << 8) != spec->key)
+            if (!i && prior) {
+                if (bd_named(q, spec->name))
+                    return 0;
+                if (!bd_named(q, prior))
+                    continue;
+                u->rename_lba = root;
+                u->rename_at = (unsigned)(q - j->temp);
+            } else if ((q[1] | (unsigned)q[2] << 8) != spec->key || !bd_named(q, spec->name))
                 continue;
-            unsigned k = 0;
-            while (k < n) {
-                const uint8_t* c = q + 18 + k * 2 + (k >= 7 ? 2 : 0);
-                if (c[0] != (uint8_t)spec->name[k] || c[1])
-                    break;
-                ++k;
-            }
-            if (k == n)
-                u->ids[i] = bd_u32(q + 11);
+            if (u->ids[i])
+                return 0;
+            u->ids[i] = bd_u32(q + 11);
         }
     }
     return u->ids[0] >= 5 && u->ids[1] >= 5 && u->ids[0] != u->ids[1];
@@ -660,6 +686,13 @@ static int bd_rebuild(struct bd_install* u) {
             return 0;
     if (!bd_copy_to(j, BD_HDR + j->sectors))
         return 0;
+    if (u->rename_lba) {
+        if (!bd_fetch(j, u->rename_lba, j->temp))
+            return 0;
+        bd_name(j->temp + u->rename_at, j->file, length(j->file[0].name));
+        if (!bd_write(j, u->rename_lba, 1, j->temp))
+            return 0;
+    }
     for (unsigned i = 0; i < 2; i++)
         if (!bd_write(j, bd_entry(u, u->ids[i]), 1, u->inode + i * BD_SEC))
             return 0;

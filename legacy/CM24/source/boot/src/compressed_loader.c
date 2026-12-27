@@ -634,7 +634,6 @@ int pn_main(int argc, char **argv) {
 #endif
     const struct host *host = host_profile(signature);
     if (!cx && (!host || host->model != PN_EXPECTED_MODEL ||
-        !pn_board_matches_guest(host->product, PN_GUEST_CAS) ||
         (*(volatile uint32_t *)0x900a0000u & 0x00ffffffu) != 0x101)) {
         error_message("This launcher does not match the original OS or hardware model."); return 1;
     }

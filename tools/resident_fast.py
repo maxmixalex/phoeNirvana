@@ -107,14 +107,47 @@ def install_ecc_words(image: bytearray, pages: dict[int, int], output: Path, *, 
     struct.pack_into("<I", image, start, branch(loop, helper))
 
 
+class Fifo(NamedTuple):
+    address: int
+    port: int  # frame offset, zero for register arguments
+    slot: int
+    original: int
+
+
 class Loops(NamedTuple):
     copies: tuple[int, int]
     hamming: int
     lock: int
+    read_fifo: int
+    groups: int
+    interleave: int
+    writes: tuple[Fifo, ...]
 
 
-CM_LOOPS = Loops((0x1037EF30, 0x103AFF20), 0x10390610, 0x11E000F8)
-CX_LOOPS = Loops((0x10457470, 0x104891D4), 0x10468EB8, 0x131000F8)
+CM_LOOPS = Loops(
+    (0x1037EF30, 0x103AFF20),
+    0x10390610,
+    0x11E000F8,
+    0x10388F64,
+    0x103B4E68,
+    0x1036FA08,
+    (
+        Fifo(0x10389528, 8, 12, 0x747937CC),
+        Fifo(0x10389750, 12, 8, 0x8C71FEE2),
+    ),
+)
+CX_LOOPS = Loops(
+    (0x10457470, 0x104891D4),
+    0x10468EB8,
+    0x131000F8,
+    0x10461710,
+    0x1048F25C,
+    0x10447FD0,
+    (
+        Fifo(0x10461BE0, 0, 0, 0x13E88D66),
+        Fifo(0x10461F90, 16, 12, 0x8F738CCA),
+    ),
+)
 
 
 def install_resident_fast(
@@ -129,24 +162,36 @@ def install_resident_fast(
         check=True,
     )
 
-    def replace(pc: int, size: int, before: int, offset: int, code: bytearray) -> None:
+    def replace(pc: int, size: int, before: int, code: bytearray) -> None:
         start = pages[pc & -4096] + pc % 4096
         last = pc + size - 1
         if (
             pages[last & -4096] + last % 4096 != start + size - 1
             or zlib.crc32(image[start : start + size]) != before
-            or not 0 < len(code) <= size - offset
+            or not 0 < len(code) <= size
         ):
             raise ValueError(f"unexpected resident service at {pc:#x}")
-        image[start + offset : start + offset + len(code)] = code
+        image[start : start + len(code)] = code
 
     copy = extract(obj, ".pn_copy")
-    if len(copy) != 0x34:
-        raise ValueError("word copy must fall through to the existing tail")
+    if len(copy) != 0x220:
+        raise ValueError("wrong unaligned copy destination")
     for addr in profile.copies:
-        replace(addr, 0x5C0, 0xAB68D908, 0x180, copy)
-    replace(profile.hamming, 0x108, 0xD0B803B6, 0, extract(obj, ".pn_hamming"))
-    replace(profile.lock, 32, 0xFA29DCD7, 0, extract(obj, ".pn_lock"))
+        replace(addr, 0x5C0, 0xAB68D908, copy[:0x1B4])
+    groups = extract(obj, ".pn_groups")
+    if len(groups) != 288:
+        raise ValueError("dirty group callback moved")
+    replace(profile.groups, 36, 0xCF6490AE, groups[:36])
+    replace(profile.groups + 204, 84, 0x472D42F5, groups[204:])
+    replace(profile.interleave, 416, 0x2007803E, extract(obj, ".pn_interleave"))
+    replace(profile.read_fifo, 44, 0x20CBE919, extract(obj, ".pn_read_fifo"))
+    # These routines share the actual FIFO accesses. Only the compiler's
+    # frame slots and the register/stack calling conventions differ.
+    for addr, port, index, crc in profile.writes:
+        section = f".pn_stack_{port}_{index}" if port else ".pn_write_fifo"
+        replace(addr, 72 if port else 44, crc, extract(obj, section))
+    replace(profile.hamming, 0x108, 0xD0B803B6, extract(obj, ".pn_hamming"))
+    replace(profile.lock, 32, 0xFA29DCD7, extract(obj, ".pn_lock"))
 
 
 def install_cm_poll(image: bytearray, output: Path) -> None:

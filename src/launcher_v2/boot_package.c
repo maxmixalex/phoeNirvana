@@ -18,7 +18,7 @@ struct os {
 _Static_assert(sizeof(struct os)==128,"PNOS header");
 struct part { uint32_t id,off,n,prefix; };
 struct index { char magic[8]; struct part parts[PN_RUNTIME_SLOTS]; uint32_t pad[2]; };
-_Static_assert(sizeof(struct index)==64,"Runtime directory");
+_Static_assert(sizeof(struct index)==208,"Runtime directory");
 _Static_assert(sizeof(struct pn_runtime_profile)==64,"Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
@@ -67,21 +67,21 @@ static int compatible(const struct pn_disk_progress* ui, uint32_t family, uint32
            pn_board_matches_guest(product,edition==0x1eu);
 }
 static int valid(const struct part* p) {
-    return p->id && p->off>=64 && p->off<16u<<20 && p->n && p->n<8u<<20;
+    return p->id && p->off>=sizeof(struct index) && p->off<16u<<20 && p->n && p->n<8u<<20;
 }
-/* Pair repeated IDs by slot. A unique ID is independent of file order.
- * Never fall back to another host's resident if one binding is missing. */
-static const struct part* binding(const struct index* host, const struct index* guest,
-                                  unsigned slot) {
-    uint32_t id=guest->parts[slot].id;
-    unsigned h=0,g=0,found=0;
+/* One resident per host memory layout. No positional relationship to
+ * the guest directory, and never fall back to a different layout. */
+static int resident(const struct index* host,uint32_t family,struct part* selected){
+    const struct part* found=0;
     for(unsigned i=0;i<PN_RUNTIME_SLOTS;i++){
-        if(host->parts[i].id==id){found=i;h++;}
-        if(guest->parts[i].id==id)g++;
+        const struct part* part=&host->parts[i];
+        if(part->id!=family)continue;
+        if(found||!valid(part)||part->prefix)return 0;
+        found=part;
     }
-    if(h!=g)return 0;
-    if(h==1)return &host->parts[found];
-    return host->parts[slot].id==id ? &host->parts[slot] : 0;
+    if(!found)return 0;
+    *selected=*found;
+    return 1;
 }
 static int header(const char* path,struct os* o){
     return read_at(path,0,o,sizeof(*o)) && same8(o->magic,"PNOS0001") &&
@@ -103,18 +103,17 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
     memcpy(p->guest,path,n-2);
     memcpy(p->host+n-2,"runtime/host.pnrt.tns",sizeof("runtime/host.pnrt.tns"));
     memcpy(p->guest+n-2,"runtime/guest.pnrt.tns",sizeof("runtime/guest.pnrt.tns"));
-    struct index host,guest;
-    if(!read_at(p->host,0,&host,sizeof(host))||!same8(host.magic,"PNHOST01"))return 0;
+    struct index index;
+    if(!read_at(p->host,0,&index,sizeof(index))||!same8(index.magic,"PNHOST02")||
+       !resident(&index,PN_BOARD_MODEL(ui->product),&p->h))return 0;
     void* f=pn_fopen(p->guest,"rb");
     if(!f)return 0;
-    int ok=pn_fread(&guest,1,sizeof(guest),f)==sizeof(guest)&&same8(guest.magic,"PNGUES01");
+    int ok=pn_fread(&index,1,sizeof(index),f)==sizeof(index)&&same8(index.magic,"PNGUES02");
     unsigned count=0;
     for(unsigned i=0;ok && i<PN_RUNTIME_SLOTS;i++){
-        const struct part* g=&guest.parts[i];
+        const struct part* g=&index.parts[i];
         if(!valid(g)||(!catalog && g->id!=p->os.id)||g->n<=128||
-           g->prefix>=g->n-128||g->off<64+sizeof(p->profile))continue;
-        const struct part* h=binding(&host,&guest,i);
-        if(!h||!valid(h))continue;
+           !g->prefix||g->prefix>=g->n-128||g->off<sizeof(index)+sizeof(p->profile))continue;
         struct pn_runtime_profile profile;
         if(pn_fseek(f,g->off-sizeof(profile),0)||
            pn_fread(&profile,1,sizeof(profile),f)!=sizeof(profile)||
@@ -129,7 +128,6 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
             if(!matches(&profile,&p->os))continue;
             p->profile=profile;
             p->g=*g;
-            p->h=*h;
         }
         count++;
     }
@@ -171,7 +169,7 @@ static unsigned plan(const char* path,const struct pn_disk_progress* ui,struct p
     unsigned n=0;
     for(unsigned i=0;path[i];i++)if(path[i]=='/')n=i;
     if(!header(path,&p->os)||!profiles(path,n,ui,p,0))return 0;
-    return p->g.n+p->os.body+p->h.n;
+    return p->g.n+p->os.body+p->h.n+(ui->cx?p->os.inverse:0u);
 }
 int pn_os_probe(const char* path,const struct pn_disk_progress* ui,struct pn_os_info* info){
     struct plan p;
@@ -217,7 +215,7 @@ static int read_parts(const char* path,const struct plan* source,struct sink s){
 #endif
     uint32_t expected;
     memcpy(&expected,header+36,sizeof(expected));
-    if(!append(&s,path,128,source->os.body)||
+    if(!append(&s,path,128,source->os.body+(source->profile.family==1u?source->os.inverse:0u))||
        !append(&s,source->guest,g.off+128,g.prefix)||
        !append(&s,source->host,h.off,h.n)||
        !append(&s,source->guest,g.off+128+g.prefix,g.n-128-g.prefix)||

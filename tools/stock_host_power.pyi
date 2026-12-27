@@ -1,0 +1,3 @@
+from pathlib import Path
+
+def install_host_power(image: bytearray, cx: bool, out: Path, inputs: Path) -> None: ...

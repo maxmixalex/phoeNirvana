@@ -7,7 +7,7 @@
 #define crc pn_platform_identity_crc32
 static int identity(const struct pn_cm_power_state *s){
     return s&&s->magic==MAGIC&&pn_platform_identity_valid(&s->identity)&&
-        s->identity.product==0x110u&&s->identity.ram_profile_bytes==0x02000000u&&
+        pn_power_product(s->identity.product)&&s->identity.ram_profile_bytes==0x02000000u&&
         s->identity_crc==crc(&s->identity,sizeof s->identity);
 }
 static uint32_t saved_crc(const struct pn_cm_power_state *s){
@@ -22,7 +22,7 @@ int pn_cm_adapter_capture(struct pn_cm_power_state *s,const struct pn_platform_i
     if(a>UINTPTR_MAX-sizeof *s||b>UINTPTR_MAX-sizeof *p||
        !(a+sizeof *s<=b||b+sizeof *p<=a))return 0;
     if(!pn_platform_identity_valid(p)||p->build_tag0!=t0||p->build_tag1!=t1||
-       p->product!=0x110u||p->ram_profile_bytes!=0x02000000u)return 0;
+       !pn_power_product(p->product)||p->ram_profile_bytes!=0x02000000u)return 0;
     unsigned char *d=(unsigned char *)s;for(unsigned i=0;i<sizeof *s;i++)d[i]=0;
     s->identity=*p;s->identity_crc=crc(&s->identity,sizeof s->identity);
     s->phase=PN_CM_ADAPTER_READY;s->magic=MAGIC;return 1;

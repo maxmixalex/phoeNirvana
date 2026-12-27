@@ -219,7 +219,7 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
     lcd->valid = PN_LCD_BOOT_VALID_CLCD;
     if (!active_frame(t, fb))
         rc = -54;
-    else if (!(cx_read_stock(PNL_STOCK_SELECTION, &power, 0) & CX_STOCK_POWER) ||
+    else if (!(cx_read_stock(*(const volatile uint32_t*)0x10000020u, &power, 0) & CX_STOCK_POWER) ||
              cx_capture_adc(&b->adc))
         rc = -55;
     else if (power.battery.low_flag)
@@ -298,16 +298,19 @@ int pn_cx_status(int rc, uint32_t detail) {
     return report(rc, failure(rc));
 }
 
+static int pn_cx_stock_signature(uint32_t signature) {
+    return signature == PNL_STOCK_SELECTION || signature == 0x103b1e60u;
+}
 int pn_cx_host(uint32_t signature) {
-    if (signature != PNL_STOCK_SELECTION)
+    if (!pn_cx_stock_signature(signature))
         return 0;
     if (!available(14) || !available(30))
         return -1;
     uint32_t mode;
     __asm__ volatile("mrs %0,cpsr" : "=r"(mode));
-    if ((mode & 0x3fu) != 0x13u || !hwtype() || subtype() != 0 ||
+    if ((mode & 0x3fu) != 0x13u || !hwtype() ||
         (*(volatile const uint32_t*)0x900a0000u & 0xffffffu) != 0x101u)
-        return report(-40, "Use a supported first-generation CX non-CAS host.");
+        return report(-40, "Use a supported first-generation CX host.");
     static const uint8_t ids[] = {0, 1, 2, 3, 5, 6, 15, 16, 19, 20, 33, 61, 74, 89};
     for (unsigned i = 0; i < sizeof ids; i++)
         if (!available(ids[i]))

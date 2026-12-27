@@ -9,7 +9,7 @@
 #ifdef PN_POWER_CX
 #define PN_CM_SAVE_GLOBAL 0x1138da4cu
 #define PN_POWER_CALLBACK 0x101070b8u
-#define PN_POWER_PRODUCT 0x100u
+static inline int pn_power_product(uint32_t value) {return value==0x100u || value==0xf0u;}
 #define PN_POWER_RAM 0x04000000u
 #define PN_POWER_DMA_STATE 0x11366e30u /* synchronous guest transport */
 #define PN_POWER_UNWIND 0x101073c8u
@@ -17,7 +17,7 @@
 #else
 #define PN_CM_SAVE_GLOBAL 0x113f724cu
 #define PN_POWER_CALLBACK 0x101072e4u
-#define PN_POWER_PRODUCT 0x110u
+static inline int pn_power_product(uint32_t value) {return value==0x110u || value==0x120u;}
 #define PN_POWER_RAM 0x02000000u
 #define PN_POWER_DMA_STATE 0xbc00001cu
 #define PN_POWER_UNWIND 0x101075f4u

@@ -50,7 +50,7 @@ int pn_cm_power_borrow(const struct pn_cm_power_memory *m,
     unsigned char header[256];
     if(!m||!m->read||!m->write||!m->publish_code||!p||!out)return PN_CM_POWER_GUARD;
     out->state=out->backup=out->entry=out->bytes=0;
-    if(p->asic!=0x101u||p->product!=0x110u||p->ram_bytes!=0x02000000u||
+    if(p->asic!=0x101u||!pn_power_product(p->product)||p->ram_bytes!=0x02000000u||
        (p->cpsr&0xc0u)!=0xc0u||p->ttbr!=0xa4004000u||
        p->dma_enabled||(p->lcd_control&1u))return PN_CM_POWER_GUARD;
     if(!read32(m,PN_CM_SAVE_GLOBAL+0xacu,&count))return PN_CM_POWER_READ;

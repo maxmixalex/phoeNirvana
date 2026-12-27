@@ -21,9 +21,11 @@ struct layout {
     uint32_t features, scale, calibration, monitor, charge, source, flags;
     uint32_t panel, panel_ref;
 };
-static const struct layout layouts[] = {{0x103b1860, 0x11363aa8, 0x1128ece4, 0x11369b54, 0x11369cf0,
-                                         0x11369ed4, 0x1128eedc, 0x11369fcc, 0x11349890,
-                                         0x10024c98}};
+static const struct layout layouts[] = {
+    {0x103b1860, 0x11363aa8, 0x1128ece4, 0x11369b54, 0x11369cf0, 0x11369ed4, 0x1128eedc, 0x11369fcc,
+     0x11349890, 0x10024c98},
+    {0x103b1e60, 0x113cbaa8, 0x112f3d5c, 0x113d1b54, 0x113d1cf0, 0x113d1ed4, 0x112f3f54, 0x113d1fcc,
+     0x113b1890, 0x10024c28}};
 
 static unsigned battery(const struct layout* l, struct cx_power* p) {
     uint32_t base = l->monitor;

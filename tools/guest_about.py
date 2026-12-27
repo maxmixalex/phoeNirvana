@@ -15,8 +15,8 @@ MODEL_CALL = (0x10A41398, 0x109D961C)
 PRODUCT_CALL = (0x10A414BC, 0x109D9718)
 PANEL_POINTER = (0x116C2CC0, 0x116D3380)
 PNUI = (0x11716000, 0x116FA000)
-# The immutable, paired critical module already has the launcher's PNPI
-# validator. CX suspend gets relinked during packaging so never bind to it.
+# Both the seed and the rebuilt power module own a PNPI validator.
+# The retained identity slot is fixed across those two links.
 IDENTITY = (0x116FDAE4, 0x11537FC0)
 UI = {
     "pnui_table": PNUI,
@@ -70,12 +70,23 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
         raise ValueError("unexpected Settings page")
     if not cx and struct.unpack_from("<I", image, 0x116FC9D4 - BASE)[0] + 16 != IDENTITY[cx]:
         raise ValueError("unexpected CM power capture destination")
-    validator = UI["pn_platform_identity_valid"][cx] - BASE
-    if struct.unpack_from("<II", image, validator + 0x114) != (0x49504E50, 0x00400001):
+    # Reapplying the shared edits to a release must resolve the same entry
+    # selected by the power ELF. Restrict the lookup to its own fixed slot.
+    lo, hi = (0x1536000, 0x1537FBC) if cx else (0x16FC000, 0x16FE000)
+    tag = struct.pack("<II", 0x49504E50, 0x00400001)
+    validator = image.find(tag, lo, hi) - 0x114
+    if (
+        validator < lo
+        or validator & 3
+        or image.count(tag, lo, hi) != 1
+        or struct.unpack_from("<II", image, validator) != (0xE92D4070, 0xE2504000)
+    ):
         raise ValueError("unexpected platform identity validator")
     start, end = REGIONS[cx]
     source = ROOT / "src/lifecycle"
-    flags = [f"-Wl,--defsym={name}={pair[cx]:#x}" for name, pair in UI.items()]
+    imports = {name: pair[cx] for name, pair in UI.items()}
+    imports["pn_platform_identity_valid"] = BASE + validator
+    flags = [f"-Wl,--defsym={name}={address:#x}" for name, address in imports.items()]
     flags.append(
         "-Wl,--defsym=pnui_revision=0x11537fbc"
         if cx

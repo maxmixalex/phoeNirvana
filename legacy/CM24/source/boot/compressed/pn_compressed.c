@@ -58,7 +58,8 @@ static void digest(const void* src, uint32_t bytes, unsigned char out[32]) {
             n = 65536u;
         Sha256_Update(&state, (const Byte*)src + done, n);
         done += n;
-        pnda_hash_progress(done, bytes);
+        if (bytes > PNCP_HEADER_BYTES)
+            pnda_hash_progress(done, bytes);
     }
 #else
     Sha256_Update(&state, (const Byte*)src, bytes);

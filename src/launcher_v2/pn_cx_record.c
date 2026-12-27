@@ -14,7 +14,10 @@
 struct profile {
     uint32_t os, length, getter[2];
 };
-static const struct profile profiles[] = {{0x103b1860u, 0x100002e4u, {0x100002f0u, 0x100002fcu}}};
+static const struct profile profiles[] = {
+    {0x103b1860u, 0x100002e4u, {0x100002f0u, 0x100002fcu}},
+    {0x103b1e60u, 0x100002e4u, {0x100002f0u, 0x100002fcu}},
+};
 
 static uint32_t value(uint32_t entry) {
     if (WORD(entry) != 0xe59f0000u || WORD(entry + 4) != 0xe12fff1eu)

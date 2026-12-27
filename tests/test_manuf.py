@@ -69,6 +69,7 @@ class Manuf(unittest.TestCase):
     def test_wrong_model_stops_before_launch(self) -> None:
         wrong = model_header().replace(b"\x00\x1d", b"\x00\x1c")
         self.source.write_bytes(logical(wrong))
+        self.assertEqual(read_manuf(self.source, cas=True), logical(wrong))
         output = self.source.with_name("output.img")
         package = Mock(spec=Package)
         with self.assertRaisesRegex(ValueError, "non-CAS"):

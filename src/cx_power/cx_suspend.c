@@ -9,7 +9,7 @@ int pn_cx_can_suspend(void) {
     const struct pn_platform_identity* p = (const void*)(0x10000000u + CX_POWER_ID_OFFSET);
     struct pn_cm_power_state* s = &pn_cm_power_state;
     if (!s->magic)
-        return pn_cm_adapter_capture(s, p, CX_POWER_GUEST, CX_POWER_ORIGINAL);
+        return pn_cm_adapter_capture(s, p, CX_POWER_TAG, p->original_OS_signature);
     return s->phase == PN_CM_ADAPTER_READY && pn_platform_identity_valid(&s->identity) &&
-           s->identity.product == PN_POWER_PRODUCT && s->identity.ram_profile_bytes == PN_POWER_RAM;
+           pn_power_product(s->identity.product) && s->identity.ram_profile_bytes == PN_POWER_RAM;
 }

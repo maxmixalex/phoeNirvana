@@ -1,4 +1,4 @@
-"""Guest 6.4 NavNet service selection for resident-backed systems."""
+"""Guest 6.x NavNet service selection for resident-backed systems."""
 
 import struct
 from collections.abc import Callable
@@ -18,8 +18,12 @@ class _Startup(NamedTuple):
 # Only guest layout matters here. Host model, stock OS and Ndless are unrelated.
 # These routines have different relative locations even within one OS release.
 _STARTUPS = (
-    _Startup(0x1003A0C4, 0x100BC538, 0x1003A9A0, 0x100BCEDC, 0x100B722C),  # CAS
-    _Startup(0x10039FB4, 0x100BC840, 0x1003A890, 0x100BD1E4, 0x100B7540),  # non-CAS
+    _Startup(0x1003A0C4, 0x100BC538, 0x1003A9A0, 0x100BCEDC, 0x100B722C),  # 6.4.0.74 CAS
+    _Startup(0x10039FB4, 0x100BC840, 0x1003A890, 0x100BD1E4, 0x100B7540),  # 6.4.0.74 non-CAS
+    _Startup(0x1003A0B0, 0x100BC554, 0x1003A98C, 0x100BCEF8, 0x100B7248),  # 6.3.0.119 CAS
+    _Startup(0x10039FA0, 0x100BC85C, 0x1003A87C, 0x100BD200, 0x100B755C),  # 6.3.0.119 non-CAS
+    _Startup(0x1003A0AC, 0x100BC544, 0x1003A988, 0x100BCEE8, 0x100B7238),  # 6.2.0.333 CAS
+    _Startup(0x10039F90, 0x100BC850, 0x1003A86C, 0x100BD1F4, 0x100B7550),  # 6.2.0.333 non-CAS
 )
 
 

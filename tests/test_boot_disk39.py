@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from boot_disk39 import DIR, EMBED, ENTRY, FILE, HEADER, LOG, MAGIC, PACKAGE
-from boot_layers import CX, digest
-from boot_package import PROFILE, bundle, pnos, write_pins
+from boot_layers import CM, CX, digest
+from boot_package import GUEST_TAG, HOST_TAG, PROFILE, bundle, pnos, write_pins
 
 if TYPE_CHECKING:
     from tests.model.disk_pages import compile_manager, identity, package
@@ -22,12 +22,18 @@ else:
 PAGE = 2048
 
 
-def resources(archive: bytes, embed: bytes) -> bytes:
+def resources(archive: bytes, embed: bytes, *, cas: bool = False) -> bytes:
     """Two archives, a log and editable files in a REL directory tree."""
     payload = bytearray(archive)
     rows = bytearray()
     for kind, name, parent, key, data in (
-        (PACKAGE, b"phoe-os.tco2", 0, 0xA5A0, archive),
+        (
+            PACKAGE,
+            b"phoe-os.tcc2" if cas else b"phoe-os.tco2",
+            0,
+            0xA588 if cas else 0xA5A0,
+            archive,
+        ),
         (EMBED, b"phoe-embed.zip", 0, 0x973C, embed),
         (LOG, b"phoe-log.bin", 0, 0xA63C, b"\xff" * PAGE),
         (DIR, b"documents", 0, 0x900B, b""),
@@ -151,7 +157,7 @@ class ResourceUpgrade(unittest.TestCase):
             rt = docs / "runtime"
             packages.mkdir(parents=True)
             rt.mkdir()
-            hosts = []
+            host = b"host"
             guests = []
             profiles = []
             archives = []
@@ -163,12 +169,11 @@ class ResourceUpgrade(unittest.TestCase):
                 outer = b"ZIP" + embeds + b"end"
                 archives.append((outer, embeds))
                 key = CX + index
-                host, prefix, suffix = b"host" + label, b"guest" + label, b"end"
+                prefix, suffix = b"guest" + label, b"end"
                 header = bytearray(b"PNCZ".ljust(128, b"\0"))
                 struct.pack_into("<I", header, 36, zlib.crc32(body + prefix + host + suffix))
                 profiles.append(PROFILE.pack(1, digest(body), label + b" Non-CAS"))
                 pins.append((key, 1, digest(body), bytes(header)))
-                hosts.append((key, host, 0))
                 guests.append((key, bytes(header) + prefix + suffix, len(prefix)))
                 dest = packages / f"version{index}.pnos.tns"
                 dest.write_bytes(pnos(key, body, b"", digest(body), resources(outer, embeds), 1))
@@ -178,8 +183,8 @@ class ResourceUpgrade(unittest.TestCase):
             )
             write_pins(root, [*pins, (0x1E064074, 2, bytes(32), bytes(128))])
             run = compile_manager(root, real=True)
-            (rt / "host.pnrt.tns").write_bytes(bundle(b"PNHOST01", hosts))
-            (rt / "guest.pnrt.tns").write_bytes(bundle(b"PNGUES01", guests, profiles))
+            (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(1, host, 0)]))
+            (rt / "guest.pnrt.tns").write_bytes(bundle(GUEST_TAG, guests, profiles))
 
             def keys(sequence: str, cut: str = "", expected: int = 0) -> str:
                 result = subprocess.run(
@@ -251,3 +256,46 @@ class ResourceUpgrade(unittest.TestCase):
                     ("phoe-os.tco2", "phoe-embed.zip"), archives[index], strict=True
                 ):
                     self.assertEqual(read_rel(disk, name)[2], expected)
+
+    def test_debug_edition_switch_renames_the_system_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / "documents"
+            rt = docs / "runtime"
+            rt.mkdir(parents=True)
+            (docs / "os").mkdir()
+            exe = compile_manager(root, real=True, debug_allow_cas=True)
+            host = b"resident"
+            profiles = []
+            guests = []
+            for key, edition in ((CX, b"Non-CAS"), (CM, b"CAS")):
+                body = edition * 30
+                archive = b"ZIP" + edition
+                manifest = resources(archive, edition, cas=key == CM)
+                path = docs / "os" / f"{key}.pnos.tns"
+                path.write_bytes(pnos(key, body, b"", digest(body), manifest, 1))
+                header = bytearray(b"PNCZ".ljust(128, b"\0"))
+                struct.pack_into("<I", header, 36, zlib.crc32(body + b"G" + host + b"S"))
+                guests.append((key, bytes(header) + b"GS", 1))
+                profiles.append(PROFILE.pack(1, digest(body), b"6.4.0.74 " + edition))
+            (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(1, host, 0)]))
+            (rt / "guest.pnrt.tns").write_bytes(bundle(GUEST_TAG, guests, profiles))
+
+            def menu(sequence: str) -> None:
+                subprocess.check_output([exe, root, "cx", sequence], timeout=15)
+
+            menu("1test;[6.4.0.74 Non-CAS]11")
+            disk = docs / "boot/test/disk.pnvd.tns"
+            _, instance = identity(disk)
+            document = read_rel(disk, "documents", "work.tns")
+            for key, old, new, name in (
+                (CM, "phoe-os.tco2", "phoe-os.tcc2", b"CAS"),
+                (CX, "phoe-os.tcc2", "phoe-os.tco2", b"Non-CAS"),
+            ):
+                menu("m511")
+                self.assertEqual(identity(disk), (key, instance))
+                self.assertEqual(read_rel(disk, new)[2], b"ZIP" + name)
+                self.assertEqual(read_rel(disk, "documents", "work.tns"), document)
+                with self.assertRaisesRegex(AssertionError, "missing REL entry"):
+                    read_rel(disk, old)
+                menu("!")

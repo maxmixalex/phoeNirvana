@@ -13,6 +13,8 @@ from resident_fast import (
     CX_ECC,
     CX_LOOPS,
     Ecc,
+    Fifo,
+    Loops,
     install_cm_poll,
     install_resident_fast,
 )
@@ -95,6 +97,14 @@ def check_loops(original: bytes, patched: bytearray, *, cx: bool) -> None:
         *range(arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R12 + 1),
     ]
     code_pages = {profile.hamming & -4096, profile.lock & -4096}
+    for pc in (
+        profile.read_fifo,
+        profile.groups,
+        profile.interleave,
+        *(op.address for op in profile.writes),
+    ):
+        code_pages.add(pc & -4096)
+    code_pages.add((profile.interleave + 415) & -4096)
     for pc in profile.copies:
         code_pages.update((pc & -4096, (pc + 0x5BF) & -4096))
 
@@ -128,7 +138,7 @@ def check_loops(original: bytes, patched: bytearray, *, cx: bool) -> None:
     # Read-modify-write edges, both directions of overlap and full 4-sector transactions.
     data = rng.randbytes(16640)
     for pc in profile.copies:
-        for n in (*range(18), 63, 2047, 2048, 8192):
+        for n in (*range(18), 31, 32, 33, 35, 36, 63, 64, 65, 67, 2047, 2048, 8192):
             for dst, src in (
                 (32, 8320),
                 (33, 8321),
@@ -158,7 +168,116 @@ def check_loops(original: bytes, patched: bytearray, *, cx: bool) -> None:
         cpu.mem_write(base, slots)
     for i in range(129):
         assert run(profile.lock | 1, i) == (base + 12 * i if i < 128 else 0)
-    print("Both resident copies, spare-area Hamming code and lock lookup match the original ARM")
+    # Exercise every possible byte in each lane alone and in random pairs.
+    # The original writes the high byte first, observable with aliased outputs.
+    for x in range(256):
+        for a, b, alias in ((0, x, 0), (x, 0, 0), (x, rng.randrange(256), x & 1)):
+            for cpu in (before, after):
+                cpu.mem_write(buf, b"----")
+            run(profile.interleave, a, b, buf + 1, buf + 2 - alias)
+            assert before.mem_read(buf, 4) == after.mem_read(buf, 4)
+
+    check_fifo(before, after, profile, buf, stack)
+    check_groups(before, after, profile.groups, buf, stack)
+    print("Forward copies, ECC, dirty group visits, PIO traces and locks match the original ARM")
+
+
+def check_fifo(before: un.Uc, after: un.Uc, profile: Loops, buf: int, stack: int) -> None:
+    """Check every FIFO access. Only the unmodified epilogue sends the commit word."""
+    port = 0x81280000
+    page = bytes(range(256)) * 9
+
+    def trace(cpu: un.Uc, words: int, writer: Fifo | None) -> tuple[list[int], bytes]:
+        data: list[int] = []
+
+        def access(c: un.Uc, kind: int, addr: int, size: int, value: int, userdata: object) -> None:
+            assert addr == port and size == 4
+            if kind == un.UC_MEM_READ:
+                assert not writer
+                value = len(data) + 0x100
+                c.mem_write(port, struct.pack("<I", value))
+            else:
+                assert writer
+            data.append(value)
+
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, 0xD3)
+        cpu.reg_write(arm.UC_ARM_REG_SP, stack - 64)
+        cpu.reg_write(arm.UC_ARM_REG_R11, stack)
+        cpu.mem_write(stack - 64, bytes(80))
+        cpu.mem_write(buf, page)
+        if writer:
+            start = writer.address
+            end = start + (72 if writer.port else 44)
+            if writer.port:
+                for off, n in ((-36, buf), (-writer.port, port), (4, words)):
+                    cpu.mem_write(stack + off, struct.pack("<I", n))
+            else:
+                cpu.reg_write(arm.UC_ARM_REG_R5, port)
+                cpu.reg_write(arm.UC_ARM_REG_R6, buf)
+                cpu.reg_write(arm.UC_ARM_REG_R7, words)
+        else:
+            start = profile.read_fifo
+            end = start + 44
+            cpu.reg_write(arm.UC_ARM_REG_R5, buf)
+            cpu.reg_write(arm.UC_ARM_REG_R6, words)
+            cpu.reg_write(arm.UC_ARM_REG_R7, port)
+        hook = cpu.hook_add(
+            un.UC_HOOK_MEM_READ | un.UC_HOOK_MEM_WRITE, access, begin=port, end=port + 4095
+        )
+        cpu.emu_start(start, end, count=20000)
+        cpu.hook_del(hook)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == end
+        assert len(data) == words - int(bool(writer))
+        if writer:
+            index = (
+                int.from_bytes(cpu.mem_read(stack - writer.slot, 4), "little")
+                if writer.port
+                else cpu.reg_read(arm.UC_ARM_REG_R4)
+            )
+            assert index == words - 1
+        return data, bytes(cpu.mem_read(buf, len(page)))
+
+    for cpu in before, after:
+        cpu.mem_map(port, 4096)
+    for words in (0, 1, 2, 3, 4, 15, 16, 17, 512, 528):
+        assert trace(before, words, None) == trace(after, words, None)
+        if words:
+            for writer in profile.writes:
+                assert trace(before, words, writer) == trace(after, words, writer)
+
+
+def check_groups(before: un.Uc, after: un.Uc, start: int, buf: int, fp: int) -> None:
+    """Preserve dirty callback count, order, offsets, flags and partial final groups."""
+
+    def run(cpu: un.Uc, flags: bytes, count: int) -> tuple[list[int], bytes, int, int]:
+        slots: list[int] = []
+
+        def local(offset: int) -> int:
+            return int.from_bytes(cpu.mem_read(fp - offset, 4), "little")
+
+        def visit(c: un.Uc, pc: int, size: int, user_data: object) -> None:
+            assert local(16) == buf + local(40) // 4
+            slots.append(local(40) + local(36))
+            # Clobber the same volatile scratch registers available to the handler.
+            for n in (0, 1, 2, 3, 12):
+                c.reg_write(arm.UC_ARM_REG_R0 + n, n + 1)
+            c.reg_write(arm.UC_ARM_REG_PC, start + 204)
+
+        cpu.mem_write(buf, flags)
+        cpu.mem_write(fp - 64, bytes(64))
+        cpu.mem_write(fp - 44, struct.pack("<I", count))
+        cpu.mem_write(fp - 16, struct.pack("<I", buf))
+        cpu.reg_write(arm.UC_ARM_REG_CPSR, 0xD3)
+        cpu.reg_write(arm.UC_ARM_REG_R11, fp)
+        hook = cpu.hook_add(un.UC_HOOK_CODE, visit, begin=start + 36, end=start + 36)
+        cpu.emu_start(start, start + 288, count=100000)
+        cpu.hook_del(hook)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == start + 288
+        return slots, bytes(cpu.mem_read(buf, len(flags))), local(16), local(40)
+
+    flags = bytes([0, 170, 0, 1, 85]) + bytes(range(256))
+    for n in (0, 1, 6, 8, 9, 12, 13, 16, 18, 21, len(flags) * 4):
+        assert run(before, flags, n) == run(after, flags, n)
 
 
 def check_cm_poll(patched: bytearray) -> None:

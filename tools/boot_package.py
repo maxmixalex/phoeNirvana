@@ -8,10 +8,11 @@ import shutil
 import struct
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 from zlib import crc32
 
 from boot_disk39 import install_manifest
-from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
+from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
 from vbf_regions import install_regions
@@ -20,7 +21,22 @@ ROOT = Path(__file__).resolve().parents[1]
 OS = struct.Struct("<8s8I32s52xI")
 ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
-RUNTIME_SLOTS = (64 - 8) // ENTRY.size
+HOST_TAG = b"PNHOST02"
+GUEST_TAG = b"PNGUES02"
+RUNTIME_SLOTS = 12
+INDEX_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
+
+
+class Binding(NamedTuple):
+    """One guest on one memory layout. The host stream is shared by family."""
+
+    family: int
+    version: str
+    path: Path
+    header: bytes
+    prefix: bytes
+    host: bytes
+    suffix: bytes
 
 
 def pnos(key: int, main: bytes, undo: bytes, identity: bytes, files: bytes, mask: int) -> bytes:
@@ -56,71 +72,78 @@ def split(tail: bytes) -> tuple[bytes, bytes, bytes]:
 def bundle(
     tag: bytes,
     rows: list[tuple[int, bytes, int]],
-    profiles: dict[int, bytes] | list[bytes] | None = None,
+    profiles: list[bytes] | None = None,
 ) -> bytes:
-    """Retain the PNRT layout. Multiple host bindings may use one PNOS ID.
-
-    Both files use the same slot for repeated IDs. For a single binding per OS
-    the legacy builder's profile dictionary produces exactly the same bytes.
-    """
-    if isinstance(profiles, dict):
-        profiles = [profiles[key] for key, _, _ in rows]
-    if profiles is not None and len(profiles) != len(rows):
-        raise ValueError("expected one profile for each runtime slot")
+    """Index residents by memory family, and guest overlays by (OS, family)."""
+    if not 1 <= len(rows) <= RUNTIME_SLOTS:
+        raise ValueError("runtime index overflow")
+    if profiles is None:
+        if tag != HOST_TAG:
+            raise ValueError("expected a host directory")
+    elif tag != GUEST_TAG or len(profiles) != len(rows):
+        raise ValueError("expected one profile for each guest slot")
     data = bytearray()
     index = bytearray(tag)
-    bindings: set[tuple[int, int]] = set()
+    seen = set()
     for slot, (key, body, split_at) in enumerate(rows):
-        if profiles is not None:
+        if profiles is None:
+            family = key
+            if split_at:
+                raise ValueError("a resident must be one stream")
+        else:
             profile = profiles[slot]
-            binding = (key, PROFILE.unpack(profile)[0])
-            if binding in bindings:
-                raise ValueError("duplicate runtime for the same OS and host family")
-            bindings.add(binding)
+            family, _, label = PROFILE.unpack(profile)
+            if not label[0] or label[-1] or not 0 < split_at < len(body) - 128:
+                raise ValueError("invalid guest runtime")
             data.extend(profile)
-        index.extend(ENTRY.pack(key, 64 + len(data), len(body), split_at))
+        if not key or family not in (1, 2) or (key, family) in seen:
+            raise ValueError("invalid or duplicate runtime binding")
+        seen.add((key, family))
+        offset = INDEX_BYTES + len(data)
+        if not 0 < len(body) < 8 << 20 or offset >= 16 << 20:
+            raise ValueError("runtime outside launcher bounds")
+        index.extend(ENTRY.pack(key, offset, len(body), split_at))
         data.extend(body)
-    if len(rows) > RUNTIME_SLOTS or len(tag) != 8:
-        raise ValueError("runtime index overflow")
-    return bytes(index.ljust(64, b"\0") + data)
+    return bytes(index.ljust(INDEX_BYTES, b"\0") + data)
 
 
 def resolve_runtime(
     host: bytes, guest: bytes, key: int, identity: bytes, family: int | None = None
 ) -> tuple[bytes, bytes, int]:
-    """Resolve a PNRT pair for offline reconstruction under the handheld slot rules."""
+    """Select the same resident and guest as the handheld, in any directory order."""
 
-    def slots(data: bytes, tag: bytes) -> dict[int, tuple[int, int, int]]:
-        if len(data) < 64 or data[:8] != tag:
+    def slots(data: bytes, tag: bytes) -> list[tuple[int, int, int, int]]:
+        if len(data) < INDEX_BYTES or data[:8] != tag:
             raise ValueError("invalid runtime directory")
-        rows = {}
-        for i in range(RUNTIME_SLOTS):
-            product, offset, length, split_at = ENTRY.unpack_from(data, 8 + i * ENTRY.size)
-            if product == key:
-                rows[i] = (offset, length, split_at)
-        return rows
+        return list(ENTRY.iter_unpack(data[8 : INDEX_BYTES - 8]))
 
-    h, g = slots(host, b"PNHOST01"), slots(guest, b"PNGUES01")
-    if not key or len(h) != len(g):
-        raise ValueError("unpaired runtime bindings")
+    residents = slots(host, HOST_TAG)
     pairs = []
-    for i, (pos, length, split_at) in g.items():
-        if i not in h and len(h) != 1:
-            continue
-        start, size, _ = h[i] if len(h) > 1 else next(iter(h.values()))
-        if not (64 <= start < 16 << 20 and 0 < size < 8 << 20 and start + size <= len(host)):
-            continue
+    for product, pos, length, split_at in slots(guest, GUEST_TAG):
         if not (
-            64 + PROFILE.size <= pos < 16 << 20
+            product == key
+            and key
+            and INDEX_BYTES + PROFILE.size <= pos < 16 << 20
             and 128 < length < 8 << 20
             and pos + length <= len(guest)
-            and split_at < length - 128
+            and 0 < split_at < length - 128
         ):
             continue
         model, build, label = PROFILE.unpack_from(guest, pos - PROFILE.size)
         if model not in (1, 2) or (family is not None and family != model):
             continue
-        if build == identity and label[0] and not label[-1]:
+        if build != identity or not label[0] or label[-1]:
+            continue
+        candidates = [entry for entry in residents if entry[0] == model]
+        if len(candidates) != 1:
+            continue
+        _, start, size, reserved = candidates[0]
+        if (
+            not reserved
+            and INDEX_BYTES <= start < 16 << 20
+            and 0 < size < 8 << 20
+            and start + size <= len(host)
+        ):
             pairs.append((host[start : start + size], guest[pos : pos + length], split_at))
     if len(pairs) != 1:
         raise ValueError(f"no unique binding for OS {key:#x} and host family {family}")
@@ -152,9 +175,17 @@ def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
     )
     if guest[:4] != b"PNCZ" or not 0 < split < len(guest) - 128:
         raise ValueError("invalid guest runtime")
+    first = os_file[OS.size : OS.size + length]
     body = bytearray()
+    restore = struct.unpack_from("<I", guest, 124)[0]
+    if restore:
+        from boot_layers import recover
+
+        offset = OS.size + length
+        body.extend(recover(first, os_file[offset : offset + OS.unpack_from(os_file)[3]]))
+    elif expand(first, body) != len(first):
+        raise ValueError("unexpected OS trailer")
     for part in (
-        os_file[OS.size : OS.size + length],
         guest[128 : 128 + split],
         host,
         guest[128 + split :],
@@ -184,7 +215,7 @@ def write_pins(cm: Path, rows: list[tuple[int, int, bytes, bytes]]) -> None:
         seen.add((key, family))
         catalog.append(f"{{{key}u,{family}u,{array(identity)},{array(header)}}}")
         if family == 2:
-            cm_headers.append(array(header))
+            cm_headers.append(header)
     if not cm_headers or len(rows) > RUNTIME_SLOTS:
         raise ValueError("invalid unified runtime catalog")
     (cm / "boot39_pin.h").write_text(
@@ -192,26 +223,86 @@ def write_pins(cm: Path, rows: list[tuple[int, int, bytes, bytes]]) -> None:
     )
     # SRAM has no filesystem or live pointer to the launcher's directory.
     # Retain only headers that this decoder can actually receive.
-    template = (cm / "expected_image.h").read_text().split("#ifndef PN_OTHER_BASE")[0]
+    template = (
+        (cm / "expected_image.h")
+        .read_text()
+        .split("#ifndef PN_OTHER_BASE")[0]
+        .split("#define PN_IMAGE_COUNT")[0]
+    )
     template, count = re.subn(
         r"pn_expected_header\[128\]=\{[^}]+\}",
-        "pn_expected_header[128]=" + cm_headers[0],
+        "pn_expected_header[128]=" + array(cm_headers[0]),
         template,
     )
     if count != 1:
         raise ValueError("missing SRAM header slot")
+    # The launcher checks the complete header before detach. A compact list
+    # of header digests also covers the relocated input without consuming
+    # 128 bytes of scarce SRAM for every supported CM guest.
     if len(cm_headers) > 1:
-        template += (
-            "static const unsigned char pn_other_headers[][128]={"
-            + ",".join(cm_headers[1:])
-            + "};\n#define PN_OTHER_COUNT "
-            + str(len(cm_headers) - 1)
-            + "u\n"
+        template = template.rstrip() + (
+            "\n#define PN_IMAGE_COUNT "
+            + str(len(cm_headers))
+            + "u\nstatic const unsigned char pn_image_hashes[][32]={"
+            + ",".join(array(digest(header)) for header in cm_headers)
+            + "};\n"
         )
     (cm / "expected_image.h").write_text(template)
 
 
-def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
+def publish(out: Path, bindings: list[Binding]) -> None:
+    """Write a single matched runtime catalog, decoder pins and resource editor."""
+    residents: dict[int, bytes] = {}
+    catalog: dict[int, list[str]] = {}
+    guests = []
+    pins = []
+    profiles = []
+    for family, version, path, header, prefix, host, suffix in bindings:
+        with path.open("rb") as f:
+            meta = f.read(OS.size)
+        tag, key, *_, identity, checksum = OS.unpack(meta)
+        if tag != b"PNOS0001" or crc32(meta[:-4]) != checksum or key >> 24 not in (0x1D, 0x1E):
+            raise ValueError(f"invalid PNOS header: {path}")
+        item = [version, identity.hex()]
+        if catalog.setdefault(key, item) != item:
+            raise ValueError(f"conflicting guest identities for OS {key:#x}")
+        if residents.setdefault(family, host) != host:
+            raise ValueError(f"host stream varies by guest for family {family}")
+        if (
+            len(header) != 128
+            or header[:4] != b"PNCZ"
+            or struct.unpack_from("<I", header, 108)[0] != family
+        ):
+            raise ValueError("runtime header does not match host family")
+        label = (version + (" Non-CAS" if key >> 24 == 0x1D else " CAS")).encode("ascii")
+        profiles.append(PROFILE.pack(family, identity, label))
+        guests.append((key, header + prefix + suffix, len(prefix)))
+        pins.append((key, family, identity, header))
+    host_bytes = bundle(HOST_TAG, [(k, v, 0) for k, v in sorted(residents.items())])
+    guest_bytes = bundle(GUEST_TAG, guests, profiles)
+    write_pins(out / "cm", pins)
+    template = (ROOT / "tools/pnos/pnos.html").read_text(encoding="utf-8")
+    (out / "phoeNirvana.html").write_text(
+        template.replace("/* release catalog */{}", json.dumps(catalog)),
+        encoding="utf-8",
+    )
+    runtime_dir = out / "files/runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "host.pnrt.tns").write_bytes(host_bytes)
+    (runtime_dir / "guest.pnrt.tns").write_bytes(guest_bytes)
+
+
+def prepare(
+    inputs: Path,
+    out: Path,
+    cached: Path | None = None,
+    *,
+    debug_allow_cas: bool = False,
+) -> None:
+    from boot_layers import recover
+    from cm_guest import derive as link_cm
+    from guest_link import derive as link_cx
+    from guest_link import load_symbols
     from guest_parity import install_shared
 
     cm = out / "cm"
@@ -223,11 +314,8 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
     files = out / "files"
     for folder in ("os", "runtime"):
         (files / folder).mkdir(parents=True, exist_ok=True)
-    hosts = []
-    guests = []
-    profiles = []
-    pins = []
-    catalog: dict[int, list[str]] = {}
+    bindings = []
+    templates: dict[int, bytes] = {}
     for cx, key in enumerate((CM, CX)):
         source = inputs / ("noncas" if cx else "cas")
         if cached:
@@ -240,6 +328,13 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         welcome = (inputs / ("welcome-cx.bin" if cx else "welcome-cm.bin")).read_bytes()
         target = bytearray()
         expand(main, target)
+        if not cx:
+            # This is a private linker input, never the PNOS identity.
+            # Install the CM packed font layout into the historical object.
+            seed = bytearray((inputs / "cas.bin").read_bytes())
+            for off, size, _ in json.loads((inputs / "fonts.json").read_text()):
+                seed[off : off + size] = target[off : off + size]
+            target = seed
         apply(target, (source / "guest.edits").read_bytes())
         for part in ("guest-prefix.bin", "resident.bin", "guest-suffix.bin"):
             target.extend((source / part).read_bytes())
@@ -265,22 +360,20 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
                 build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out),
             )
             install(target, out, cm / "pn_boot_font.private.h")
+        from stock_host_power import install_host_power
+
+        install_host_power(target, bool(cx), out, inputs)
+        templates[1 if cx else 2] = bytes(target)
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)
-        hosts.append((key, host, 0))
-        guests.append((key, header + prefix + suffix, len(prefix)))
         section = install_manifest(
             (source / "resources.zip").read_bytes(), bool(cx), python_libraries=True
         )
         version = "6.4.0.74"
-        label = version + (" Non-CAS" if cx else " CAS")
-        profiles.append(PROFILE.pack(1 if cx else 2, identity, label.encode("ascii")))
-        catalog[key] = [version, identity.hex()]
         name = version + ("" if cx else "-cas")
-        (files / "os" / (name + ".pnos.tns")).write_bytes(
-            pnos(key, main, undo, identity, section, 3 if cx else 1)
-        )
-        pins.append((key, 1 if cx else 2, identity, header))
+        path = files / "os" / (name + ".pnos.tns")
+        path.write_bytes(pnos(key, main, undo, identity, section, 3 if cx else 1))
+        bindings.append(Binding(1 if cx else 2, version, path, header, prefix, host, suffix))
         print(
             name,
             "compressed staging",
@@ -290,13 +383,49 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
             "guest",
             len(prefix + suffix),
         )
-    template = (ROOT / "tools/pnos/pnos.html").read_text(encoding="utf-8")
-    (out / "phoeNirvana.html").write_text(
-        template.replace("/* release catalog */{}", json.dumps(catalog)), encoding="utf-8"
-    )
-    write_pins(cm, pins)
-    (files / "runtime/host.pnrt.tns").write_bytes(bundle(b"PNHOST01", hosts))
-    (files / "runtime/guest.pnrt.tns").write_bytes(bundle(b"PNGUES01", guests, profiles))
+    original = (inputs / "cx.bin").read_bytes()
+    cas = (inputs / "cas-clean.bin").read_bytes()
+    for file in sorted((inputs / "os").glob("*.pnos.tns")):
+        shutil.copyfile(file, files / "os" / file.name)
+    for path in sorted((files / "os").glob("*.pnos.tns")):
+        data = path.read_bytes()
+        _, key, n, inverse, *_, identity, _ = OS.unpack_from(data)
+        stem = path.name.removesuffix(".pnos.tns")
+        version = stem.removesuffix("-cas")
+        body = data[128 : 128 + n]
+        raw = recover(body, data[128 + n : 128 + n + inverse])
+        if digest(raw) != identity:
+            raise ValueError(f"guest image mismatch for {stem}")
+        symbols = load_symbols(inputs / "relocations", stem, key, identity)
+        for family, template in templates.items():
+            # The native 6.4 variants were linked when assembling the two
+            # memory layouts. Every other guest uses the exact same hosts.
+            if (family, key) in ((1, CX), (2, CM)):
+                continue
+            if family == 2:
+                image = link_cm(template, cas, raw, out, inputs, stem=stem, symbols=symbols)
+            else:
+                from rebuild_welcome import cx_welcome
+
+                image = link_cx(
+                    template,
+                    original,
+                    raw,
+                    inputs / "relocations",
+                    stem,
+                    debug_allow_cas=debug_allow_cas,
+                    welcome=cx_welcome(out, stem),
+                    symbols=symbols,
+                )
+            extra = data[128 + n : 128 + n + inverse] if family == 1 else b""
+            header, tail = runtime(body, image, family == 1, inverse=extra)
+            prefix, host, suffix = split(tail)
+            bindings.append(Binding(family, version, path, header, prefix, host, suffix))
+            print(
+                f"{stem} family {family} staging {128 + len(body) + len(extra) + len(tail)}",
+                flush=True,
+            )
+    publish(out, bindings)
 
 
 def link(inputs: Path, out: Path, *, debug_allow_cas: bool = False) -> None:
@@ -322,7 +451,11 @@ if __name__ == "__main__":
     cli.add_argument("output", type=Path)
     cli.add_argument("--debug-allow-cas", action="store_true")
     args = cli.parse_args()
-    prepare(args.inputs.resolve(), args.output.resolve())
+    prepare(
+        args.inputs.resolve(),
+        args.output.resolve(),
+        debug_allow_cas=args.debug_allow_cas,
+    )
     link(
         args.inputs.resolve(),
         args.output.resolve(),

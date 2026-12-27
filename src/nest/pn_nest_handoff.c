@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_nest_handoff.h"
-#ifdef PN_UNIFIED
 #include "pn_nest_setup31.h"
-#endif
 static uint32_t host_signature(void) {
 #ifdef PN_UNIFIED
     const struct pnnest_rel_host *host=pnnest_launcher_rel();
@@ -93,7 +91,8 @@ int pnnest_handoff_capture(struct pnnest_handoff *out,uint32_t bytes,
 
 int pnnest_handoff_capture_native(struct pnnest_handoff *out,uint32_t bytes,
                                   const char *program,uint32_t signature) {
-    if(signature!=0x102dc6b0u||!out)return -6101;
+    const struct pnnest_rel_host *host=pnnest_launcher_rel();
+    if(!host||host->mount||!host->resolver||signature!=host->signature||!out)return -6101;
     typedef const char *(*getter)(void);
     typedef void (*converter)(char *,const char *);
     typedef int32_t (*drive_getter)(void);
@@ -102,22 +101,22 @@ int pnnest_handoff_capture_native(struct pnnest_handoff *out,uint32_t bytes,
     struct pnnest_handoff value={0};
     if(pnnest_handoff_capture(&value,bytes,program,docs,signature))return -6101;
     if(length(value.launcher_queue)>252||length(value.host_documents)>251)return -6101;
-    if(((drive_getter)(uintptr_t)0x1036a0e8u)()!=0)return -6101;
+    if(((drive_getter)(uintptr_t)host->drive_getter)()!=0)return -6101;
     char queue[256],documents[256];
-    ((converter)(uintptr_t)0x10368888u)(queue,value.launcher_queue);
-    ((converter)(uintptr_t)0x10368888u)(documents,value.host_documents);
+    ((converter)(uintptr_t)host->converter)(queue,value.launcher_queue);
+    ((converter)(uintptr_t)host->converter)(documents,value.host_documents);
     uint32_t d=length(documents);if(!d||d>253||length(queue)>254)return -6101;
     if(documents[d-1]!='\\'){documents[d++]='\\';documents[d]=0;}
-    uintptr_t qm=((resolver)(uintptr_t)0x1036d4bcu)(queue);
-    uintptr_t dm=((resolver)(uintptr_t)0x1036d4bcu)(documents);
+    uintptr_t qm=((resolver)(uintptr_t)host->resolver)(queue);
+    uintptr_t dm=((resolver)(uintptr_t)host->resolver)(documents);
     if(!qm||qm!=dm||(qm&3)||qm<0x10000000u||qm>0x11ffffe0u)return -6101;
     uint32_t table=*(const volatile uint32_t *)qm;
     if(table<0x10000000u||table>0x11ffffe0u||(table&3)||
-       *(const volatile uint32_t *)(uintptr_t)(table+0x10)!=0x10395630u)return -6101;
+       *(const volatile uint32_t *)(uintptr_t)(table+0x10)!=host->open)return -6101;
     /* The canonicalizer's A: index is not the REL drive handle. Ordinary
      * returned stock has handle1. Match the actual single mounted drive,
      * using the same read-only identity as the existing live admission. */
-    uint32_t drive=*(const volatile uint32_t *)(uintptr_t)0x10b22ed0u;
+    uint32_t drive=*(const volatile uint32_t *)(uintptr_t)host->drive_head;
     if((drive&3)||drive<0x10000000u||drive>0x11fffdd8u||
        *(const volatile uint32_t *)(uintptr_t)(drive+4)||
        *(const volatile uint32_t *)(uintptr_t)(drive+0x10)!=0x55aaaa55u||

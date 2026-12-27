@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from boot_layers import expand
 from boot_package import ENTRY, OS, PROFILE, RUNTIME_SLOTS, unpack
 from elftools.elf.elffile import ELFFile
 from resident_fast import CM_LOOPS, CX_LOOPS
@@ -44,6 +45,19 @@ def symbols(path: Path) -> dict[str, tuple[int, int]]:
 
 def resident_code(files: Path, launcher: bytes) -> int:
     """Recover actual pages via the PNRT directory, including both copies."""
+    host = (files / "runtime/host.pnrt.tns").read_bytes()
+    residents: dict[int, bytearray] = {}
+    for i in range(RUNTIME_SLOTS):
+        family, offset, length, _ = ENTRY.unpack_from(host, 8 + i * ENTRY.size)
+        if not family:
+            continue
+        if family in residents:
+            raise ValueError(f"duplicate resident for host family {family}")
+        data = bytearray()
+        if expand(host[offset : offset + length], data) != length or not data:
+            raise ValueError(f"invalid resident for host family {family}")
+        residents[family] = data
+
     index = (files / "runtime/guest.pnrt.tns").read_bytes()
     kernels: dict[str, bytes] = {}
     families = set()
@@ -62,21 +76,32 @@ def resident_code(files: Path, launcher: bytes) -> int:
         else:
             raise ValueError("guest profile has no matching PNOS")
         image = unpack(files, Path(path.name), family=family)
+        # Check the full resident after guest overlays have been applied.
+        # Two bindings of one host must consume exactly the same host bytes.
+        if family not in residents or residents[family] not in image:
+            raise ValueError(f"{path.name} changed the resident of host family {family}")
         pages = private_pages(bytearray(image), family == 1)
         profile = CX_LOOPS if family == 1 else CM_LOOPS
         for name, address, size in (
-            ("copy", profile.copies[0] + 0x180, 52),
-            ("move", profile.copies[1] + 0x180, 52),
+            ("copy", profile.copies[0], 0x158),
+            ("move", profile.copies[1], 0x158),
             ("spare", profile.hamming, 244),
             ("lock", profile.lock, 24),
+            ("read FIFO", profile.read_fifo, 44),
+            ("flag scan", profile.groups, 36),
+            ("flag advance", profile.groups + 204, 84),
+            ("interleave", profile.interleave, 116),
         ):
             start = pages[address & -4096] + address % 4096
             code = image[start : start + size]
             if len(code) != size or kernels.setdefault(name, code) != code:
                 raise ValueError(f"resident {name} differs on {path.name}")
         families.add(family)
-    if families != {1, 2}:
-        raise ValueError("missing host family in unified release")
+    if families != {1, 2} or families != residents.keys():
+        raise ValueError("missing or unused host family in unified release")
+    print(
+        f"PNRT: {len(residents)} independent host streams, {sum(map(len, residents.values()))} decoded bytes"
+    )
     return sum(map(len, kernels.values()))
 
 

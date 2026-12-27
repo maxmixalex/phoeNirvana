@@ -1,24 +1,15 @@
-# phoeNirvana on CM and CX
+# phoeNirvana W54 on CM and CX
 
-**Updating from W39–W52?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
+This is a development build. Back up your records and keep the previous release.
 
-- `launcher.tns`
-- `runtime/host.pnrt.tns`
-- `runtime/guest.pnrt.tns`
+On the original OS, keep `boot/` and replace `launcher.tns` and both files under `runtime/` together. Also replace the 6.4 CAS PNOS if installed. W53's 6.4 non-CAS PNOS still works.
 
-Keep `boot/` and `os/`. Disconnect USB, open the launcher and choose your existing record.
-
-Both handhelds use the same package and require working Ndless on the original OS.
-
-| Handheld and original OS | Available guest |
-| --- | --- |
-| CM-C CAS 3.1.0.392 | 6.4.0.74 CAS |
-| First-generation CX non-CAS 4.5.0.1180 | 6.4.0.74 Non-CAS |
+Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.0.1180. The catalog offers 6.2.0.333, 6.3.0.119 and 6.4.0.74. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
 
 ## First boot
 
-1. Save your work, back up important documents and charge the battery. Allow about 20 MiB for the files plus disk space and working room. For a 16 MiB disk, start with at least 40 MiB free.
-2. Unzip the package. Transfer the **whole `phoe/` folder** into Documents on the original OS. Keep `launcher.tns`, `os/` and `runtime/` together. If your transfer tool sends individual files, create the same folders first. Disconnect USB and open `phoe/launcher.tns`.
+1. Charge the handheld. Budget about 12 MiB for the program and one OS, plus the virtual disk and space for the original OS.
+2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Confirming the size starts disk creation.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the 6.4 Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
 
@@ -46,11 +37,9 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## After updating to W53
+## Changing the guest OS
 
-Boot your existing record. To compare startup times, keep your usual Ndless setup and time the interval from the start of stage 14 to the start of stage 15. Open a document, save a copy and reopen it. Return to the original system with [5] → [9]. The HTML file in the update runs on your computer.
-
-This package contains 6.4.0.74 only. A stock OS update cannot boot as a PNOS file. Switching versions requires space for another disk of the same size. Back up documents before downgrading. Older systems may be unable to read documents saved on newer versions.
+Copy the new PNOS into `os/` and keep the old one. Select the record, press [Menu] and choose **Upgrade Operating System...** for either direction. Allow space for another disk of the same size. Keep a backup because older systems may not open newer documents. The optional guest Ndless resource is for 6.4.
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 

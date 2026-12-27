@@ -52,16 +52,16 @@ def check_ui(work: Path) -> None:
         raise ValueError("Unexpected CX II non-CAS dialog layout")
 
 
-def build_welcome(out: Path) -> Path:
+def build_welcome(out: Path, *, version: str = "6.4.0.74", guest_cas: bool = False) -> Path:
     """Use the same four pages, typography and localizations as the CM guest."""
     source = ROOT / "src/welcome/pn_welcome.c"
     strings = source.with_suffix(".json").read_text(encoding="utf-8")
     if strings.count("CX II CAS") != 15:
         raise ValueError("Missing Welcome model label")
     # The non-CAS build directly links the same bounded decoder used on CM.
-    (out / "welcome.inc").write_text(
-        catalog(strings.replace("CX II CAS", "CX II"), measured=True, decoder=0)
-    )
+    if not guest_cas:
+        strings = strings.replace("CX II CAS", "CX II")
+    (out / "welcome.inc").write_text(catalog(strings, measured=True, decoder=0, version=version))
     linker = out / "welcome.ld"
     linker.write_text(
         "ENTRY(pnw_first_setup)\n"

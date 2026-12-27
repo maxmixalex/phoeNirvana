@@ -46,7 +46,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     u.mem_write(locale, b"zh_CN\0")
     lang = 0x10061FFC if cx else 0x10061C3C
     provider = 0x1171300C
-    panels = []
+    panels: list[str] = []
     revision = 0x120A
 
     def put(address: int, value: int) -> None:
@@ -84,7 +84,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         result = 0
         if pc == provider:
             assert not cx and BASE <= a < 0x12000000 and BASE <= b < 0x12000000
-            put(a, 0x11)
+            put(a, product)
             put(b, revision)
         elif pc == original:
             assert a == dest
@@ -139,9 +139,13 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     if cx:
         put(IDENTITY[cx] - 4, ((~revision & 0xFFFF) << 16) | revision)
     cases = (
-        [(0x10, 0x103B1860, "CX", "4.5.0.1180"), (0x0F, 0x102F11A0, "CX CAS", "3.1.0.392")]
+        [
+            (0x10, 0x103B1860, "CX", "4.5.0.1180"),
+            (0x0F, 0x102F11A0, "CX CAS", "3.1.0.392"),
+            (0x0F, 0x103B1E60, "CX CAS", "4.5.0.1180"),
+        ]
         if cx
-        else [(0x11, 0x102DC6B0, "CM-C CAS", "3.1.0.392")]
+        else [(0x11, 0x102DC6B0, "CM-C CAS", "3.1.0.392"), (0x12, 0x102DBF20, "CM-C", "3.1.0.392")]
     )
     model = MODEL_CALL[cx]
     for product, sig, name, release in cases:
@@ -159,7 +163,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
             node[0x62:0x7E] = identifier(0)
             expected = node.copy()
             expected[0x30:0x34] = struct.pack("<I", revision)
-            expected[0x40] = {0x10: 0x1F, 0x0F: 0x0F, 0x11: 0x10}[product]
+            expected[0x40] = {0x10: 0x1F, 0x0F: 0x0F, 0x11: 0x10, 0x12: 0x20}[product]
             expected[0x62:0x7E] = identifier((product << 4) | (revision & 15))
             label = "TI-Nspire " + name.replace("CM-C", "CM")
             expected[0x97:0xD7] = label.encode().ljust(64, b"\0")

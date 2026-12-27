@@ -1,4 +1,4 @@
-"""Execute 6.4 NavNet startup paths in RAM, without physical USB or flash I/O."""
+"""Execute 6.x NavNet startup paths in RAM, without physical USB or flash I/O."""
 
 import argparse
 import struct
@@ -47,6 +47,30 @@ NONCAS = Calls(
     0x100C8018,
     0x1003B430,
 )
+
+
+def boundaries(version: str, noncas: bool) -> Calls:
+    # Measured independently in the stock entry captures. The file callbacks
+    # and service registration functions move in two separate code blocks.
+    base = NONCAS if noncas else CAS
+    if version == "6.4.0.74":
+        return base
+    if version == "6.3.0.119":
+        files, services = -20, 28
+    elif version == "6.2.0.333":
+        files, services = (-36, 16) if noncas else (-24, 12)
+    else:
+        raise ValueError("unknown service layout")
+    return Calls(
+        (base.sites[0] + files, base.sites[1] + files),
+        base.logger + services,
+        base.register + services,
+        base.handler + services,
+        base.following + services,
+        base.file_start + files,
+        base.file_register + services,
+        base.file_callback + files,
+    )
 
 
 def exercise(image: bytes, calls: Calls, *, enabled: bool) -> None:
@@ -110,8 +134,11 @@ def main() -> None:
     parser.add_argument(
         "--noncas", action="store_true", help="check non-CAS reference call boundaries"
     )
+    parser.add_argument(
+        "--version", choices=("6.2.0.333", "6.3.0.119", "6.4.0.74"), default="6.4.0.74"
+    )
     args = parser.parse_args()
-    calls = NONCAS if args.noncas else CAS
+    calls = boundaries(args.version, args.noncas)
     # Also accept a full 64 MiB reference RAM capture. All test calls and
     # their dependencies are in the first 32 MiB.
     with args.runtime.open("rb") as f:

@@ -19,7 +19,7 @@ PYLIB = {
 DIR, PACKAGE, EMBED, LOG, FILE = range(5)
 
 
-def install_manifest(outer: bytes, cx: bool, python_libraries: bool) -> bytes:
+def install_manifest(outer: bytes, noncas: bool, python_libraries: bool) -> bytes:
     """Write file descriptors and their payloads, with no disk-size dependency."""
     entries = bytearray()
     data = bytearray()
@@ -40,8 +40,8 @@ def install_manifest(outer: bytes, cx: bool, python_libraries: bool) -> bytes:
             raise ValueError("embedresources.zip must be stored verbatim")
         add(
             PACKAGE,
-            "phoe-os.tco2" if cx else "phoe-os.tcc2",
-            0xA5A0 if cx else 0xA588,
+            "phoe-os.tco2" if noncas else "phoe-os.tcc2",
+            0xA5A0 if noncas else 0xA588,
             0,
             outer,
         )

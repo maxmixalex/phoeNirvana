@@ -1,6 +1,7 @@
 """The public PC package builder and the actual handheld reader, with synthetic bytes."""
 
 import io
+import json
 import os as system
 import struct
 import subprocess
@@ -13,7 +14,20 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import CM, apply, compress, digest, edits, record, recover, stream
-from boot_package import PROFILE, bundle, pnos, resolve_runtime
+from boot_package import (
+    ENTRY,
+    GUEST_TAG,
+    HOST_TAG,
+    INDEX_BYTES,
+    PROFILE,
+    RUNTIME_SLOTS,
+    Binding,
+    bundle,
+    pnos,
+    publish,
+    resolve_runtime,
+    unpack,
+)
 from build_cx_gate import PACKED, TABLE, table
 from resident_pages import BASE, private_pages, small_page
 from vbf_regions import REGION_SLOTS, region_words
@@ -80,10 +94,10 @@ class Package(unittest.TestCase):
             host, prefix, suffix = b"host", b"guest", b"patches"
             header = bytearray(b"PNCZ".ljust(128, b"\0"))
             struct.pack_into("<I", header, 36, crc32(body + prefix + host + suffix))
-            profiles = {CM: PROFILE.pack(2, digest(body), b"6.4.0.74 CAS")}
-            (rt / "host.pnrt.tns").write_bytes(bundle(b"PNHOST01", [(CM, host, 0)]))
+            profiles = [PROFILE.pack(2, digest(body), b"6.4.0.74 CAS")]
+            (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(1, host, 0), (2, host, 0)]))
             (rt / "guest.pnrt.tns").write_bytes(
-                bundle(b"PNGUES01", [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
+                bundle(GUEST_TAG, [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
             )
             src = folder / "arbitrary.pnos.tns"
             src.write_bytes(pnos(CM, body, b"ignored", digest(body), manifest, 0))
@@ -110,9 +124,9 @@ class Package(unittest.TestCase):
             # A CM guest runtime is incompatible even in a debug build.
             self.assertFalse(offered(debug))
             # Synthetic CX binding for the same product. Only debug opts in.
-            profiles[CM] = PROFILE.pack(1, digest(body), b"6.4.0.74 CAS")
+            profiles[0] = PROFILE.pack(1, digest(body), b"6.4.0.74 CAS")
             (rt / "guest.pnrt.tns").write_bytes(
-                bundle(b"PNGUES01", [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
+                bundle(GUEST_TAG, [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
             )
             self.assertFalse(offered(run))
             self.assertTrue(offered(debug))
@@ -142,12 +156,12 @@ class Package(unittest.TestCase):
                 header = bytearray(b"PNCZ".ljust(128, b"\0"))
                 struct.pack_into("<I", header, 36, crc32(body + prefix + host + suffix))
                 profiles.append(PROFILE.pack(family, digest(body), b"6.4.0.74 CAS"))
-                hosts.append((CM, host, 0))
+                hosts.append((family, host, 0))
                 guests.append((CM, bytes(header) + prefix + suffix, len(prefix)))
             host_file = rt / "host.pnrt.tns"
             guest_file = rt / "guest.pnrt.tns"
-            host_file.write_bytes(bundle(b"PNHOST01", hosts))
-            guest_file.write_bytes(bundle(b"PNGUES01", guests, profiles))
+            host_file.write_bytes(bundle(HOST_TAG, hosts[::-1]))
+            guest_file.write_bytes(bundle(GUEST_TAG, guests, profiles))
             # The desktop tool must pair the same residents as the ARM reader.
             with self.assertRaises(ValueError):
                 resolve_runtime(host_file.read_bytes(), guest_file.read_bytes(), CM, digest(body))
@@ -158,13 +172,22 @@ class Package(unittest.TestCase):
                     ),
                     (hosts[index][1], guests[index][1], guests[index][2]),
                 )
-            # Exercise the third directory slot and a uniquely keyed host in a different slot.
+            # A new OS on the same host only consumes a guest slot.
             third = CM + 1
             extended = bundle(
-                b"PNGUES01", [*guests, (third, *guests[1][1:])], [*profiles, profiles[1]]
+                GUEST_TAG, [*guests, (third, *guests[1][1:])], [*profiles, profiles[1]]
             )
-            other = bundle(b"PNHOST01", [(third, b"third", 0), *hosts])
-            self.assertEqual(resolve_runtime(other, extended, third, digest(body), 1)[0], b"third")
+            self.assertEqual(
+                resolve_runtime(host_file.read_bytes(), extended, third, digest(body), 1)[0],
+                hosts[1][1],
+            )
+            with self.assertRaises(ValueError):
+                bundle(HOST_TAG, hosts + hosts)
+            # Put the selected bindings at the very end of the physical index.
+            extras = [(CM + n + 1, *guests[1][1:]) for n in range(RUNTIME_SLOTS - 2)]
+            guest_file.write_bytes(
+                bundle(GUEST_TAG, extras + guests, [profiles[1]] * len(extras) + profiles)
+            )
             # Distinct stream CRCs force the C reader to choose the right resident.
             for target in ("ok", "cx-cas"):
                 with self.subTest(target=target):
@@ -182,10 +205,10 @@ class Package(unittest.TestCase):
                 )
                 self.assertNotIn("OS 6.4.0.74", scan.stderr)
             with self.assertRaises(ValueError):
-                bundle(b"PNGUES01", guests, profiles[:1])
+                bundle(GUEST_TAG, guests, profiles[:1])
             with self.assertRaises(ValueError):
-                bundle(b"PNGUES01", guests, profiles[:1] * 2)
-            host_file.write_bytes(bundle(b"PNHOST01", hosts[:1]))
+                bundle(GUEST_TAG, guests, profiles[:1] * 2)
+            host_file.write_bytes(bundle(HOST_TAG, hosts[:1]))
             with self.assertRaises(ValueError):
                 resolve_runtime(
                     host_file.read_bytes(), guest_file.read_bytes(), CM, digest(body), 1
@@ -199,3 +222,79 @@ class Package(unittest.TestCase):
                 env={**system.environ, "PN_TRACE": "1"},
             )
             self.assertNotIn("OS 6.4.0.74", scan.stderr)
+
+    def test_publish_twelve_guests_with_two_residents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "files/os"
+            folder.mkdir(parents=True)
+            (root / "cm").mkdir()
+            (root / "cm/expected_image.h").write_text(
+                "static const unsigned char pn_expected_header[128]={0};"
+            )
+            hosts = {1: b"CX resident", 2: b"CM resident"}
+            releases = []
+            expected = {}
+            for index in range(RUNTIME_SLOTS // 2):
+                raw = f"firmware {index}".encode()
+                version = f"6.4.0.{74 + index}"
+                path = folder / f"{index}.pnos.tns"
+                path.write_bytes(
+                    pnos(CM + index, stream(raw, b""), b"", digest(raw), b"resources", 1)
+                )
+                for family, host in hosts.items():
+                    header = bytearray(b"PNCZ".ljust(128, b"\0"))
+                    struct.pack_into("<I", header, 108, family)
+                    prefix, suffix = bytes([index]), b"end"
+                    releases.append(
+                        Binding(
+                            family,
+                            version,
+                            path,
+                            bytes(header),
+                            stream(prefix, b""),
+                            stream(host, b""),
+                            stream(suffix, b""),
+                        )
+                    )
+                    expected[path.name, family] = raw + prefix + host + suffix
+            publish(root, releases)
+            host_data = (root / "files/runtime/host.pnrt.tns").read_bytes()
+            self.assertEqual(
+                len(host_data), INDEX_BYTES + sum(len(stream(host, b"")) for host in hosts.values())
+            )
+            self.assertEqual(
+                [ENTRY.unpack_from(host_data, 8 + i * ENTRY.size)[0] for i in range(3)], [1, 2, 0]
+            )
+            for (name, family), image in expected.items():
+                self.assertEqual(unpack(root / "files", Path(name), family=family), image)
+            # Re-publication should replace, not accumulate, compact CM pins.
+            publish(root, releases[::-1])
+            self.assertEqual(
+                (root / "cm/expected_image.h").read_text().count("#define PN_IMAGE_COUNT 6u"), 1
+            )
+            with self.assertRaisesRegex(ValueError, "host stream varies"):
+                publish(root, [*releases[:-1], releases[-1]._replace(host=b"other")])
+            with self.assertRaisesRegex(ValueError, "index overflow"):
+                publish(root, [*releases, releases[0]])
+
+
+class GuestExports(unittest.TestCase):
+    def test_symbols_are_bound_to_guest_content_and_edition(self) -> None:
+        from guest_link import load_symbols
+
+        with tempfile.TemporaryDirectory() as here:
+            root = Path(here)
+            image = digest(b"guest")
+            table = {"key": 7, "digest": image.hex(), "symbols": {"123": 0x10010000}}
+            (root / "os.json").write_text(json.dumps(table))
+            exports = load_symbols(root, "os", 7, image)
+            self.assertEqual(exports[123], 0x10010000)
+            with self.assertRaisesRegex(ValueError, "wrong symbol table"):
+                load_symbols(root, "os", 8, image)
+            with self.assertRaisesRegex(ValueError, "wrong symbol table"):
+                load_symbols(root, "os", 7, digest(b"another image"))
+            table["symbols"] = {"123": 0}
+            (root / "os.json").write_text(json.dumps(table))
+            with self.assertRaisesRegex(ValueError, "invalid guest export"):
+                load_symbols(root, "os", 7, image)

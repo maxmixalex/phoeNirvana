@@ -1,6 +1,7 @@
 """Create a local Firebird CX II installer flash. The initial flash contains no installed OS."""
 
 import argparse
+import json
 import os
 import shlex
 import struct
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from cx_guest.package import Package
+from cx_guest.package import Update
 
 PAGE = 2048
 RAW_PAGE = PAGE + 64
@@ -64,7 +65,7 @@ def _field(data: bytes, pos: int, limit: int) -> tuple[int, int, int]:
     return tag & 0xFFF0, pos, pos + size
 
 
-def _check_model(block: bytes) -> None:
+def _check_model(block: bytes, *, cas: bool) -> None:
     """Check the two model inputs Firebird looks up on page zero."""
     tag, pos, end = _field(block, 0, len(block))
     if tag != 0x5000:
@@ -75,8 +76,9 @@ def _check_model(block: bytes) -> None:
     while pos < end:
         tag, start, pos = _field(block, pos, end)
         if tag == 0x5100:
-            if product or block[start:pos] != b"\x00\x1d":
-                raise ValueError("expected one CX II non-CAS product field (0x1D)")
+            if product or block[start:pos] != (b"\x00\x1c" if cas else b"\x00\x1d"):
+                edition = "CAS" if cas else "non-CAS"
+                raise ValueError(f"expected one CX II {edition} product field")
             product = True
         elif tag == 0x5400:
             if hardware or pos - start != 4:
@@ -86,7 +88,7 @@ def _check_model(block: bytes) -> None:
         raise ValueError("missing CX II product or hardware flags on the first page")
 
 
-def read_manuf(source: Path, *, whole: bool = False) -> bytes:
+def read_manuf(source: Path, *, whole: bool = False, cas: bool = False) -> bytes:
     """Read only block zero of a local dump. Ignore spare bytes and all other blocks."""
     with source.open("rb") as src:
         size = os.fstat(src.fileno()).st_size
@@ -103,13 +105,13 @@ def read_manuf(source: Path, *, whole: bool = False) -> bytes:
             raise ValueError("expected a 128/132 KiB CX II block or 128/132 MiB NAND image")
     if len(block) != BLOCK:
         raise ValueError("short CX II manufacturing block")
-    _check_model(block)
+    _check_model(block, cas=cas)
     return block
 
 
 def create(
     harness: Path,
-    package: Package,
+    package: Update,
     output: Path,
     manuf: Path | None = None,
     *,
@@ -126,9 +128,12 @@ def create(
         base = Path(folder)
         flash = base / "install.img"
         source = manuf or nand
+        cas = package.model == "cx2-cas"
+        if cas and not source:
+            raise ValueError("CX II CAS requires a matching local manufacturing area")
         manuf = base / "manuf.img"
         manuf.write_bytes(
-            read_manuf(source, whole=nand is not None)
+            read_manuf(source, whole=nand is not None, cas=cas)
             if source
             else model_block(captivate=captivate)
         )
@@ -142,7 +147,7 @@ def create(
             [
                 str(harness.resolve()),
                 "--model",
-                "cx2",
+                package.model,
                 "--create-flash",
                 str(flash),
                 "--manuf",
@@ -169,32 +174,145 @@ def create(
         os.link(flash, output)
 
 
+def check_entry(report: dict[str, object], package: Update, output: Path) -> None:
+    """The USB sender finishes well before the stock installer accepts the OS."""
+    if (
+        report.get("model") != package.model
+        or report.get("product") != int(package.image.product, 16) << 4
+        or report.get("os_transfer_progress") != 100
+        or report.get("stop_reason") != "stop-pc"
+        or report.get("pc") != package.image.base
+        or report.get("unsupported_accesses") != 0
+    ):
+        raise ValueError("stock loader did not reach the selected OS entry")
+    if output.stat().st_size != package.image.declared_bytes:
+        raise ValueError("incorrect OS image extent")
+    with output.open("rb") as entry:
+        prefix = entry.read(36)
+    if len(prefix) < 36 or prefix[:32] != struct.pack("<I", 0xE59FF018) * 8:
+        raise ValueError("missing CX II exception vectors")
+    reset = struct.unpack_from("<I", prefix, 32)[0]
+    if reset % 4 or not package.image.base <= reset < package.image.end:
+        raise ValueError("reset entry outside the OS image")
+
+
+def capture(harness: Path, package: Update, rom: Path, flash: Path, output: Path) -> None:
+    """Use the unmodified boot chain and capture only the selected OS extent.
+
+    Use private scratch, bounded diagnostics and a fresh installer flash. The
+    transfer runs against a snapshot. Never publish partial RAM as a guest.
+    """
+    if os.path.lexists(output):
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        base = Path(folder).resolve()
+        ready = base / "ready.snp"
+        image = base / "entry.bin"
+        report = base / "summary.json"
+
+        def run(*args: str) -> dict[str, object]:
+            cmd = [
+                str(harness.resolve()),
+                "--model",
+                package.model,
+                "--no-instruction-tail",
+                "--summary",
+                str(report),
+                *args,
+            ]
+            report.unlink(missing_ok=True)
+            # A bad emulator input can otherwise generate gigabytes of UART
+            # output in a page-fault loop. Only the result record is needed.
+            subprocess.run(
+                cmd, cwd=base, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            summary: dict[str, object] = json.loads(report.read_bytes())
+            return summary
+
+        wait = run(
+            "--boot1",
+            str(rom.resolve()),
+            "--flash",
+            str(flash.resolve()),
+            "--max-instructions",
+            "2500000000",
+            "--max-guest-us",
+            "14000000",
+            "--max-wall-seconds",
+            "240",
+            "--stop-on-fault",
+            "--snapshot-out",
+            str(ready),
+        )
+        if wait.get("stop_reason") != "guest-time-limit" or not ready.is_file():
+            raise ValueError("stock installer did not reach the transfer window")
+        observed = run(
+            "--snapshot-in",
+            str(ready),
+            "--send-os",
+            str(package.path.resolve()),
+            "--send-os-after",
+            "1000",
+            "--max-instructions",
+            "18000000000",
+            "--max-guest-us",
+            "340000000",
+            "--max-wall-seconds",
+            "900",
+            "--stop-pc",
+            hex(package.image.base),
+            "--dump",
+            hex(package.image.base),
+            hex(package.image.declared_bytes),
+            str(image),
+        )
+        check_entry(observed, package, image)
+        image.chmod(0o600)
+        os.link(image, output)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--harness", type=Path, required=True)
     inputs = p.add_mutually_exclusive_group()
     inputs.add_argument(
-        "--manuf", type=Path, help="local non-CAS CX II Manuf block or NAND, with or without OOB"
+        "--manuf", type=Path, help="matching CX II Manuf block or NAND, with or without OOB"
     )
     inputs.add_argument(
-        "--nand", type=Path, help="local non-CAS CX II NAND (128/132 MiB), only block 0 is read"
+        "--nand", type=Path, help="matching CX II NAND (128/132 MiB), only block 0 is read"
     )
     inputs.add_argument("--captivate", action="store_true", help="model a CapTIvate CX II touchpad")
     p.add_argument("--boot1", type=Path, help="local CX II ROM for an original boot")
+    p.add_argument(
+        "--capture",
+        type=Path,
+        help="install through simulated USB and save the private OS entry image to this new file",
+    )
     p.add_argument("update", type=Path)
     p.add_argument("output", type=Path)
     args = p.parse_args()
+    if args.capture and (not args.boot1 or not (args.manuf or args.nand)):
+        p.error("--capture requires --boot1 and a matching --manuf or --nand")
+    if args.capture and (
+        os.path.lexists(args.capture) or args.capture.resolve() == args.output.resolve()
+    ):
+        p.error("--capture requires a separate new file")
     if args.boot1 and not args.boot1.is_file():
         p.error("expected a local CX II ROM")
     try:
+        package = Update(args.update)
         create(
             args.harness,
-            Package(args.update),
+            package,
             args.output,
             args.manuf,
             nand=args.nand,
             captivate=args.captivate,
         )
+        if args.capture:
+            capture(args.harness, package, args.boot1, args.output, args.capture)
+            print(f"{package.model} {package.version} original OS entry saved to {args.capture}")
+            return
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         p.error(str(exc))
     if not args.manuf and not args.nand:
@@ -207,7 +325,7 @@ def main() -> None:
                 [
                     str(args.harness.resolve()),
                     "--model",
-                    "cx2",
+                    package.model,
                     "--boot1",
                     str(args.boot1.resolve()),
                     "--flash",

@@ -56,7 +56,7 @@ def expand(data: bytes, result: bytearray) -> int:
 
 def encode_os(path: Path, cx: bool) -> tuple[bytes, bytes, bytes]:
     """Store the lossless inverse of the CM glyph layout out of the boot path."""
-    original = (path / ("cx.bin" if cx else "cas.bin")).read_bytes()
+    original = (path / ("cx.bin" if cx else "cas-clean.bin")).read_bytes()
     raw = bytearray(original)
     direct = bytearray()
     restore = bytearray()
@@ -101,9 +101,18 @@ def edits(source: bytes, target: bytes) -> bytes:
     return bytes(records)
 
 
-def runtime(body: bytes, image: bytes, cx: bool) -> tuple[bytes, bytes]:
+def runtime(body: bytes, image: bytes, cx: bool, *, inverse: bytes = b"") -> tuple[bytes, bytes]:
     result = bytearray()
     expand(body, result)
+    # Use the lossless font records already present in PNOS on the large
+    # memory layout. CM consumes the compact layout directly.
+    restored = 0
+    if inverse:
+        records = lzma.decompress(inverse, format=lzma.FORMAT_RAW, filters=FILTERS)
+        restored = len(records)
+        if not cx or not 0 < restored <= 8 << 20:
+            raise ValueError("font restore exceeds CX scratch")
+        apply(result, records)
     changes = edits(bytes(result), image[: len(result)])
     # The resident is a distinct stream. Decode directly into its final
     # range between the guest extension and the remaining guest services.
@@ -118,7 +127,7 @@ def runtime(body: bytes, image: bytes, cx: bool) -> tuple[bytes, bytes]:
     if result != image:
         raise ValueError("runtime output mismatch")
     ram = (64 if cx else 32) << 20
-    payload = body + tail
+    payload = body + inverse + tail
     fields = (
         b"PNCZ",
         1,
@@ -138,7 +147,7 @@ def runtime(body: bytes, image: bytes, cx: bool) -> tuple[bytes, bytes]:
         BASE + ram,
         BASE,
         ram,
-        0,
+        restored,
     )
     header = bytearray(HEADER.pack(*fields))
     struct.pack_into("<I", header, 104, zlib.crc32(header))

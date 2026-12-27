@@ -1,15 +1,16 @@
 """Build CX II guest inputs entirely from synthetic files."""
 
 import io
+import struct
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
 from cx_guest.factory import blank, container
-from cx_guest.package import RESOURCES, Package
+from cx_guest.package import RESOURCES, Package, Update
 from grow_disk import CX_PREFIX, B, grow, word
-from prepare_cx2 import create
+from prepare_cx2 import check_entry, create
 from si34_launcher_handoff.disk_family import pack
 
 
@@ -58,6 +59,57 @@ class Guest(unittest.TestCase):
                 self.assertEqual(z.read(name), self.files[name])
         with self.assertRaises(FileExistsError):
             create(self.root / "missing", pkg, self.path)
+
+    def test_original_cx2_updates(self) -> None:
+        # Older releases and CAS can boot in the stock simulator independently
+        # of the old handheld disk factory and the compressed PNOS bindings.
+        for suffix, product, model in (("tcc2", "1C", "cx2-cas"), ("tco2", "1D", "cx2")):
+            for version in ("6.20.333", "6.30.119", "6.40.74"):
+                header = self.files["TI-Nspire.hdr"].replace(
+                    b"\x80\x2e\x00\x076.40.74",
+                    b"\x80\x2e\x00" + bytes([len(version)]) + version.encode(),
+                )
+                if product == "1C":
+                    header = header.replace(b"1D", b"1C").replace(b"\xe1\x00", b"\xe1\x01")
+                files = dict(self.files)
+                files["manifest.txt"] = f"# TI-Nspire.{suffix}\n{version}\n".encode()
+                files["TI-Nspire.hdr"] = header
+                self.path.write_bytes(nested(files))
+                update = Update(self.path)
+                self.assertEqual((update.version, update.model), (version, model))
+                self.assertIn("phoe-os." + suffix, update.resources())
+                if suffix == "tcc2" or version != "6.40.74":
+                    with self.assertRaises(ValueError):
+                        Package(self.path)
+
+    def test_transfer_is_not_an_os_entry(self) -> None:
+        update = Update(self.path)
+        entry = self.root / "entry.bin"
+        entry.write_bytes(
+            (struct.pack("<I", 0xE59FF018) * 8 + struct.pack("<I", 0x10000040)).ljust(1024, b"\0")
+        )
+        report: dict[str, object] = {
+            "model": "cx2",
+            "product": 0x1D0,
+            "os_transfer_progress": 100,
+            "stop_reason": "stop-pc",
+            "pc": 0x10000000,
+            "unsupported_accesses": 0,
+        }
+        check_entry(report, update, entry)
+        for name, bad in (
+            ("stop_reason", "guest-time-limit"),
+            ("model", "cx2-cas"),
+            ("product", 0x1C0),
+            ("pc", 0),
+            ("unsupported_accesses", 1),
+        ):
+            with self.assertRaises(ValueError):
+                check_entry({**report, name: bad}, update, entry)
+        for data in [b"", bytes(1024), entry.read_bytes()[:32].ljust(1024, b"\0")]:
+            entry.write_bytes(data)
+            with self.assertRaises(ValueError):
+                check_entry(report, update, entry)
 
     def test_wrong_class_or_truncation(self) -> None:
         for data in [b"# TI-Nspire.tcc2\n6.40.74", b"", b"# TI-Nspire.tco2\n6.20.333"]:

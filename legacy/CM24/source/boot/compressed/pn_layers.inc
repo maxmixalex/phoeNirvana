@@ -9,22 +9,23 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
     if (at < PNCP_INPUT_BASE || at >= PNCP_INPUT_END || bytes > PNCP_INPUT_END-at ||
         bytes < 128u || (uintptr_t)out != PNCP_OUTPUT_BASE)
         return PNCP_ARGUMENT;
+    Byte hash[32];
 #ifdef PN_PAIRED_DECODE
-    if (!equal(header,pn_expected_header,128)) {
-#ifdef PN_OTHER_COUNT
-        unsigned i = 0;
-        while (i < PN_OTHER_COUNT && !equal(header,pn_other_headers[i],128)) ++i;
-        if (i == PN_OTHER_COUNT) return PNCP_HEADER;
+#ifdef PN_IMAGE_COUNT
+    /* The launcher already matched all header bytes. Store only fingerprints
+     * for the post-relocation check so more guests fit in the same SRAM. */
+    digest(header,128,hash);
+    unsigned i = 0;
+    while (i < PN_IMAGE_COUNT && !equal(hash,pn_image_hashes[i],32)) ++i;
+    if (i == PN_IMAGE_COUNT) return PNCP_HEADER;
 #else
-        return PNCP_HEADER;
+    if (!equal(header,pn_expected_header,128)) return PNCP_HEADER;
 #endif
-    }
 #endif
     uint32_t left = bytes-128u, total = rd32(header+16), done = 0;
     if (rd32(header+8)!=4 || rd32(header+12)!=left || !total || total>capacity)
         return PNCP_BOUNDS;
     const Byte *src = header+128;
-    Byte hash[32];
     STAGE(PN_STAGE_PACKED_SHA,left,0);
     PROGRESS(PN_STAGE_PACKED_SHA,0,left);
     digest(src,left,hash);
@@ -57,6 +58,32 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
             memmove(out+offset,src,n);
             src+=n; edits-=n;
         }
+#ifdef PN_CX64_LCD
+        /* The packed CM glyph layout has a lossless inverse inside PNOS.
+         * Restore it once in unused CX RAM, before applying guest fixups.
+         * No extra data is linked into PNRT or copied into CM staging. */
+        const uint32_t extra=rd32(header+124);
+        if (!part && extra) {
+            Byte *scratch=(Byte *)0x12000000u;
+            if (extra>(8u<<20) || done>(32u<<20)) return PNCP_BOUNDS;
+            written=extra; used=left; status=LZMA_STATUS_NOT_SPECIFIED;
+            allocated=0;
+            rc=decode_chunks(scratch,&written,src,&used,props,&status);
+            if (rc!=SZ_OK || written!=extra || used>left ||
+                status!=LZMA_STATUS_FINISHED_WITH_MARK) return PNCP_DECODE;
+            src+=used; left-=used;
+            arm_unfilter(scratch,extra);
+            uint32_t at=0;
+            while (at<extra) {
+                if (extra-at<8) return PNCP_BOUNDS;
+                uint32_t dst=rd32(scratch+at), n=rd32(scratch+at+4);
+                at+=8;
+                if (dst>done || n>done-dst || n>extra-at) return PNCP_BOUNDS;
+                memmove(out+dst,scratch+at,n);
+                at+=n;
+            }
+        }
+#endif
     }
     if (left || done!=total) return PNCP_DECODE;
 #if defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION) && defined(__arm__)

@@ -155,9 +155,19 @@ def settings_page(phase: int, revision: str, sectors: int, model: list[str]) -> 
 
 
 def catalog(
-    raw: str, *, labels: bool = True, measured: bool = False, decoder: int | None = None
+    raw: str,
+    *,
+    labels: bool = True,
+    measured: bool = False,
+    decoder: int | None = None,
+    version: str = "6.4.0.74",
 ) -> str:
-    strings = json.loads(raw)
+    # Keep the four-page locale and the linked ARM literal pool in their original
+    # frame on builds with a three-digit revision. The full edition stays visible.
+    if len(version) > len("6.4.0.74"):
+        raw = raw.replace("OS 6.4.0.74", "6.4.0.74")
+    short_version = ".".join(version.split(".")[:2])
+    strings = json.loads(raw.replace("6.4.0.74", version).replace("6.4", short_version))
     check(set(strings) == set(TEXT) | set(ALIASES), "locale coverage")
     for k, base in ALIASES.items():
         check(strings[k] == strings[base], "alias locale differs")
@@ -183,7 +193,7 @@ def catalog(
             title = entry["title"].format(page=i)
             check("phoeNirvana" in title and f"({i}/4)" in title, "page numbering")
             if i == 1:
-                check("6.4.0.74" in body, "version")
+                check(version in body, "version")
             if i == 3:
                 check(
                     "ndless_resources.tns" in body and "boot/<name>/ndless" in body,

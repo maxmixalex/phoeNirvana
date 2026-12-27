@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Exact CM-C CAS32 / original CM24 6.4 battery command adapter.
+ * CM family / original CM24 6.4 battery command adapter.
  * Native ADC0 performs ten conversions and its existing calibration. VBUS
  * never overrides a low, critical, unknown or failed observation.
  * This remains opt-in until the complete module is qualified in ordinary use. */
@@ -20,7 +20,7 @@ static int identity(void){
         {0x10074aa8u,0x1a8u,0xa62374dcu},{0x10074fb0u,0x1cu,0x04960419u},
         {0x100754b0u,0x50u,0x7ab34f54u},{0x103a3c68u,0x28u,0xad067f46u},
         {0x114fa9ccu,0x53cu,0x590dbf83u}};
-    if(word(0x900a0000u)!=0x10000101u||word(0x113cc0d0u)!=DEVICE||
+    if((word(0x900a0000u)&0xffffffu)!=0x101u||word(0x113cc0d0u)!=DEVICE||
        word(DEVICE+8)!=0x114fa9f4u||word(DEVICE+12)!=1||word(DEVICE+16)||
        word(DEVICE+0x40)!=DEVICE||word(DEVICE+0x44)!=0x494f4452u||
        word(DEVICE+0x48)!=0x10074aa8u||word(DEVICE+0x64)!=4||

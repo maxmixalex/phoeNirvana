@@ -48,7 +48,7 @@ int pn_cm_power_enter(uint32_t command){
         *(volatile uint32_t *)0x90030000u=0;return PN_CM_ADAPTER_STATE;
     }
     if(!pn_platform_identity_valid(&pn_cm_power_state.identity)||
-       pn_cm_power_state.identity.product!=0x110u){
+       !pn_power_product(pn_cm_power_state.identity.product)){
         pn_cm_power_state.last_error=PN_CM_ADAPTER_IDENTITY;
         *(volatile uint32_t *)0x90030000u=0;return PN_CM_ADAPTER_IDENTITY;
     }
