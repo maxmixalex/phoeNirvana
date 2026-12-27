@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import unicorn as uc
+from check_guest_identity import check_identity
 from check_guest_usb import check_usb_host
 from guest_parity import BASE, FIELDS, LOOPS, SITES, install_shared
 from unicorn import arm_const as arm
@@ -301,6 +302,7 @@ def check(cas: Path, noncas: Path) -> None:
             edited = bytearray(image)
             install_shared(edited, bool(cx), Path(work))
             assert image == edited, "expanded runtime is missing shared edits"
+            check_identity(image, bool(cx), Path(work))
             _run(image, bool(cx))
     for _, a, b, size, _crc in LOOPS:
         assert cm[a - BASE : a - BASE + size] == other[b - BASE : b - BASE + size]

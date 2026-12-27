@@ -49,6 +49,38 @@ static inline uint32_t pnba_storage_width(uint32_t stride) {
 #else
 #define PNBA_BOOT_INLINE static inline
 #endif
+#if defined(__arm__)
+/* The VCOMP owner may hand off the frame between a tick and a cursor
+ * request. Recheck ownership after entering the critical section. */
+static inline uint32_t pnba_lock(void) {
+    uint32_t old,masked;
+    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
+                     : "=&r"(old), "=&r"(masked)::"memory");
+    return old;
+}
+static inline void pnba_unlock(uint32_t old) {
+    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+}
+#endif
+
+/* Keep the OS's logical position intact. Display owners call this only
+ * during boot. A real move supersedes a parked clock on either panel. */
+PNBA_BOOT_INLINE uint32_t pnba_clock_xy(unsigned stride,uint32_t pos) {
+    return pnba_columns(stride)?(pos>>16|pos<<16):pos;
+}
+PNBA_BOOT_INLINE void pnba_park_clock(volatile uint32_t *xy,unsigned stride,uint32_t *parked) {
+    if(*xy==pnba_clock_xy(stride,PNBA_CLOCK_CENTER)) {
+        *xy=pnba_clock_xy(stride,PNBA_CLOCK_PARK);
+        *parked=1;
+    }
+}
+/* Preserve the CM compact image layout when sharing the release check. */
+PNBA_BOOT_INLINE __attribute__((always_inline))
+void pnba_release_clock(volatile uint32_t *xy,unsigned stride,uint32_t parked) {
+    if(parked && *xy==pnba_clock_xy(stride,PNBA_CLOCK_PARK))
+        *xy=pnba_clock_xy(stride,PNBA_CLOCK_CENTER);
+}
+
 typedef uint32_t pnba_pair __attribute__((may_alias));
 PNBA_BOOT_INLINE int pnba_blank(const void *src) {
     const volatile pnba_pair *p=src;

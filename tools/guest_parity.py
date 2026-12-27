@@ -128,4 +128,28 @@ def install_shared(image: bytearray, cx: bool, out: Path) -> None:
     _loops(image, cx, out)
     _cleanup(image, cx)
     _usb(image, cx)
-    install_about(image, cx, out)
+    from cx_guest.splash import lookup
+
+    # Redirect only the registered DI producer. The CAS seed contains the
+    # earlier CM wrapper, so call its original native producer directly.
+    native = 0x1003A500 if cx else 0x1003A610
+    install_about(
+        image,
+        cx,
+        out,
+        extra=(
+            "-DPN_NODE_INFO",
+            f"-Wl,--defsym=pn_native_get_node_info={native:#x}",
+            str(ROOT / "src/identity/pn_cm_usb_info.c"),
+        ),
+    )
+    elf = out / ("about-noncas.elf" if cx else "about-cas.elf")
+    entry = lookup(elf)["pn_guest_get_node_info"]
+    if entry & 3:
+        raise ValueError("expected ARM getNodeInfo")
+    replace(
+        0x1003A3C4 if cx else 0x1003A4D4,
+        struct.pack("<I", native if cx else 0x1171574C),
+        struct.pack("<I", entry),
+        "getNodeInfo",
+    )

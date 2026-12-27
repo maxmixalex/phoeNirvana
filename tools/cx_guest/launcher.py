@@ -43,18 +43,26 @@ def capacity_offsets(gate: Path, prefix: bytes, sectors: int) -> tuple[int, int]
     return offsets[0], offsets[1]
 
 
-def host_labels() -> str:
-    """Resolve the validated OS word with the same catalog as the model."""
-    profiles = (CM / "include/pn_platform_identity.h").read_text()
-    cases = []
-    for word in re.findall(r"X\((0x[0-9a-fA-F]+), PN_BOARD_", profiles):
+def host_profiles() -> list[tuple[str, str, str, str]]:
+    """OS signature, manufacturing enum, device label and release for both UIs."""
+    source = (CM / "include/pn_platform_identity.h").read_text()
+    profiles = []
+    for word, board in re.findall(r"X\((0x[0-9a-fA-F]+), (PN_BOARD_[A-Z_]+),", source):
         entry = identify_word(int(word, 16))
+        if "PN_BOARD_" + entry.model.upper().replace("-", "_") != board:
+            raise ValueError("OS and device catalogs disagree")
         device = {"cm-cas": "CM-C CAS", "cm": "CM-C", "cx": "CX", "cx-cas": "CX CAS"}[entry.model]
-        cases.append(
-            f'if(sig=={word}u){{ui->model="TI-Nspire {device}";ui->stock_version="{entry.version}";return;}}'
-        )
-    if not cases:
+        profiles.append((word, board, device, entry.version))
+    if not profiles:
         raise ValueError("No stock profiles found")
+    return profiles
+
+
+def host_labels() -> str:
+    cases = [
+        f'if(sig=={word}u){{ui->model="TI-Nspire {device}";ui->stock_version="{version}";return;}}'
+        for word, _, device, version in host_profiles()
+    ]
     return (
         '#include "disk_setup.h"\n'
         "static void pn_describe_host(struct pn_disk_progress *ui,uint32_t sig){\n"

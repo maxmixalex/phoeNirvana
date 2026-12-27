@@ -22,6 +22,7 @@ struct cx_bindings {
     uint8_t path[128];
     uint32_t sectors;
     struct pn_platform_identity platform;
+    uint32_t board_revision;
     struct cx_adc_input adc;
     struct cx_panel panel;
     struct pnnest_retained nest;

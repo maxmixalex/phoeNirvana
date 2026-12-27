@@ -89,6 +89,7 @@ static int bind_guest(const struct cx_bindings* b) {
     memcpy(resident + pn_cx_layout.path, b->path, sizeof(b->path));
     memcpy(resident + PN_CX_NEST_OFFSET, b->authority, sizeof(b->authority));
     memcpy((void*)PNNEST_RETAINED_ADDRESS, &b->nest, sizeof(b->nest));
+    memcpy(base + CX_POWER_ID_OFFSET - 4u, &b->board_revision, sizeof(b->board_revision));
     memcpy(base + CX_POWER_ID_OFFSET, &b->platform, sizeof(b->platform));
     memcpy(base + CX_ADC, &b->adc, sizeof(b->adc));
     memcpy(base + CX_PANEL, &b->panel, sizeof(b->panel));

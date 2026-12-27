@@ -3,7 +3,64 @@
  * seven localized lines produced by cm24_settings.h. The stock message helper
  * asks for a narrow scrollable box. Size only this instance before showing it.
  */
+#include "guest_identity.h"
+#include "pnui_profiles.inc"
 #include <stdint.h>
+
+/* USB tasks and menu tasks sometimes have alias stacks at 0x1800xxxx.
+ * The original CM provider accepts only direct-map outputs. Keep its scratch
+ * words in this module and copy them only after a fresh successful read. */
+extern const struct pn_platform_identity pnui_identity;
+#if PN_GUEST_CAS
+extern int pncm31_service_identity_c(uint32_t* product, uint32_t* revision);
+#else
+extern const uint32_t pnui_revision;
+#endif
+
+static const struct pn_platform_identity* identify(uint32_t* revision) {
+    const struct pn_platform_identity* id = &pnui_identity;
+    if (!pn_platform_identity_valid(id))
+        return NULL;
+#if PN_GUEST_CAS
+    static uint32_t product, hardware;
+    if (pncm31_service_identity_c(&product, &hardware) || product != id->manufacturing_product)
+        return NULL;
+    if (revision)
+        *revision = hardware;
+#else
+    if (revision) {
+        uint32_t word = pnui_revision;
+        if ((word >> 16) != (~word & 0xffffu))
+            return NULL;
+        *revision = word & 0xffffu;
+    }
+#endif
+    return id;
+}
+
+const struct pn_platform_identity* pn_guest_identity(void) {
+    return identify(NULL);
+}
+
+int pn_guest_board(uint32_t* product, uint32_t* revision) {
+    if (!product || !revision || product == revision)
+        return 0;
+    const struct pn_platform_identity* id = identify(revision);
+    if (!id)
+        return 0;
+    *product = id->manufacturing_product;
+    return 1;
+}
+
+/* The native formatter already supplies the localized brand and CAS suffix.
+ * Preserve its original lookup if the boot record is unavailable. */
+extern const uint16_t* png_orig_model(void);
+const uint16_t* pnui_about_model(void) {
+    const struct pn_platform_identity* id = pn_guest_identity();
+    if (id)
+        return id->model == PN_BOARD_MODEL(PN_BOARD_CM) ? u"CM-C" : u"CX";
+    return png_orig_model();
+}
 
 /* The guest linker binds the matching UI entry points for the OS edition. */
 extern void* png_create_message(void* parent, const uint16_t* title, const uint16_t* body,
@@ -16,16 +73,6 @@ extern int png_dialog_run(void* dialog, unsigned modal);
 extern int png_dialog_close(void* dialog);
 
 void pnui_about_dialog(void* parent, const uint16_t* title, uint16_t* body, uint32_t* config) {
-    /* The 6.4 CJK face advances 23 pixels. Drop the spacer line in the
-     * caller's temporary text so the project URL stays above the button. */
-    for (uint16_t* p = body; *p; ++p) {
-        if (p[0] == '\n' && p[1] == '\n') {
-            do {
-                p[0] = p[1];
-            } while (*p++);
-            break;
-        }
-    }
     void* ok = 0;
     void* dialog = png_create_message(parent, title, body, 0, 0, &ok, config);
     if (!dialog)
@@ -42,12 +89,8 @@ void pnui_about_dialog(void* parent, const uint16_t* title, uint16_t* body, uint
     png_dialog_close(dialog);
 }
 
-#if !PN_GUEST_CAS
-/* The CAS module already supplies pnui_about_model using the CM identity
- * service. The CX profile has a borrowed, terminated model token in PNUI.
- * Only Handheld Status > About uses it. Keep the product query untouched. */
-extern const uint16_t pnui_model_token[];
-const uint16_t* pnui_about_model(void) {
-    return pnui_model_token;
-}
-#endif
+extern uint32_t png_gc(void);
+extern int png_width(uint32_t, int, const uint16_t*, int, int);
+
+#define PNUI_LINKED
+#include "cm24_settings.h"

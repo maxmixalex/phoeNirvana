@@ -53,6 +53,13 @@ def verify(image: bytes, columns: bool) -> None:
         run(DISPLAY + 0x300, 0, UI, FRONT, FRAME_BYTES)
         assert cpu.reg_read(arm.UC_ARM_REG_R0) == 0
 
+    device, descriptor, cursor, command, tile = (DONE + i * 0x100 for i in range(1, 6))
+
+    def request(op: int, xy: int = 0) -> None:
+        put(command, op, 0, 0xFFFF, xy, tile)
+        run(DISPLAY + 0x400, device, command)
+        assert word(command + 8) == 0
+
     def frame() -> bytes:
         src = bytes(cpu.mem_read(FRONT, FRAME_BYTES))
         if not columns:
@@ -92,8 +99,13 @@ def verify(image: bytes, columns: bool) -> None:
     assert frame() == plate
     center = (160 << 16 | 120) if columns else (120 << 16 | 160)
     park = (153 << 16 | 164) if columns else (164 << 16 | 153)
-    put(LCD + 0xC00, 1)
-    put(LCD + 0xC10, center)
+    logical = 120 << 16 | 160
+    put(device + 28, descriptor)
+    put(descriptor + 76, cursor)
+    request(1001, logical)
+    assert word(LCD + 0xC10) == center
+    request(1004)
+    assert word(LCD + 0xC10) == park and word(cursor) == logical
     transfer()
     assert frame() == plate and word(LCD + 0xC10) == park
     put(TIMER, 60000)
@@ -104,6 +116,11 @@ def verify(image: bytes, columns: bool) -> None:
         animated[: 640 * 120] == plate[: 640 * 120] and animated[640 * 127 :] == plate[640 * 127 :]
     )
     assert animated != plate
+    positions: list[int] = []
+
+    def watch(cpu: un.Uc, access: int, addr: int, size: int, value: int, ctx: object) -> None:
+        positions.append(value)
+
     # Nest finishing does not mean Home has painted. Keep the clock parked,
     # the final caption visible and the pulse moving over blank transfers.
     for phase, stage in ((6, 15), (8, 16)):
@@ -116,6 +133,23 @@ def verify(image: bytes, columns: bool) -> None:
         transfer()
         assert word(LCD + 0xC10) == park and word(STAGE) == stage
         assert all(not a or a == b for a, b in zip(last, frame(), strict=True))
+        # The clock animation can replace several tiles between VCOMPs.
+        # Check the writes, not just the final position after the next transfer.
+        hook = cpu.hook_add(un.UC_HOOK_MEM_WRITE, watch, begin=LCD + 0xC10, end=LCD + 0xC10)
+        for index in range(1, 6):
+            previous = word(LCD + 0xC00) >> 4 & 3
+            request(1005)
+            assert not word(LCD + 0xC00) & 1
+            cpu.mem_write(tile, bytes([index * 0x11]) * 256)
+            request(1002)
+            request(1001, logical)
+            request(1004)
+            bank = word(LCD + 0xC00) >> 4 & 3
+            assert bank == (previous + 1) % 4 and any(cpu.mem_read(LCD + 0x800 + bank * 256, 256))
+            assert word(LCD + 0xC00) & 1 and word(LCD + 0xC10) == park
+            assert word(cursor) == logical and word(cursor + 16) == tile
+        cpu.hook_del(hook)
+        assert not positions
         put(TIMER, word(TIMER) - 4915)
         run(TICK)
         animated = frame()
@@ -130,6 +164,26 @@ def verify(image: bytes, columns: bool) -> None:
     cpu.mem_write(UI + FRAME_BYTES - 2, b"\0\0")
     transfer()
     assert not any(frame())
+    # Edge clipping, ordinary motion and centre coordinates still belong to the guest.
+    request(1001, 42 << 16 | 0xFFFD)
+    request(1002)
+    assert word(LCD + 0xC14) == (3 << 8 if columns else 3)
+    assert word(LCD + 0xC10) == (42 if columns else 42 << 16)
+    request(1001, logical)
+    request(1004)
+    transfer()
+    assert word(LCD + 0xC10) == center and not word(LCD + 0xC14)
+
+    # VCOMP can release the screen while a final tick samples its timer.
+    def release(*_: object) -> None:
+        put(STAGE, 17)
+
+    put(STAGE, 16)
+    put(TIMER, 40000)
+    hook = cpu.hook_add(un.UC_HOOK_MEM_READ, release, begin=TIMER, end=TIMER)
+    run(TICK)
+    cpu.hook_del(hook)
+    assert word(STAGE) == 17 and not any(frame())
 
 
 if __name__ == "__main__":

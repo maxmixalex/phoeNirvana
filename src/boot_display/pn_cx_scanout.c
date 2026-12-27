@@ -197,8 +197,8 @@ static unsigned tile_index(enum pncx_pixels order, unsigned x, unsigned y) {
     return x * 32 + (order == PNCX_COLUMNS ? y : 31u - y);
 }
 
-int pncx_cursor(const struct pncx_scanout* s, int x, int y, const uint8_t* tile,
-                enum pncx_pixels order) {
+static int cursor(const struct pncx_scanout* s, int x, int y, const uint8_t* tile,
+                  enum pncx_pixels order, int move) {
     if (!live(s) || x <= -32 || y <= -32 || x >= (int)WIDTH || y >= (int)HEIGHT ||
         (unsigned)order > PNCX_ROTATED || (s->lcd[CUR_CFG] & 1u))
         return 0;
@@ -222,13 +222,24 @@ int pncx_cursor(const struct pncx_scanout* s, int x, int y, const uint8_t* tile,
         drain();
         ctl = (ctl & ~0x30u) | (bank << 4);
     }
-    int u = columns ? y : x, v = columns ? x : y;
-    r[CUR_CLIP] = (u < 0 ? (unsigned)-u : 0u) | (v < 0 ? (unsigned)-v << 8 : 0u);
-    r[CUR_XY] = (u < 0 ? 0u : (unsigned)u) | (v < 0 ? 0u : (unsigned)v << 16);
+    if (move) {
+        int u = columns ? y : x, v = columns ? x : y;
+        r[CUR_CLIP] = (u < 0 ? (unsigned)-u : 0u) | (v < 0 ? (unsigned)-v << 8 : 0u);
+        r[CUR_XY] = (u < 0 ? 0u : (unsigned)u) | (v < 0 ? 0u : (unsigned)v << 16);
+    }
     if (tile)
         r[CUR_CTRL] = ctl;
     drain();
     return 1;
+}
+
+int pncx_cursor(const struct pncx_scanout* s, int x, int y, const uint8_t* tile,
+                enum pncx_pixels order) {
+    return cursor(s, x, y, tile, order, 1);
+}
+
+int pncx_cursor_shape(const struct pncx_scanout* s, const uint8_t* tile, enum pncx_pixels order) {
+    return tile && cursor(s, 0, 0, tile, order, 0);
 }
 
 /* CX II stores 32-pixel cursor tiles with (u,v) increasing up and right.

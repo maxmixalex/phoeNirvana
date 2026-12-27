@@ -100,6 +100,10 @@ def build(runtime_path, compiler, output, teardown_menu=False, outer_close=False
         for name in names:
             dst = saved/name; shutil.copyfile(ROOT/'src/lifecycle/cx64'/name, dst); sources.append(pin(dst))
         if kind == 'menu':
+            for name in ('guest_fs_sync.inc', 'guest_log_pause.inc'):
+                dst = saved.parent/name
+                shutil.copyfile(ROOT/'src/lifecycle'/name, dst)
+                sources.append(pin(dst))
             for name in ('native_return.c', 'native_return.h'):
                 dst = saved/name; shutil.copyfile(ROOT/'src/lifecycle'/name, dst); sources.append(pin(dst)); names.append(name)
         dst = saved/Path(__file__).name; shutil.copyfile(__file__, dst); sources.append(pin(dst))

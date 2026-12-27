@@ -6,6 +6,6 @@ SECTIONS {
  . = ALIGN(4);
  .data : { *(.data*) } :data
  .bss : { *(.bss*) *(COMMON) } :data
- ASSERT(. <= 0x11537fc0, "critical owner overlaps launcher handoff")
+ ASSERT(. <= 0x11537fbc, "critical owner overlaps launcher handoff")
  /DISCARD/ : { *(.comment*) *(.ARM.attributes*) *(.ARM.exidx*) }
 }

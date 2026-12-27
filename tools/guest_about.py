@@ -1,21 +1,30 @@
-"""Install the common native About view in the two 6.4 guest overlays."""
+"""Bind both native About views and USB to the boot's manufacturing record."""
 
 import struct
 import subprocess
 from pathlib import Path
 
 from cx_guest.boot import BASE, ROOT, branch
+from cx_guest.launcher import CM, build_revision, host_profiles
 from cx_guest.splash import lookup
 
-# Unused end of the linked return module. Stop before the CX Nest handoff.
-CM_END = 0x116C3000
-CX_END = 0x116D3DC0
-SLOT = 512
-CX_MODEL_CALL = 0x109D961C
-
-# Same native message constructor and lifecycle as 0x10041648 / 0x10041538.
-# Use the root sizing calls already used by the common Welcome renderer.
+# Permanent free space after CM's Python arena controls or CX's clock gate.
+# The CM Welcome and font pages can be reclaimed after first setup.
+REGIONS = ((0x116C4700, 0x116C5000), (0x116C3400, 0x116C4000))
+MODEL_CALL = (0x10A41398, 0x109D961C)
+PANEL_POINTER = (0x116C2CC0, 0x116D3380)
+PNUI = (0x11716000, 0x116FA000)
+# The immutable, paired critical module already has the launcher's PNPI
+# validator. CX suspend gets relinked during packaging so never bind to it.
+IDENTITY = (0x116FDAE4, 0x11537FC0)
 UI = {
+    "pnui_table": PNUI,
+    "pnui_identity": IDENTITY,
+    "pn_platform_identity_valid": (0x116FD434, 0x115363A8),
+    "png_orig_model": (0x10A41228, 0x109D94AC),
+    "localized": (0x116C20A0, 0x116D00D0),
+    "png_gc": (0x10021964, 0x10021968),
+    "png_width": (0x1004CBFC, 0x1004CAD4),
     "png_create_message": (0x10041194, 0x10041084),
     "png_dialog_root": (0x1025EA4C, 0x1025E040),
     "png_minimum_size": (0x105F7408, 0x105F6268),
@@ -26,27 +35,63 @@ UI = {
 }
 
 
-def install_about(image: bytearray, cx: bool, out: Path) -> None:
-    """Retain prelinked translations, live mounted capacity and live Ndless phase."""
-    pnui = 0x116FA000 if cx else 0x11716000
-    hook = 0x116D037C if cx else 0x116C23AC
-    old = 0x10041538 if cx else 0x10041648
-    start = (CX_END if cx else CM_END) - SLOT
-    at = pnui - BASE
+def _profiles() -> str:
+    """Reuse the launcher's stock catalog. USB names have no trademark or -C."""
+    versions = []
+    models = {}
+    for sig, board, model, release in host_profiles():
+        versions.append(f'case {sig}u: return u"{release}";')
+        models[board] = model
+    labels = [f'case {board}: return u"TI-Nspire™ {model}";' for board, model in models.items()]
+    usb = [
+        f'case {board}: return "TI-Nspire {model.replace("CM-C", "CM")}";'
+        for board, model in models.items()
+    ]
+    return (
+        "static const uint16_t* pnui_stock(uint32_t sig){switch(sig){"
+        + "".join(versions)
+        + 'default: return u"—";}}\n'
+        + "static const uint16_t* pnui_device(uint32_t product){switch(product){"
+        + "".join(labels)
+        + 'default: return u"—";}}\n'
+        + "const char* pn_guest_usb_name(uint32_t product){switch(product){"
+        + "".join(usb)
+        + "default: return NULL;}}\n"
+    )
+
+
+def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ...] = ()) -> None:
+    """Keep the existing native menu dispatcher, locale page, disk and Ndless imports."""
+    at = PNUI[cx] - BASE
     if image[at : at + 8] != b"PNUI\x02\0\0\0":
         raise ValueError("unexpected Settings page")
-    model, _, _, _, build, next_field = struct.unpack_from("<6H", image, at + 16)
+    if not cx and struct.unpack_from("<I", image, 0x116FC9D4 - BASE)[0] + 16 != IDENTITY[cx]:
+        raise ValueError("unexpected CM power capture destination")
+    validator = UI["pn_platform_identity_valid"][cx] - BASE
+    if struct.unpack_from("<II", image, validator + 0x114) != (0x49504E50, 0x00400001):
+        raise ValueError("unexpected platform identity validator")
+    start, end = REGIONS[cx]
+    source = ROOT / "src/lifecycle"
     flags = [f"-Wl,--defsym={name}={pair[cx]:#x}" for name, pair in UI.items()]
-    if cx:
-        # The stock formatter supplies the localized brand. Borrow just the
-        # suffix of the model string used by Settings, including its NUL.
-        prefix = "TI-Nspire™ ".encode("utf-16-le")
-        if image[at + model : at + model + len(prefix)] != prefix:
-            raise ValueError("unexpected handheld label")
-        flags.append(f"-Wl,--defsym=pnui_model_token={pnui + model + len(prefix):#x}")
-
+    flags.append(
+        "-Wl,--defsym=pnui_revision=0x11537fbc"
+        if cx
+        else "-Wl,--defsym=pncm31_service_identity_c=0x1171300c"
+    )
+    (out / "pnui_profiles.inc").write_text(_profiles(), encoding="utf-8")
     elf = out / ("about-noncas.elf" if cx else "about-cas.elf")
     binary = elf.with_suffix(".bin")
+    script = elf.with_suffix(".ld")
+    script.write_text(f"""ENTRY(pnui_show)
+SECTIONS {{
+ . = {start:#x};
+ .text : {{ *(.text*) *(.rodata*) *(.data*) }}
+ .bss : {{ *(.bss*) *(COMMON) }}
+ .end : {{ BYTE(0) }}
+ ASSERT(. <= {end:#x}, "guest identity module exceeds reservation")
+ /DISCARD/ : {{ *(.ARM.exidx*) *(.ARM.extab*) *(.comment*) *(.note*) }}
+}}
+""")
     subprocess.run(
         [
             "arm-none-eabi-gcc",
@@ -59,9 +104,13 @@ def install_about(image: bytearray, cx: bool, out: Path) -> None:
             "-Wextra",
             "-Werror",
             f"-DPN_GUEST_CAS={int(not cx)}",
+            f"-I{source}",
+            f"-I{CM}/include",
+            f"-I{out}",
             *flags,
-            f"-Wl,--build-id=none,-Ttext={start:#x},-e,pnui_about_dialog",
-            ROOT / "src/lifecycle/guest_about.c",
+            f"-Wl,--build-id=none,-T,{script}",
+            source / "guest_about.c",
+            *extra,
             "-o",
             elf,
         ],
@@ -69,31 +118,31 @@ def install_about(image: bytearray, cx: bool, out: Path) -> None:
     )
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     syms = lookup(elf)
-    body = binary.read_bytes()
-    slot = slice(start - BASE, start - BASE + SLOT)
-    if not 0 < len(body) <= SLOT or image[slot] not in (bytes(SLOT), body.ljust(SLOT, b"\0")):
-        raise ValueError("return module overlaps About")
-    dialog = syms["pnui_about_dialog"]
-    current = struct.unpack_from("<I", image, hook - BASE)[0]
-    if current not in (old, dialog):
+    body = binary.read_bytes().ljust(end - start, b"\0")
+    slot = slice(start - BASE, end - BASE)
+    if len(body) != end - start or image[slot] not in (bytes(len(body)), body):
+        raise ValueError("guest identity module overlaps existing runtime")
+    hook = PANEL_POINTER[cx] - BASE
+    old = 0x116D0199 if cx else 0x116C21A9
+    current = struct.unpack_from("<I", image, hook)[0]
+    if current not in (old, syms["pnui_show"]):
         raise ValueError("unexpected About entry")
-    if cx:
-        call = branch(CX_MODEL_CALL, syms["pnui_about_model"], True)
-        if struct.unpack_from("<I", image, CX_MODEL_CALL - BASE)[0] not in (
-            branch(CX_MODEL_CALL, 0x109D94AC, True),
-            call,
-        ):
-            raise ValueError("unexpected native model formatter")
-        struct.pack_into("<I", image, CX_MODEL_CALL - BASE, call)
+    site = MODEL_CALL[cx]
+    call = branch(site, syms["pnui_about_model"], True)
+    if struct.unpack_from("<I", image, site - BASE)[0] not in (
+        branch(site, 0x109D94AC if cx else 0x116C23B0, True),
+        call,
+    ):
+        raise ValueError("unexpected native model formatter")
 
     if current == old:
         # Use the launcher's source revision instead of the seed module ID.
-        # A later verification of this image must preserve its original build.
-        from cx_guest.launcher import build_revision
-
+        # Rechecking an installed image keeps its original build.
+        build, next_field = struct.unpack_from("<2H", image, at + 24)
         revision = (build_revision()[:9] + "\0").encode("utf-16-le")
         if next_field - build != len(revision) or next_field > 4096:
             raise ValueError("unexpected Settings revision slot")
         image[at + build : at + next_field] = revision
-    image[start - BASE : start - BASE + len(body)] = body
-    struct.pack_into("<I", image, hook - BASE, dialog)
+    image[slot] = body
+    struct.pack_into("<I", image, site - BASE, call)
+    struct.pack_into("<I", image, hook, syms["pnui_show"])

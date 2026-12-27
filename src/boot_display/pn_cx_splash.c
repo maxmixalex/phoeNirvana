@@ -79,12 +79,10 @@ __attribute__((section(".start"))) void pnna_tick(void) {
     unsigned now = REG(0x900d0024u) & 65535u;
     if (progress.stage == stage && ((progress.tick - now) & 65535u) < PNBA_FRAME_TICKS)
         return;
-    uint32_t old, tmp;
-    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
-                     : "=&r"(old), "=&r"(tmp)::"memory");
+    uint32_t old = pnba_lock();
     const volatile uint32_t* lcd = (const volatile uint32_t*)0xc0000000u;
     uint32_t fb = lcd[4], ctl = lcd[6], stride = pn_lcd_stride(lcd[0], lcd[1], lcd[2]);
-    if (active(fb, ctl, stride)) {
+    if (stage >= progress.stage && active(fb, ctl, stride)) {
         volatile uint16_t* dst = (void*)(uintptr_t)fb;
         int redraw = progress.stage != stage || progress.buffer != fb;
         if (redraw) {
@@ -102,5 +100,5 @@ __attribute__((section(".start"))) void pnna_tick(void) {
         unsigned end = redraw ? PNBA_TEXT_Y + PNBA_TEXT_HEIGHT : PNBA_BAR_Y + PNBA_BAR_HEIGHT;
         publish(fb, stride, first, end);
     }
-    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+    pnba_unlock(old);
 }

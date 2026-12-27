@@ -182,7 +182,13 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
     /* pnla_state is the first member of the common launcher display owner. */
     struct pnla_state* animation = ui->owner;
     pnla_progress(animation, PNLA_CONTAINER, 0, 0);
-    (void)cx_capture_power(&b->platform, work);
+    b->board_revision = 0;
+    if (cx_capture_power(&b->platform, work)) {
+        /* Both copies of the manufacturing page already agree. Zero is a
+         * real revision, so distinguish it from a missing handoff. */
+        uint32_t revision = work[0x806] | ((uint32_t)work[0x807] << 8);
+        b->board_revision = revision | (~revision << 16);
+    }
     if (pnnest_cx_queues(roots, ui->disk_name) || pnnest_cx_capture(&b->nest, b->authority, roots))
         return -59;
     (void)pn_disk_remember(ui);

@@ -62,16 +62,14 @@ static __attribute__((noinline)) int resume_lcd(void) {
         return 0;
     /* The CX 4.5 colour selector (10024b50) uses a write-enable pulse.
      * Restore just the captured colour mode, preserving unrelated bits. */
-    uint32_t old, masked;
-    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
-                     : "=&r"(old), "=&r"(masked)::"memory");
+    uint32_t old = pnba_lock();
     uint32_t bus = ASIC_BUS;
     if ((bus & 0x2005u) != sleeping.bus) {
         ASIC_BUS = bus | 0x8000u | sleeping.bus;
         ASIC_BUS = (ASIC_BUS & ~0xa005u) | sleeping.bus;
         __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0u) : "memory");
     }
-    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+    pnba_unlock(old);
     LCD[7] = 0;
     LCD[6] = 0;
     for (unsigned i = 0; i < 6; i++)
@@ -172,9 +170,7 @@ static int boot_pair(uint32_t front, const void* back) {
  * its original decoded resource. RGB/BGR and row/W layouts share CM's
  * compositor without allocating, rotating or retaining a second surface. */
 void pn_cx_ldf(void* dst, const void* src, uint32_t n) {
-    uint32_t old, masked;
-    __asm__ volatile("mrs %0,cpsr\norr %1,%0,#0xc0\nmsr cpsr_c,%1"
-                     : "=&r"(old), "=&r"(masked)::"memory");
+    uint32_t old = pnba_lock();
     uint32_t front = LCD[4];
     if (n == FRAME_BYTES && !((uintptr_t)src & 3u) && boot_pair(front, dst)) {
         pnba_plate((volatile void*)(uintptr_t)front, src, pn_lcd_stride(LCD[0], LCD[1], LCD[2]),
@@ -182,34 +178,27 @@ void pn_cx_ldf(void* dst, const void* src, uint32_t n) {
         for (uint32_t p = front & ~31u; p < front + n; p += 32)
             __asm__ volatile("mcr p15,0,%0,c7,c10,1" ::"r"(p) : "memory");
         __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
-        __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+        pnba_unlock(old);
         return;
     }
-    __asm__ volatile("msr cpsr_c,%0" ::"r"(old) : "memory");
+    pnba_unlock(old);
     ((void (*)(void*, const void*, uint32_t))(uintptr_t)0x10424be8u)(dst, src, n);
 }
 
 static uint32_t parked;
-static uint32_t xy(unsigned stride, uint32_t pos) {
-    return pnba_columns(stride) ? (pos >> 16 | pos << 16) : pos;
-}
 static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, const uint16_t* src,
                                                void* arg) {
     if (STAGE == PNBA_STAGE_END && !parked)
         return 0;
     volatile uint32_t* cursor = LCD + 0xc10 / 4;
     if (arg == (const void*)(DISPLAY + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
-        if (STAGE >= PNBA_STAGE_DOCUMENTS && (LCD[0xc00 / 4] & 1u) &&
-            *cursor == xy(out->stride, PNBA_CLOCK_CENTER)) {
-            *cursor = xy(out->stride, PNBA_CLOCK_PARK);
-            parked = 1;
-        }
+        if (STAGE >= PNBA_STAGE_DOCUMENTS && (LCD[0xc00 / 4] & 1u))
+            pnba_park_clock(cursor, out->stride, &parked);
         return 1;
     }
     if (STAGE && arg == (const void*)(DISPLAY + 1)) {
         STAGE = PNBA_STAGE_END;
-        if (parked && *cursor == xy(out->stride, PNBA_CLOCK_PARK))
-            *cursor = xy(out->stride, PNBA_CLOCK_CENTER);
+        pnba_release_clock(cursor, out->stride, parked);
         parked = 0;
     }
     return 0;
@@ -249,6 +238,16 @@ void pn_cx_lcd_cursor(const uint32_t* device, uint32_t* request) {
     uint32_t* cursor = (uint32_t*)(uintptr_t)descriptor[19];
     volatile uint32_t* lcd = LCD;
     uint32_t op = request[0];
+#ifdef PN_CX_BOOT_PLATE
+    /* The first show can precede VCOMP. Park before enabling scanout. */
+    if (op == 1004 && cursor && !parked && STAGE >= PNBA_STAGE_DOCUMENTS &&
+        STAGE < PNBA_STAGE_END) {
+        uint32_t old = pnba_lock();
+        if (boot_pair(lcd[4], (const void*)(uintptr_t)DISPLAY[2]))
+            pnba_park_clock(lcd + 0xc10 / 4, pn_lcd_stride(lcd[0], lcd[1], lcd[2]), &parked);
+        pnba_unlock(old);
+    }
+#endif
     if (!cursor || (op != 1001 && op != 1002 && op != 1005)) {
         typedef void (*Native)(const uint32_t*, uint32_t*);
         ((Native)(uintptr_t)0x10009d1cu)(device, request);
@@ -274,6 +273,21 @@ void pn_cx_lcd_cursor(const uint32_t* device, uint32_t* request) {
                                pn_lcd_stride(lcd[0], lcd[1], lcd[2]),
                                0,
                                0};
+    /* As on CM, an animated clock uploads its next tile without replaying
+     * the logical centre over the position selected by the display owner. */
+    if (op == 1002) {
+        if (!pncx_cursor_shape(&out, tile, PNCX_ROTATED))
+            request[2] = (uint32_t)-15;
+        return;
+    }
+#ifdef PN_CX_BOOT_PLATE
+    if (op == 1001 && parked) {
+        if (cursor[0] == PNBA_CLOCK_CENTER &&
+            lcd[0xc10 / 4] == pnba_clock_xy(out.stride, PNBA_CLOCK_PARK))
+            return;
+        parked = 0;
+    }
+#endif
     int x = (int16_t)cursor[0], y = (int16_t)(cursor[0] >> 16);
     if (!pncx_cursor(&out, x, y, tile, PNCX_ROTATED))
         request[2] = (uint32_t)-15;
