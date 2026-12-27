@@ -12,7 +12,6 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
-from guest_parity import install_shared
 from resident_pages import private_pages
 from vbf_regions import install_regions
 
@@ -77,6 +76,8 @@ def cm_sram(cm: Path) -> None:
 
 
 def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
+    from guest_parity import install_shared
+
     cm = out / "cm"
     cm.mkdir(parents=True, exist_ok=True)
     source = inputs / "cm"
