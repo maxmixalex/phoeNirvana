@@ -12,7 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, encode_os, expand, runtime
-from resident_fast import install_cm_poll, install_ecc_words
+from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
 from vbf_regions import install_regions
 
@@ -136,6 +136,81 @@ def cm_sram(cm: Path) -> None:
         subprocess.run(cmd, check=True, cwd=cm)
 
 
+def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
+    """Reconstruct the shipped image from the same four streams as the SRAM decoder."""
+    os_file = (files / "os" / path).read_bytes()
+    tag, key, length, *_, identity, _crc = OS.unpack_from(os_file)
+    if tag != b"PNOS0001":
+        raise ValueError("invalid PNOS")
+    runtime = files / "runtime"
+    host, guest, split = resolve_runtime(
+        (runtime / "host.pnrt.tns").read_bytes(),
+        (runtime / "guest.pnrt.tns").read_bytes(),
+        key,
+        identity,
+        family,
+    )
+    if guest[:4] != b"PNCZ" or not 0 < split < len(guest) - 128:
+        raise ValueError("invalid guest runtime")
+    body = bytearray()
+    for part in (
+        os_file[OS.size : OS.size + length],
+        guest[128 : 128 + split],
+        host,
+        guest[128 + split :],
+    ):
+        if expand(part, body) != len(part):
+            raise ValueError("unexpected trailing data")
+    return bytes(body)
+
+
+def write_pins(cm: Path, rows: list[tuple[int, int, bytes, bytes]]) -> None:
+    """Use the PNRT bindings, independent of directory order or file name."""
+
+    def array(data: bytes) -> str:
+        return "{" + ",".join(map(str, data)) + "}"
+
+    catalog = []
+    cm_headers = []
+    seen = set()
+    for key, family, identity, header in rows:
+        if (
+            (key, family) in seen
+            or family not in (1, 2)
+            or len(identity) != 32
+            or len(header) != 128
+        ):
+            raise ValueError("ambiguous or malformed runtime binding")
+        seen.add((key, family))
+        catalog.append(f"{{{key}u,{family}u,{array(identity)},{array(header)}}}")
+        if family == 2:
+            cm_headers.append(array(header))
+    if not cm_headers or len(rows) > RUNTIME_SLOTS:
+        raise ValueError("invalid unified runtime catalog")
+    (cm / "boot39_pin.h").write_text(
+        "static const struct pn_release pn_releases[]={" + ",\n".join(catalog) + "};\n"
+    )
+    # SRAM has no filesystem or live pointer to the launcher's directory.
+    # Retain only headers that this decoder can actually receive.
+    template = (cm / "expected_image.h").read_text().split("#ifndef PN_OTHER_BASE")[0]
+    template, count = re.subn(
+        r"pn_expected_header\[128\]=\{[^}]+\}",
+        "pn_expected_header[128]=" + cm_headers[0],
+        template,
+    )
+    if count != 1:
+        raise ValueError("missing SRAM header slot")
+    if len(cm_headers) > 1:
+        template += (
+            "static const unsigned char pn_other_headers[][128]={"
+            + ",".join(cm_headers[1:])
+            + "};\n#define PN_OTHER_COUNT "
+            + str(len(cm_headers) - 1)
+            + "u\n"
+        )
+    (cm / "expected_image.h").write_text(template)
+
+
 def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
     from guest_parity import install_shared
 
@@ -151,6 +226,8 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
     hosts = []
     guests = []
     profiles = []
+    pins = []
+    catalog: dict[int, list[str]] = {}
     for cx, key in enumerate((CM, CX)):
         source = inputs / ("noncas" if cx else "cas")
         if cached:
@@ -172,7 +249,7 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         pages = private_pages(target, bool(cx))
         install_regions(target, pages, bool(cx))
         install_shared(target, bool(cx), out)
-        install_ecc_words(target, pages, out, cx=bool(cx))
+        install_resident_fast(target, pages, out, cx=bool(cx))
         if not cx:
             install_cm_poll(target, out)
         else:
@@ -183,7 +260,9 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
             )
 
             install_nand_wait(
-                target, pages, build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out)
+                target,
+                pages,
+                build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out),
             )
             install(target, out, cm / "pn_boot_font.private.h")
         header, tail = runtime(main, bytes(target), bool(cx))
@@ -196,23 +275,12 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         version = "6.4.0.74"
         label = version + (" Non-CAS" if cx else " CAS")
         profiles.append(PROFILE.pack(1 if cx else 2, identity, label.encode("ascii")))
+        catalog[key] = [version, identity.hex()]
         name = version + ("" if cx else "-cas")
         (files / "os" / (name + ".pnos.tns")).write_bytes(
             pnos(key, main, undo, identity, section, 3 if cx else 1)
         )
-        array = "{" + ",".join(map(str, header)) + "}"
-        if cx:
-            (cm / "boot39_pin.h").write_text(
-                f"static const unsigned char pn_cx_header[128]={array};\n"
-            )
-        else:
-            h = (cm / "expected_image.h").read_text().split("#ifndef PN_OTHER_BASE")[0]
-            h = re.sub(
-                r"pn_expected_header\[128\]=\{[^}]+\}",
-                "pn_expected_header[128]=" + array,
-                h,
-            )
-            (cm / "expected_image.h").write_text(h)
+        pins.append((key, 1 if cx else 2, identity, header))
         print(
             name,
             "compressed staging",
@@ -222,6 +290,11 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
             "guest",
             len(prefix + suffix),
         )
+    template = (ROOT / "tools/pnos/pnos.html").read_text(encoding="utf-8")
+    (out / "phoeNirvana.html").write_text(
+        template.replace("/* release catalog */{}", json.dumps(catalog)), encoding="utf-8"
+    )
+    write_pins(cm, pins)
     (files / "runtime/host.pnrt.tns").write_bytes(bundle(b"PNHOST01", hosts))
     (files / "runtime/guest.pnrt.tns").write_bytes(bundle(b"PNGUES01", guests, profiles))
 
@@ -250,4 +323,8 @@ if __name__ == "__main__":
     cli.add_argument("--debug-allow-cas", action="store_true")
     args = cli.parse_args()
     prepare(args.inputs.resolve(), args.output.resolve())
-    link(args.inputs.resolve(), args.output.resolve(), debug_allow_cas=args.debug_allow_cas)
+    link(
+        args.inputs.resolve(),
+        args.output.resolve(),
+        debug_allow_cas=args.debug_allow_cas,
+    )

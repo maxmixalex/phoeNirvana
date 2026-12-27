@@ -1,0 +1,126 @@
+"""Check the two linked SRAM stages and shared stock functions inside launcher.tns."""
+
+import argparse
+from pathlib import Path
+
+from boot_package import ENTRY, OS, PROFILE, RUNTIME_SLOTS, unpack
+from elftools.elf.elffile import ELFFile
+from resident_fast import CM_LOOPS, CX_LOOPS
+from resident_pages import private_pages
+
+# These are complete position-independent functions. Do not mask differing
+# addresses in other functions: their callbacks and DRAM limits are host ABI.
+KERNELS = (
+    "LzmaDec_DecodeReal2",
+    "LzmaDec_DecodeToDic",
+    "LzmaDec_TryDummy",
+    "sha256_block_data_order",
+    "pn_sha256_zero_block",
+    "memcpy",
+    "memmove",
+    "memset",
+    "pnba_advance",
+)
+SHARED = (
+    "pnnest_handoff_valid",
+    "pnnest_instance31",
+    "pnnest_setup31",
+    "pnnest_setup_capacity31",
+    "pnnest_disk_space31",
+    "pnnest_rel31_scan",
+    "pn_disk_select",
+    "pn_disk_remember",
+)
+
+
+def symbols(path: Path) -> dict[str, tuple[int, int]]:
+    with path.open("rb") as source:
+        elf = ELFFile(source)
+        table = elf.get_section_by_name(".symtab")
+        return {
+            s.name: (int(s["st_value"]), int(s["st_size"])) for s in table.iter_symbols() if s.name
+        }
+
+
+def resident_code(files: Path, launcher: bytes) -> int:
+    """Recover actual pages via the PNRT directory, including both copies."""
+    index = (files / "runtime/guest.pnrt.tns").read_bytes()
+    kernels: dict[str, bytes] = {}
+    families = set()
+    for i in range(RUNTIME_SLOTS):
+        key, pos, _, _ = ENTRY.unpack_from(index, 8 + i * ENTRY.size)
+        if not key:
+            continue
+        family, identity, _ = PROFILE.unpack_from(index, pos - PROFILE.size)
+        if index[pos : pos + 128] not in launcher:
+            raise ValueError("unpaired guest header in launcher")
+        for path in (files / "os").glob("*.pnos.tns"):
+            with path.open("rb") as stream:
+                header = OS.unpack(stream.read(OS.size))
+            if header[1] == key and header[-2] == identity:
+                break
+        else:
+            raise ValueError("guest profile has no matching PNOS")
+        image = unpack(files, Path(path.name), family=family)
+        pages = private_pages(bytearray(image), family == 1)
+        profile = CX_LOOPS if family == 1 else CM_LOOPS
+        for name, address, size in (
+            ("copy", profile.copies[0] + 0x180, 52),
+            ("move", profile.copies[1] + 0x180, 52),
+            ("spare", profile.hamming, 244),
+            ("lock", profile.lock, 24),
+        ):
+            start = pages[address & -4096] + address % 4096
+            code = image[start : start + size]
+            if len(code) != size or kernels.setdefault(name, code) != code:
+                raise ValueError(f"resident {name} differs on {path.name}")
+        families.add(family)
+    if families != {1, 2}:
+        raise ValueError("missing host family in unified release")
+    return sum(map(len, kernels.values()))
+
+
+def check(build: Path) -> None:
+    linked = build / "launcher"
+    prg = (build / "files/launcher.tns").read_bytes()
+    body = (linked / "launcher.bin").read_bytes()
+    if not body or not prg.endswith(body):
+        raise ValueError("launcher.tns does not contain the linked program")
+    names = symbols(linked / "launcher.elf")
+    for name in SHARED:
+        if name not in names or "cx_" + name in names:
+            raise ValueError(f"expected a single shared {name} in launcher.tns")
+
+    # Validate bytes at the linked symbols, not an unattached .o or report.
+    previous: dict[str, bytes] = {}
+    for name, stem in (
+        ("pn_sram_blob", build / "cm/compressed-sram"),
+        ("cx_pn_sram_blob", linked / "sram"),
+    ):
+        binary = stem.with_suffix(".bin").read_bytes()
+        image = body[names[name][0] : names[name][0] + len(binary)]
+        if image != binary:
+            raise ValueError(f"stale stage in launcher.tns at {name}")
+        functions = symbols(stem.with_suffix(".elf"))
+        base = functions["pn_compressed_sram"][0]
+        for kernel in KERNELS:
+            if kernel not in functions:
+                raise ValueError(f"{name} is missing {kernel}")
+            addr, size = functions[kernel]
+            offset = addr - base
+            if not (0 <= offset < offset + size <= len(image)):
+                raise ValueError(f"invalid function span for {name}/{kernel}")
+            code = image[offset : offset + size]
+            if previous.setdefault(kernel, code) != code:
+                raise ValueError(f"CM and CX differ in {kernel} inside launcher.tns")
+    shared = resident_code(build / "files", prg)
+    print(f"PNRT: {shared} matching resident bytes")
+    print(
+        f"launcher.tns: {len(SHARED)} shared stock functions, {sum(map(len, previous.values()))} matching SRAM function bytes"
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    check(parser.parse_args().build)

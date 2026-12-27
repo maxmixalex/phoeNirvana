@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import unicorn as uc
+from boot_package import unpack
 from check_guest_identity import check_identity
 from check_guest_keypad import check_keypad
 from check_guest_usb import check_usb_host
@@ -369,34 +370,6 @@ def check(cas: Path, noncas: Path) -> None:
     check_keypad(cm, other)
     for _, a, b, size, _crc in LOOPS:
         assert cm[a - BASE : a - BASE + size] == other[b - BASE : b - BASE + size]
-
-
-def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
-    """Reconstruct the shipped image from the same four streams as the SRAM decoder."""
-    from boot_layers import expand
-    from boot_package import OS, resolve_runtime
-
-    os_file = (files / "os" / path).read_bytes()
-    tag, key, length, *_, identity, _crc = OS.unpack_from(os_file)
-    assert tag == b"PNOS0001"
-    runtime = files / "runtime"
-    host, guest, split = resolve_runtime(
-        (runtime / "host.pnrt.tns").read_bytes(),
-        (runtime / "guest.pnrt.tns").read_bytes(),
-        key,
-        identity,
-        family,
-    )
-    assert guest[:4] == b"PNCZ" and 0 < split < len(guest) - 128
-    body = bytearray()
-    for part in (
-        os_file[OS.size : OS.size + length],
-        guest[128 : 128 + split],
-        host,
-        guest[128 + split :],
-    ):
-        assert expand(part, body) == len(part)
-    return bytes(body)
 
 
 def check_release(files: Path) -> None:

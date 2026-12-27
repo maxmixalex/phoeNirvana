@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: MIT
  * Production Boot Manager with ordinary file I/O and scripted user choices. */
 #define main legacy_main
+#define pn_fwrite host_write
+#define pn_rename host_rename
 #include "si34_promote_file_shim.c"
 #undef main
+#undef pn_fwrite
+#undef pn_rename
 #include "pn_nest.h"
 #include "pn_nest_handoff.h"
 #include "disk_family.h"
@@ -55,11 +59,24 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
         abort();
     return !strcmp(fault, "full") ? PNNEST_NO_SPACE : 0;
 }
-int cx_pnnest_rel31_scan(const char* p, pnnest_rel31_visit v, void* u) {
-    return pnnest_rel31_scan(p, v, u);
+/* Count the actual staged writes and stop the host process at either
+ * atomic rename. Neither test hook is part of the handheld build. */
+static uint32_t bytes_written;
+uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
+    uint32_t n = host_write(p, a, b, f);
+    bytes_written += n * a;
+    return n;
 }
-int cx_pnnest_disk_space31(const struct pnnest_handoff* h, uint32_t b) {
-    return pnnest_disk_space31(h, b);
+int pn_rename(const char* src, const char* dst) {
+    int rc = host_rename(src, dst);
+    const char* cut = getenv("PN_CUT");
+    if (!rc && cut) {
+        if (!strcmp(cut, "rollback") && strstr(dst, "/rollback.pnvd.tns"))
+            _Exit(91);
+        if (!strcmp(cut, "publish") && strstr(src, "/partial.pnvd.tns"))
+            _Exit(92);
+    }
+    return rc;
 }
 #ifdef PN_REAL_PACKAGE
 void pn_image_progress(struct pn_disk_progress* ui, unsigned loaded, unsigned total) {
@@ -67,6 +84,11 @@ void pn_image_progress(struct pn_disk_progress* ui, unsigned loaded, unsigned to
         abort();
 }
 #else
+int pn_check_boot(struct pn_disk_progress* ui, const char* file, uint8_t* scratch64k) {
+    if (!scratch64k || strcmp(ui->payload, file))
+        abort();
+    return !strcmp(fault, "invalid-boot") ? -51 : 0;
+}
 /* Test OS metadata precedes the same PNFILES1 section used on device. */
 int pn_catalog_read(struct pn_os_catalog* index, const char* dir,
                     const struct pn_disk_progress* ui) {
@@ -215,6 +237,8 @@ int main(int argc, char** argv) {
     }
     if (irq_mask != 7 || *buttons)
         abort();
+    if (getenv("PN_WRITE_COUNT"))
+        fprintf(stderr, "written=%u\n", bytes_written);
     printf("%d\n", slot);
     return 0;
 }

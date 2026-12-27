@@ -35,6 +35,7 @@ def compile_manager(work: Path, *, real: bool = False, debug_allow_cas: bool = F
             "-O2",
             "-D_DEFAULT_SOURCE",
             "-DPN_UNIFIED",
+            *(["-DPN_PAIRED_DECODE"] if (work / "boot39_pin.h").exists() else []),
             *(["-DPN_DEBUG_ALLOW_CAS=1"] if debug_allow_cas else []),
             "-ffunction-sections",
             "-fdata-sections",

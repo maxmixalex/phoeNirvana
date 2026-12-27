@@ -758,7 +758,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         dialog_frame(s);
         center(s, title, 82, INK, BOLD);
         center(s, detail, 110, BLUE, CELL);
-        center(s, "Removing files...", 142, INK, CELL);
+        center(s, "Please wait...", 142, INK, CELL);
         center(s, "Keep the calculator on.", 207, GOLD, CELL);
     } else if (ask)
         modal(s, title, detail, 0);

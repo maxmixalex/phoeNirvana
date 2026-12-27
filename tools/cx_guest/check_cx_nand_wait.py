@@ -6,12 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import unicorn as un
-from check_resident_fast import check_ecc
+from check_resident_fast import check_ecc, check_loops
 from cx_nand_wait import (
     build_nand_wait,
     install_nand_wait,
 )
-from resident_fast import CX_ECC, install_ecc_words
+from resident_fast import CX_ECC, install_resident_fast
 from resident_pages import private_pages
 from unicorn import arm_const as arm
 
@@ -191,7 +191,8 @@ if __name__ == "__main__":
                 Path(td),
             ),
         )
-        install_ecc_words(full, private_pages(full, True), Path(td), cx=True)
+        install_resident_fast(full, private_pages(full, True), Path(td), cx=True)
     check_ecc(bytes(0x1540000) + original, full, CX_ECC)
+    check_loops(bytes(0x1540000) + original, full, cx=True)
     for name in ("98a18015", "eca10015"):
         verify(original, bytes(full[0x1540000:]), name)

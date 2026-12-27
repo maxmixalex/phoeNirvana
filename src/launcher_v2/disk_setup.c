@@ -90,31 +90,9 @@ static int absent(const char* path) {
 }
 #ifdef PN_UNIFIED
 #include "pn_unified.h"
-extern __attribute__((visibility("hidden"))) int cx_pnnest_rel31_scan(const char*,
-                                                                      pnnest_rel31_visit, void*);
-extern int cx_pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 #endif
-static int disk_space(const struct pn_disk_progress* ui, const struct pnnest_handoff* host,
-                      uint32_t bytes) {
-#ifdef PN_UNIFIED
-    if (ui->cx)
-        return cx_pnnest_disk_space31(host, bytes);
-#endif
-    (void)ui;
-    return pnnest_disk_space31(host, bytes);
-}
 static int native_scan(const char* path, pnnest_rel31_visit visit, void* owner) {
     return pnnest_rel31_scan(path, visit, owner);
-}
-
-typedef int (*scan_fn)(const char*, pnnest_rel31_visit, void*);
-static scan_fn scanner(const struct pn_disk_progress* ui) {
-#ifdef PN_UNIFIED
-    if (ui->cx)
-        return cx_pnnest_rel31_scan;
-#endif
-    (void)ui;
-    return native_scan;
 }
 static unsigned length(const char* p) {
     unsigned n = 0;
@@ -260,7 +238,7 @@ static int roots(struct browser* b) {
     return join(b->boot, 128, base, "boot") && join(b->os, 128, base, "os") &&
            join(b->ui->prefs, 128, b->boot, "state.pnbr.tns");
 }
-static int scan(struct browser* b, const char* dir, pnnest_rel31_visit visitor, void* ctx) {
+static int scan(const char* dir, pnnest_rel31_visit visitor, void* ctx) {
     unsigned n = length(dir);
     char path[256];
     if (n > 251 || dir[0] != '/')
@@ -269,7 +247,7 @@ static int scan(struct browser* b, const char* dir, pnnest_rel31_visit visitor, 
     path[1] = ':';
     for (unsigned i = 0; i <= n; i++)
         path[i + 2] = dir[i] == '/' ? '\\' : dir[i];
-    return scanner(b->ui)(path, visitor, ctx) == 0;
+    return pnnest_rel31_scan(path, visitor, ctx) == 0;
 }
 static int before(const char* a, const char* b) {
     while (*a && *a == *b) {
@@ -318,7 +296,7 @@ static int discover(struct browser* b, int disks) {
     entries.disks = disks;
     do {
         entries.seen = entries.count = 0;
-        if (!scan(b, disks ? b->boot : b->os, collect, &entries))
+        if (!scan(disks ? b->boot : b->os, collect, &entries))
             return 0;
         for (unsigned i = 0; i < entries.count; i++) {
             char path[128];
@@ -509,7 +487,7 @@ static int visit_tree(struct browser* b, struct tree* t) {
         struct child* c = &t->child;
         c->kind = 0;
         c->skip = n;
-        if (!scan(b, t->src, child_visit, c))
+        if (!scan(t->src, child_visit, c))
             return 0;
         if (!c->kind)
             return t->op != ERASE || !pn_rmdir(t->src);
@@ -596,7 +574,7 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
             !join(files.src, sizeof(files.src), files.src, "ndless") || !visit_tree(b, &files))
             return alert(b, "Clone", "Cannot read the Ndless folder.");
     }
-    if (disk_space(ui, b->host, disk_bytes(slot) + files.bytes + 8192u))
+    if (pnnest_disk_space31(b->host, disk_bytes(slot) + files.bytes + 8192u))
         return alert(b, "Storage", "Not enough free space.");
     if (pn_mkdir(dir, 0700))
         return alert(b, "Boot Manager", "Cannot create folder. Check name.");
@@ -800,9 +778,15 @@ static int pending(struct browser* b, const struct instance* d) {
     struct pnnm_work* w = pn_malloc(sizeof(*w));
     if (!w)
         return 1;
-    int rc = pnnm_check(w, FAMILY(b->ui, disk_id)[d->disk.slot], scanner(b->ui));
+    int rc = pnnm_check(w, FAMILY(b->ui, disk_id)[d->disk.slot], native_scan);
     pn_free(w);
     return rc != 0;
+}
+static int busy(struct pn_disk_progress* ui, const char* title, const char* detail) {
+    ui->mode = PN_MENU_BUSY;
+    int rc = ui->menu(ui, title, detail, 0, 0);
+    ui->mode = PN_MENU_LIST;
+    return rc;
 }
 static int remove_record(struct browser* b, const struct instance* d, const char* dir) {
     char line[144];
@@ -823,14 +807,31 @@ static int remove_record(struct browser* b, const struct instance* d, const char
     if (rc <= 0)
         return rc;
     *end = 0;
-    b->ui->mode = PN_MENU_BUSY;
-    rc = b->ui->menu(b->ui, "Deleting Boot Record", path, 0, 0);
-    b->ui->mode = PN_MENU_LIST;
+    rc = busy(b->ui, "Deleting Boot Record", path);
     if (rc < 0)
         return rc;
     if (!erase_tree(b, dir))
         return alert(b, "Delete", "Some files could not be removed.");
     return 1;
+}
+/* A PNOS ID is opaque. Compare dotted release labels for the document
+ * compatibility hint only. Neither installation nor discovery uses this. */
+static int older_release(const char* next, const char* current) {
+    for (;;) {
+        unsigned a = 0, b = 0;
+        if (*next < '0' || *next > '9' || *current < '0' || *current > '9')
+            return 1;
+        while (*next >= '0' && *next <= '9')
+            a = a * 10 + (*next++ - '0');
+        while (*current >= '0' && *current <= '9')
+            b = b * 10 + (*current++ - '0');
+        if (a != b)
+            return a < b;
+        if (*next != '.' || *current != '.')
+            return 0;
+        next++;
+        current++;
+    }
 }
 static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
     struct pn_disk_progress* ui = b->ui;
@@ -883,7 +884,7 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
             return rc;
         os = rc - 1;
     }
-    if (disk_space(ui, b->host, disk_bytes(slot)))
+    if (pnnest_disk_space31(b->host, disk_bytes(slot)))
         return alert(b, "Storage", "Not enough space for a staged disk.");
     if (pending(b, d))
         return alert(b, "Nest", "Complete pending transfers first.");
@@ -897,17 +898,30 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
             return alert(b, "Resize", "Expansion failed. Check disk state.");
     } else {
         char msg[112];
-        put(msg, b->images[d->os].info.label);
-        put(msg + length(msg), " to ");
-        put(msg + length(msg), b->images[os].info.label);
-        if (os != d->os)
-            put(msg + length(msg), "\nOlder OS may not open newer files.");
+        const char* from = b->images[d->os].info.label;
+        const char* to = b->images[os].info.label;
+        if (action == 5) {
+            put(msg, "From  ");
+            put(msg + length(msg), from);
+            put(msg + length(msg), "\nTo    ");
+            put(msg + length(msg), to);
+            if (older_release(to, from))
+                put(msg + length(msg), "\nOlder OS may not open newer files.");
+        } else {
+            put(msg, to);
+            put(msg + length(msg), "\nReplace system files only?");
+        }
         int rc = confirm(b, action == 5 ? "Upgrade Operating System" : "Reinstall Operating System",
                          msg);
         if (rc <= 0)
             return rc;
         put(ui->payload, b->images[os].file);
-        if (!pn_upgrade(ui))
+        if (action == 5 && busy(ui, "Preparing OS Update", to) < 0)
+            return -1;
+        rc = pn_upgrade(ui, b->images[os].info.os_id);
+        if (rc < 0)
+            return alert(b, "Operating System", "Cannot load target OS. Disk unchanged.");
+        if (!rc)
             return alert(b, "Operating System", "Could not update system resources.");
     }
     return 1;

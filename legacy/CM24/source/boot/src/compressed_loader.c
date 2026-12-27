@@ -103,7 +103,7 @@ static uint32_t rd16(const void *v) {
     const uint8_t *p = v; return p[0] | (uint32_t)p[1]<<8;
 }
 #endif
-static int same(const void *a, const void *b, uint32_t bytes) {
+static inline int same(const void *a, const void *b, uint32_t bytes) {
     const uint8_t *x = a, *y = b; uint32_t difference = 0;
     while (bytes--) difference |= *x++ ^ *y++;
     return difference == 0;
@@ -747,7 +747,7 @@ select_instance:;
     }
     pn_stage_note(PN_STAGE_FILE_INPUT,bytes,0);
     pn_image_begin(&ui,payload,bytes);
-    if(pn_read_boot(&ui,payload,bytes) || !same(payload,pn_expected_header,128)){
+    if(pn_read_boot(&ui,payload,bytes)){
         error="Cannot load this OS and runtime together.";goto out;
     }
     ANIMATION(PNLA_PAYLOAD_HASH,bytes-128,bytes-128);

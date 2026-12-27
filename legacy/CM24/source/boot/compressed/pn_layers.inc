@@ -10,7 +10,15 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
         bytes < 128u || (uintptr_t)out != PNCP_OUTPUT_BASE)
         return PNCP_ARGUMENT;
 #ifdef PN_PAIRED_DECODE
-    if (!equal(header,pn_expected_header,128)) return PNCP_HEADER;
+    if (!equal(header,pn_expected_header,128)) {
+#ifdef PN_OTHER_COUNT
+        unsigned i = 0;
+        while (i < PN_OTHER_COUNT && !equal(header,pn_other_headers[i],128)) ++i;
+        if (i == PN_OTHER_COUNT) return PNCP_HEADER;
+#else
+        return PNCP_HEADER;
+#endif
+    }
 #endif
     uint32_t left = bytes-128u, total = rd32(header+16), done = 0;
     if (rd32(header+8)!=4 || rd32(header+12)!=left || !total || total>capacity)

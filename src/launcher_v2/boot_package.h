@@ -24,6 +24,7 @@ int pn_catalog_read(struct pn_os_catalog*, const char* dir, const struct pn_disk
 int pn_catalog_probe(const struct pn_os_catalog*, const char* path, struct pn_os_info* info);
 int pn_os_probe(const char* path, const struct pn_disk_progress* ui, struct pn_os_info* info);
 unsigned pn_boot_length(struct pn_disk_progress* ui);
+int pn_check_boot(struct pn_disk_progress* ui, const char* path, uint8_t* scratch64k);
 int pn_read_boot(struct pn_disk_progress* ui, uint8_t* dst, uint32_t size);
 int pn_read_boot_scatter(struct pn_disk_progress* ui, void* owner,
                          uint8_t* (*map)(void*, unsigned, unsigned*), unsigned size);

@@ -284,10 +284,6 @@ def build(
     ]
     profile = [
         APP / "pn_live_vfs.c",
-        APP / "pn_nest_setup_capacity31.c",
-        SRC / "nest/pn_nest_handoff.c",
-        SRC / "nest/pn_nest_setup31.c",
-        SRC / "nest/pn_nest_rel31_scan.c",
         CM / "src/compressed_enter.S",
         CM / "src/sram_prepare.c",
     ]
@@ -300,6 +296,7 @@ def build(
             APP / "pn_cx_record.c",
             APP / "pn_cx_notes.S",
             APP / "pn_cx_nest.c",
+            APP / "pn_launcher_rel.c",
             SRC / "nest/pn_nest_retained.c",
             SRC / "boot_storage/pn_cx_disk.c",
             SRC / "stock_container/stock31_selected.c",
@@ -327,7 +324,7 @@ def build(
     native = out / "native.o"
     subprocess.run([arm + "ld", "-r", "-o", native, *cx], check=True)
     defined = subprocess.check_output([arm + "nm", "-g", "--defined-only", native], text=True)
-    shared = {"pn_cx_host", "pn_cx_launch", "pn_cx_roots", "pn_cx_status"}
+    shared = {"pn_cx_host", "pn_cx_launch", "pn_cx_roots", "pn_cx_status", "pnnest_launcher_rel"}
     rename = out / "profile.syms"
     rename.write_text(
         "".join(
@@ -341,6 +338,10 @@ def build(
         obj(source, common_flags, "boot-")
         for source in [
             CM / "src/start.S",
+            APP / "pn_nest_setup_capacity31.c",
+            SRC / "nest/pn_nest_handoff.c",
+            SRC / "nest/pn_nest_setup31.c",
+            SRC / "nest/pn_nest_rel31_scan.c",
             *profile,
             CM / "src/validate.c",
             CM / "src/quiesce.c",

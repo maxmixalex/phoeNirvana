@@ -7,7 +7,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import unicorn as un
-from resident_fast import CM_ECC, Ecc, install_cm_poll, install_ecc_words
+from resident_fast import (
+    CM_ECC,
+    CM_LOOPS,
+    CX_ECC,
+    CX_LOOPS,
+    Ecc,
+    install_cm_poll,
+    install_resident_fast,
+)
 from resident_pages import BASE, private_pages
 from unicorn import arm_const as arm
 
@@ -71,6 +79,86 @@ def check_ecc(original: bytes, patched: bytearray, profile: Ecc) -> None:
     print(
         "ECC matches original ARM results and ABI for all 2048 individual bits and 512 mixed blocks"
     )
+
+
+def check_loops(original: bytes, patched: bytearray, *, cx: bool) -> None:
+    """Compare both linked service images against each original ARM926 routine."""
+    pages = private_pages(patched, cx)
+    profile = CX_LOOPS if cx else CM_LOOPS
+    ram = CX_ECC.ram if cx else CM_ECC.ram
+    stack, buf, stop = ram + 0x10000, ram + 0x20000, ram + 0x40000
+    rng = random.Random(53)
+    regs = [
+        arm.UC_ARM_REG_SP,
+        arm.UC_ARM_REG_LR,
+        arm.UC_ARM_REG_CPSR,
+        *range(arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R12 + 1),
+    ]
+    code_pages = {profile.hamming & -4096, profile.lock & -4096}
+    for pc in profile.copies:
+        code_pages.update((pc & -4096, (pc + 0x5BF) & -4096))
+
+    def make(data: bytes | bytearray) -> un.Uc:
+        cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
+        cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
+        cpu.mem_map(ram, 0x41000)
+        for page in code_pages:
+            offset = pages[page]
+            cpu.mem_map(page, 4096)
+            cpu.mem_write(page, bytes(data[offset : offset + 4096]))
+        return cpu
+
+    before, after = make(original), make(patched)
+
+    def run(pc: int, *args: int) -> int:
+        def execute(cpu: un.Uc) -> list[int]:
+            cpu.reg_write(arm.UC_ARM_REG_CPSR, 0xD3)
+            cpu.reg_write(arm.UC_ARM_REG_SP, stack)
+            cpu.reg_write(arm.UC_ARM_REG_LR, stop)
+            for i in range(13):
+                cpu.reg_write(arm.UC_ARM_REG_R0 + i, args[i] if i < len(args) else i * 257)
+            cpu.emu_start(pc, stop, count=180000)
+            assert cpu.reg_read(arm.UC_ARM_REG_PC) == stop
+            return [cpu.reg_read(r) for r in regs]
+
+        actual = execute(after)
+        assert actual == execute(before), (hex(pc), args)
+        return actual[3]
+
+    # Read-modify-write edges, both directions of overlap and full 4-sector transactions.
+    data = rng.randbytes(16640)
+    for pc in profile.copies:
+        for n in (*range(18), 63, 2047, 2048, 8192):
+            for dst, src in (
+                (32, 8320),
+                (33, 8321),
+                (34, 8322),
+                (35, 8323),
+                (32, 8323),
+                (36, 32),
+                (32, 36),
+                (32, 32),
+            ):
+                for cpu in (before, after):
+                    cpu.mem_write(buf, data)
+                assert run(pc, buf + dst, buf + src, n) == buf + dst
+                assert after.mem_read(buf, len(data)) == before.mem_read(buf, len(data))
+
+    for n in (0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 32, 64, 256):
+        for case in range(256 if n == 1 else 8):
+            block = bytes([case]) if n == 1 else rng.randbytes(n)
+            for cpu in (before, after):
+                cpu.mem_write(buf + 1, block)
+            run(profile.hamming, buf + 1, n, rng.getrandbits(32))
+
+    off = pages[profile.lock & -4096] + profile.lock % 4096
+    base = struct.unpack_from("<I", original, off + 32)[0]
+    slots = b"".join(struct.pack("<III", i, 1, 1) for i in range(128))
+    for cpu in (before, after):
+        cpu.mem_write(base, slots)
+    for i in range(129):
+        assert run(profile.lock | 1, i) == (base + 12 * i if i < 128 else 0)
+    print("Both resident copies, spare-area Hamming code and lock lookup match the original ARM")
 
 
 def check_cm_poll(patched: bytearray) -> None:
@@ -165,7 +253,8 @@ if __name__ == "__main__":
     patched = bytearray(original)
     pages = private_pages(patched, False)
     with TemporaryDirectory() as tmp:
-        install_ecc_words(patched, pages, Path(tmp), cx=False)
+        install_resident_fast(patched, pages, Path(tmp), cx=False)
         install_cm_poll(patched, Path(tmp))
     check_ecc(original, patched, CM_ECC)
     check_cm_poll(patched)
+    check_loops(original, patched, cx=False)

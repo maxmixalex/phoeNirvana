@@ -1,6 +1,6 @@
 # phoeNirvana on CM and CX
 
-**Updating from W39–W51?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
+**Updating from W39–W52?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
 
 - `launcher.tns`
 - `runtime/host.pnrt.tns`
@@ -46,11 +46,11 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## After updating to W52
+## After updating to W53
 
-- **CX**　Scroll through My Documents. Look for split lines of text. If you run an Ndless app, check for leftover pixels after closing it.
-- **CM**　Edit a spare document, save a copy, close it and reopen the copy. Keep the original.
-- **Either model**　Save and disconnect USB. Press [Ctrl]+[On], wait for the screen to go dark, then tap [On]. Try a second cycle. From Home press [5] → [9] and confirm. If storage is busy, close open documents or wait for transfers to finish and try again.
+Boot your existing record. To compare startup times, keep your usual Ndless setup and time the interval from the start of stage 14 to the start of stage 15. Open a document, save a copy and reopen it. Return to the original system with [5] → [9]. The HTML file in the update runs on your computer.
+
+This package contains 6.4.0.74 only. A stock OS update cannot boot as a PNOS file. Switching versions requires space for another disk of the same size. Back up documents before downgrading. Older systems may be unable to read documents saved on newer versions.
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 

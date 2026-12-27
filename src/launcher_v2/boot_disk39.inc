@@ -156,9 +156,9 @@ static int bd_manifest(struct bd_job* j) {
         struct bd_inode* v = j->node + i;
         if (s->kind > BD_FILE ||
             (i < 3 ? s->kind != i + 1u : s->kind != BD_DIR && s->kind != BD_FILE) ||
-            s->parent > i || (s->parent && j->file[s->parent - 1].kind != BD_DIR) || !s->name[0] ||
-            s->name[14] || s->name[15] || s->bytes > (16u << 20) ||
-            (s->kind == BD_DIR) != (s->bytes == 0) ||
+            (i < 3 && s->parent) || s->parent > i ||
+            (s->parent && j->file[s->parent - 1].kind != BD_DIR) || !s->name[0] || s->name[14] ||
+            s->name[15] || s->bytes > (16u << 20) || (s->kind == BD_DIR) != (s->bytes == 0) ||
             (s->kind != BD_LOG && (s->offset > limit || s->bytes > limit - s->offset)))
             return 0;
         for (unsigned k = 0; s->name[k]; k++) {
@@ -166,6 +166,12 @@ static int bd_manifest(struct bd_job* j) {
             if (c < 32 || c > 126 || c == '/' || c == '\\' || c == ':' || (!k && c == '.'))
                 return 0;
         }
+        /* Only the two system-owned paths may be replaced on update.
+         * An installation manifest must never redirect replacement into
+         * a document, library or log with a matching directory key. */
+        if ((!i && !same(s->name, "phoe-os.tcc2") && !same(s->name, "phoe-os.tco2")) ||
+            (i == 1 && !same(s->name, "phoe-embed.zip")))
+            return 0;
         v->number = number;
         v->lba = lba;
         v->blocks = (s->bytes + BD_SEC - 1) >> 11;
@@ -192,19 +198,17 @@ static int bd_read(void* owner, uint32_t sector, uint32_t count, uint8_t* data) 
     struct bd_job* j = owner;
     return !pn_fseek(j->input, sector * BD_SEC, 0) && read_all(j->input, data, count * BD_SEC);
 }
-static int bd_payload(struct bd_job* j, const struct bd_spec* s) {
+/* Stream whole sectors. Only the final piece of a file needs padding. */
+static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
     uint8_t* p = j->temp;
-    unsigned remain = s->bytes, crc = 0;
-    if (s->kind != BD_LOG && pn_fseek(j->source, j->start + s->offset, 0))
-        return 0;
-    if (s->kind == BD_LOG)
+    if (!crc)
         memset(p, 255, CHUNK);
     while (remain) {
         unsigned n = remain > CHUNK ? CHUNK : remain;
-        if (s->kind != BD_LOG) {
+        if (crc) {
             if (!read_all(j->source, p, n))
                 return 0;
-            crc = pncp_crc32_extend(crc, p, n);
+            *crc = pncp_crc32_extend(*crc, p, n);
         }
         unsigned pages = (n + BD_SEC - 1) >> 11;
         if (n < pages * BD_SEC)
@@ -213,7 +217,14 @@ static int bd_payload(struct bd_job* j, const struct bd_spec* s) {
             return 0;
         remain -= n;
     }
-    return s->kind == BD_LOG || crc == s->crc;
+    return 1;
+}
+static int bd_payload(struct bd_job* j, const struct bd_spec* s) {
+    if (s->kind == BD_LOG)
+        return bd_transfer(j, s->bytes, 0);
+    unsigned crc = 0;
+    return !pn_fseek(j->source, j->start + s->offset, 0) && bd_transfer(j, s->bytes, &crc) &&
+           crc == s->crc;
 }
 static void bd_inode(uint8_t* p, unsigned number, unsigned size, unsigned flags) {
     memset(p, 0, BD_SEC);
@@ -380,6 +391,8 @@ static int bd_format(struct bd_job* j, int slot) {
 }
 static int bd_copy_to(struct bd_job* j, unsigned end) {
     unsigned at = j->progress / BD_SEC;
+    if (at == end)
+        return 1;
     if (end < at || end > j->sectors + BD_HDR || pn_fseek(j->input, at * BD_SEC, 0))
         return 0;
     while (at < end) {
@@ -492,7 +505,9 @@ static int bd_load_maps(struct bd_install* u) {
         return 0;
     unsigned reserve = (bytes + 2 * 17 * 4 + BD_SEC - 1) >> 11;
     u->capacity = reserve * (BD_SEC / 4);
-    u->extra = reserve > 6;
+    /* Two output inodes stay live until the sequential pass finishes. */
+    unsigned available = sizeof(j->temp) - (unsigned)(u->indirect + BD_SEC - j->temp);
+    u->extra = reserve * BD_SEC > available;
     u->entries = u->extra ? pn_malloc(reserve * BD_SEC) : u->indirect + BD_SEC;
     if (!u->entries)
         return 0;
@@ -543,95 +558,110 @@ static int bd_load_maps(struct bd_install* u) {
     }
     return u->ids[0] >= 5 && u->ids[1] >= 5 && u->ids[0] != u->ids[1];
 }
-static int bd_free_resource(struct bd_install* u, unsigned id) {
-    uint8_t *p = u->inode, *q = u->indirect;
+static int bd_free_resource(struct bd_install* u, unsigned i) {
+    unsigned id = u->ids[i];
+    uint8_t *p = u->inode + i * BD_SEC, *q = u->indirect;
     if (!bd_fetch(u->j, bd_entry(u, id), p) || bd_u32(p) != 0x444f4e49u || bd_u32(p + 4) != id ||
-        bd_u32(p + 40) != 0x10102u || !bd_u32(p + 8) || bd_u32(p + 8) > (16u << 20) ||
-        bd_u32(p + 12))
+        !bd_u32(p + 8) || bd_u32(p + 8) > (16u << 20) || bd_u32(p + 12))
         return 0;
     unsigned left = (bd_u32(p + 8) + BD_SEC - 1) >> 11;
+    unsigned flags = bd_u32(p + 40);
+    if (flags != 0x10102u && (flags != 0x10101u || left > BD_GROUP))
+        return 0;
     for (unsigned g = 0; left; g++) {
-        unsigned indirect = bd_u32(p + 64 + g * 4), lba = bd_entry(u, indirect);
-        if (indirect < 5 || !bd_fetch(u->j, lba, q) || bd_u32(q) != 0x49444e49u ||
-            bd_u32(q + 4) != indirect || !bd_mark(u, lba, 0))
-            return 0;
-        bd_set(u->entries + indirect * 4, 0);
+        uint8_t* pointers = p;
+        if (flags == 0x10102u) {
+            unsigned indirect = bd_u32(p + 64 + g * 4), lba = bd_entry(u, indirect);
+            if (indirect < 5 || !bd_fetch(u->j, lba, q) || bd_u32(q) != 0x49444e49u ||
+                bd_u32(q + 4) != indirect || !bd_mark(u, lba, 0))
+                return 0;
+            bd_set(u->entries + indirect * 4, 0);
+            pointers = q;
+        }
         for (unsigned k = 0; k < BD_GROUP && left; k++, left--)
-            if (!bd_mark(u, bd_u32(q + 64 + 4 * k), 0))
+            if (!bd_mark(u, bd_u32(pointers + 64 + 4 * k), 0))
                 return 0;
     }
     return 1;
 }
+/* Claim in ascending sector order. Copy only the gaps from the live
+ * disk and fill each new extent directly from PNOS. The host never
+ * needs sparse files, a second copy of either archive, or a seek past
+ * EOF. All edits occur on the sibling until both streams have closed. */
 static int bd_install_resource(struct bd_install* u, unsigned i) {
     struct bd_job* j = u->j;
     const struct bd_spec* spec = j->file + i;
-    uint8_t *p = u->inode, *q = u->indirect, *buf = j->temp;
-    unsigned id = u->ids[i], lba = bd_entry(u, id), left = spec->bytes, crc = 0;
-    if (!j->node[i].groups || !bd_fetch(j, lba, p) ||
-        pn_fseek(j->source, j->start + spec->offset, 0))
+    const struct bd_inode* layout = j->node + i;
+    uint8_t* inode = u->inode + i * BD_SEC;
+    unsigned blocks = layout->blocks, left = spec->bytes, crc = 0;
+    if (pn_fseek(j->source, j->start + spec->offset, 0))
         return 0;
-    memset(p + 64, 255, BD_SEC - 64);
-    bd_set(p + 8, left);
-    for (unsigned group = 0; left; group++) {
-        unsigned num = 5;
-        while (num < u->capacity && bd_entry(u, num))
-            num++;
-        if (num == u->capacity)
-            return 0;
-        if ((num + 1) * 4 > bd_u32(u->index + 8))
-            bd_set(u->index + 8, (num + 1) * 4);
-        unsigned at = bd_claim(u);
-        if (!at)
-            return 0;
-        bd_set(u->entries + num * 4, at);
-        bd_set(p + 64 + group * 4, num);
-        memset(q, 0, 64);
-        memcpy(q, "INDI", 4);
-        bd_set(q + 4, num);
-        memset(q + 64, 255, BD_SEC - 64);
-        unsigned n = 0, start = 0;
-        for (unsigned k = 0; k < BD_GROUP && left; k++) {
+    memset(inode + 64, 255, BD_SEC - 64);
+    bd_set(inode + 8, left);
+    bd_set(inode + 40, layout->groups ? 0x10102u : 0x10101u);
+    for (unsigned group = 0; blocks; group++) {
+        unsigned at = 0;
+        uint8_t* pointers = inode;
+        if (layout->groups) {
+            unsigned num = 5;
+            while (num < u->capacity && bd_entry(u, num))
+                num++;
+            if (num == u->capacity)
+                return 0;
+            if ((num + 1) * 4 > bd_u32(u->index + 8))
+                bd_set(u->index + 8, (num + 1) * 4);
+            at = bd_claim(u);
+            if (!at)
+                return 0;
+            bd_set(u->entries + num * 4, at);
+            bd_set(inode + 64 + group * 4, num);
+            pointers = u->indirect;
+            memset(pointers, 0, 64);
+            memcpy(pointers, "INDI", 4);
+            bd_set(pointers + 4, num);
+            memset(pointers + 64, 255, BD_SEC - 64);
+        }
+        unsigned count = blocks > BD_GROUP ? BD_GROUP : blocks;
+        for (unsigned k = 0; k < count; k++) {
             unsigned one = bd_claim(u);
             if (!one)
                 return 0;
-            if (n && one != start + n) {
-                if (!bd_write(j, start, n, buf))
-                    return 0;
-                n = 0;
-            }
-            if (!n)
-                start = one;
-            bd_set(q + 64 + k * 4, one);
-            unsigned chunk = left > BD_SEC ? BD_SEC : left;
-            uint8_t* to = buf + n * BD_SEC;
-            if (!read_all(j->source, to, chunk))
-                return 0;
-            crc = pncp_crc32_extend(crc, to, chunk);
-            if (chunk < BD_SEC)
-                memset(to + chunk, 0, BD_SEC - chunk);
-            left -= chunk;
-            if (++n == CHUNK / BD_SEC) {
-                if (!bd_write(j, start, n, buf))
-                    return 0;
-                n = 0;
-            }
+            bd_set(pointers + 64 + k * 4, one);
         }
-        if ((n && !bd_write(j, start, n, buf)) || !bd_write(j, at, 1, q))
+        if (at && (!bd_copy_to(j, BD_HDR + at) || !bd_emit(j, pointers, 1)))
             return 0;
+        for (unsigned k = 0; k < count;) {
+            unsigned start = bd_u32(pointers + 64 + k * 4), run = 1;
+            while (k + run < count && bd_u32(pointers + 64 + (k + run) * 4) == start + run)
+                run++;
+            unsigned n = run * BD_SEC;
+            if (n > left)
+                n = left;
+            if (!bd_copy_to(j, BD_HDR + start) || !bd_transfer(j, n, &crc))
+                return 0;
+            left -= n;
+            k += run;
+        }
+        blocks -= count;
     }
-    return crc == spec->crc && bd_write(j, lba, 1, p);
+    return !left && crc == spec->crc;
 }
 static int bd_rebuild(struct bd_install* u) {
     struct bd_job* j = u->j;
     if (!bd_load_maps(u))
         return 0;
     for (unsigned i = 0; i < 2; i++)
-        if (!bd_free_resource(u, u->ids[i]))
+        if (!bd_free_resource(u, i))
             return 0;
     if (u->free < j->node[0].blocks + j->node[0].groups + j->node[1].blocks + j->node[1].groups)
         return 0;
     for (unsigned i = 0; i < 2; i++)
         if (!bd_install_resource(u, i))
+            return 0;
+    if (!bd_copy_to(j, BD_HDR + j->sectors))
+        return 0;
+    for (unsigned i = 0; i < 2; i++)
+        if (!bd_write(j, bd_entry(u, u->ids[i]), 1, u->inode + i * BD_SEC))
             return 0;
     unsigned bytes = bd_u32(u->index + 8);
     if (u->external || bytes > BD_GROUP * 4) {
@@ -675,7 +705,7 @@ static int bd_upgrade_maps(struct bd_job* j) {
     u.meta = u.maps + 6 * BD_SEC;
     u.index = u.meta + BD_SEC;
     u.inode = u.index + BD_SEC;
-    u.indirect = u.inode + BD_SEC;
+    u.indirect = u.inode + 2 * BD_SEC;
     int ok = bd_rebuild(&u);
     if (u.extra && u.entries)
         pn_free(u.entries);
@@ -727,10 +757,11 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
     }
     if (!bd_emit(j, p, 12))
         return 0;
-    return bd_copy_to(j, BD_HDR + j->sectors) && (!upgrade || bd_upgrade_maps(j));
+    return upgrade ? bd_upgrade_maps(j) : bd_copy_to(j, BD_HDR + j->sectors);
 }
 enum bd_op { BD_NEW, BD_COPY, BD_GROW, BD_UPDATE };
-static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum bd_op op) {
+static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum bd_op op,
+                  unsigned target) {
     int swap = op == BD_GROW || op == BD_UPDATE;
     struct pn_record r = {0};
     if (op != BD_NEW) {
@@ -758,7 +789,17 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     j->maps = (unsigned)slot + 2;
     j->index = 3 + 2 * j->maps;
     j->sectors = capacity(slot) * 512;
+#ifdef PN_UNIFIED
+    /* Validate a new OS before opening the staged disk. The check
+     * reuses the same 64 KiB buffer as formatting and archive I/O. */
+    if (op == BD_UPDATE && r.os_id != target && pn_check_boot(ui, ui->payload, j->temp)) {
+        pn_free(j);
+        return -1;
+    }
+#endif
     int ok = (op != BD_NEW && op != BD_UPDATE) || bd_manifest(j);
+    if (op == BD_UPDATE && j->os.os_id != target)
+        ok = 0;
     if (ok && op != BD_NEW) {
         j->input = pn_fopen(ui->live, "rb");
         ok = j->input != 0;
@@ -808,14 +849,14 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     return 0;
 }
 static int pn_create(const char* dst, int slot, struct pn_disk_progress* ui) {
-    return bd_run(dst, slot, ui, BD_NEW);
+    return bd_run(dst, slot, ui, BD_NEW, 0);
 }
 static int pn_clone(const char* dst, struct pn_disk_progress* ui) {
-    return bd_run(dst, 0, ui, BD_COPY);
+    return bd_run(dst, 0, ui, BD_COPY, 0);
 }
 static int pn_resize(int slot, struct pn_disk_progress* ui) {
-    return bd_run(ui->live, slot, ui, BD_GROW);
+    return bd_run(ui->live, slot, ui, BD_GROW, 0);
 }
-static int pn_upgrade(struct pn_disk_progress* ui) {
-    return bd_run(ui->live, 0, ui, BD_UPDATE);
+static int pn_upgrade(struct pn_disk_progress* ui, unsigned target) {
+    return bd_run(ui->live, 0, ui, BD_UPDATE, target);
 }

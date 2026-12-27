@@ -107,6 +107,48 @@ def install_ecc_words(image: bytearray, pages: dict[int, int], output: Path, *, 
     struct.pack_into("<I", image, start, branch(loop, helper))
 
 
+class Loops(NamedTuple):
+    copies: tuple[int, int]
+    hamming: int
+    lock: int
+
+
+CM_LOOPS = Loops((0x1037EF30, 0x103AFF20), 0x10390610, 0x11E000F8)
+CX_LOOPS = Loops((0x10457470, 0x104891D4), 0x10468EB8, 0x131000F8)
+
+
+def install_resident_fast(
+    image: bytearray, pages: dict[int, int], output: Path, *, cx: bool
+) -> None:
+    """Apply shared code only to the mapped resident, never to the guest OS."""
+    install_ecc_words(image, pages, output, cx=cx)
+    profile = CX_LOOPS if cx else CM_LOOPS
+    obj = output / "pn_resident_loops.o"
+    subprocess.run(
+        ["arm-none-eabi-as", "-mcpu=arm926ej-s", SRC / "resident/pn_resident_loops.S", "-o", obj],
+        check=True,
+    )
+
+    def replace(pc: int, size: int, before: int, offset: int, code: bytearray) -> None:
+        start = pages[pc & -4096] + pc % 4096
+        last = pc + size - 1
+        if (
+            pages[last & -4096] + last % 4096 != start + size - 1
+            or zlib.crc32(image[start : start + size]) != before
+            or not 0 < len(code) <= size - offset
+        ):
+            raise ValueError(f"unexpected resident service at {pc:#x}")
+        image[start + offset : start + offset + len(code)] = code
+
+    copy = extract(obj, ".pn_copy")
+    if len(copy) != 0x34:
+        raise ValueError("word copy must fall through to the existing tail")
+    for addr in profile.copies:
+        replace(addr, 0x5C0, 0xAB68D908, 0x180, copy)
+    replace(profile.hamming, 0x108, 0xD0B803B6, 0, extract(obj, ".pn_hamming"))
+    replace(profile.lock, 32, 0xFA29DCD7, 0, extract(obj, ".pn_lock"))
+
+
 def install_cm_poll(image: bytearray, output: Path) -> None:
     """Bind the same private poll and native progress functions used on CX."""
     si3 = SRC / "si3_runtime"

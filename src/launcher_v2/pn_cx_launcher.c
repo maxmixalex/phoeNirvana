@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * Stage compressed input and any optional record resource in the same scatter list.
  */
-#include "boot39_pin.h"
 #include "boot_package.h"
 #include "cx_capture_power.h"
 #include "cx_disk_link.h"
@@ -339,14 +338,8 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
         if (!rc) {
             pn_image_begin(ui, t->part[0].data, t->part[0].size);
             rc = pn_read_boot_scatter(ui, t, segment, bytes);
-            if (!rc) {
+            if (!rc)
                 pnla_progress(ui->owner, PNLA_PAYLOAD_HASH, bytes, bytes);
-                for (unsigned i = 0; i < PNCP_HEADER_BYTES; ++i)
-                    if (t->part[0].data[i] != pn_cx_header[i]) {
-                        rc = -51;
-                        break;
-                    }
-            }
             if (!rc)
                 rc = handoff(t, bytes, work, path, detail, ui, roots);
         }

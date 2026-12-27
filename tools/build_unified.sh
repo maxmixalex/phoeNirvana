@@ -17,5 +17,5 @@ out=$(realpath "$2")
 cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/tools:$PWD/host${PYTHONPATH:+:$PYTHONPATH}"
 python3 tools/boot_package.py ${debug:+"$debug"} "$inputs" "$out"
-cp tools/pnos/pnos.html "$out/phoeNirvana.html"
+python3 tools/check_shared_build.py "$out"
 echo "$out/files"

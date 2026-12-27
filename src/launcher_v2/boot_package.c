@@ -26,6 +26,25 @@ struct plan {
     char guest[128],host[128];
     struct part g,h;
 };
+#ifdef PN_PAIRED_DECODE
+struct pn_release {
+    uint32_t id, family;
+    uint8_t identity[32], header[128];
+};
+#include "boot39_pin.h"
+static int released(uint32_t id,const struct pn_runtime_profile* p,const uint8_t* header){
+    for(unsigned i=0;i<sizeof(pn_releases)/sizeof(*pn_releases);++i){
+        const struct pn_release* r=pn_releases+i;
+        if(r->id!=id||r->family!=p->family)continue;
+        for(unsigned k=0;k<sizeof(r->identity);++k)
+            if(r->identity[k]!=p->identity[k])return 0;
+        if(header)for(unsigned k=0;k<sizeof(r->header);++k)
+            if(r->header[k]!=header[k])return 0;
+        return 1;
+    }
+    return 0;
+}
+#endif
 static int same8(const char* a,const char* b){
     for(unsigned i=0;i<8;i++)if(a[i]!=b[i])return 0;
     return 1;
@@ -100,6 +119,9 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
         if(pn_fseek(f,g->off-sizeof(profile),0)||
            pn_fread(&profile,1,sizeof(profile),f)!=sizeof(profile)||
            !compatible(ui,profile.family,g->id)||!profile.label[0]||profile.label[27])continue;
+#ifdef PN_PAIRED_DECODE
+        if(!released(g->id,&profile,0))continue;
+#endif
         if(catalog){
             catalog->profiles[count]=profile;
             catalog->ids[count]=g->id;
@@ -180,27 +202,48 @@ static int append(struct sink* s,const char* name,unsigned off,unsigned bytes){
         if(s->done>=128)s->crc=pncp_crc32_extend(s->crc,next,n);
         s->done+=n;
         bytes-=n;
-        pn_image_progress(s->ui,s->done,s->size);
+        if(s->ui)pn_image_progress(s->ui,s->done,s->size);
     }
     return !pn_fclose(f)&&ok;
+}
+static int read_parts(const char* path,const struct plan* source,struct sink s){
+    const struct part g=source->g,h=source->h;
+    if(!append(&s,source->guest,g.off,128))return -51;
+    unsigned n=128;
+    uint8_t* header=s.map(s.owner,0,&n);
+    if(!header||n<128)return -51;
+#ifdef PN_PAIRED_DECODE
+    if(!released(g.id,&source->profile,header))return -51;
+#endif
+    uint32_t expected;
+    memcpy(&expected,header+36,sizeof(expected));
+    if(!append(&s,path,128,source->os.body)||
+       !append(&s,source->guest,g.off+128,g.prefix)||
+       !append(&s,source->host,h.off,h.n)||
+       !append(&s,source->guest,g.off+128+g.prefix,g.n-128-g.prefix)||
+       s.done!=s.size||s.crc!=expected)return -51;
+    return 0;
 }
 int pn_read_boot_scatter(struct pn_disk_progress* ui,void* owner,
                          uint8_t* (*map)(void*,unsigned,unsigned*),unsigned size){
     struct plan p;
-    struct sink s={ui,owner,map,size,0,0};
-    if(!size||plan(ui->payload,ui,&p)!=size||
-       !append(&s,p.guest,p.g.off,128))return -51;
-    unsigned n=128;
-    uint8_t* header=map(owner,0,&n);
-    if(!header||n<128)return -51;
-    uint32_t expected;
-    memcpy(&expected,header+36,sizeof(expected));
-    if(!append(&s,ui->payload,128,p.os.body)||
-       !append(&s,p.guest,p.g.off+128,p.g.prefix)||
-       !append(&s,p.host,p.h.off,p.h.n)||
-       !append(&s,p.guest,p.g.off+128+p.g.prefix,p.g.n-128-p.g.prefix)||
-       s.done!=size||s.crc!=expected)return -51;
-    return 0;
+    if(!size||plan(ui->payload,ui,&p)!=size)return -51;
+    return read_parts(ui->payload,&p,(struct sink){ui,owner,map,size,0,0});
+}
+enum { VERIFY_CHUNK=65536 };
+static uint8_t* scratch(void* data,unsigned offset,unsigned* n){
+    (void)offset;
+    if(*n>VERIFY_CHUNK)*n=VERIFY_CHUNK;
+    return data;
+}
+/* Only on OS replacement. Verify all four incoming streams before
+ * staging a disk, without allocating a second compressed image. */
+int pn_check_boot(struct pn_disk_progress* ui,const char* path,uint8_t* data){
+    struct plan p;
+    unsigned size=plan(path,ui,&p);
+    if(!size)return -51;
+    if(!data)return -51;
+    return read_parts(path,&p,(struct sink){0,data,scratch,size,0,0});
 }
 static uint8_t* linear(void* owner,unsigned off,unsigned* n){
     (void)n;

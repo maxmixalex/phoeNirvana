@@ -1,5 +1,6 @@
 """Interrupted publication and resource reallocation through Boot Manager."""
 
+import os
 import struct
 import subprocess
 import tempfile
@@ -8,10 +9,83 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from boot_disk39 import DIR, EMBED, ENTRY, FILE, HEADER, LOG, MAGIC, PACKAGE
+from boot_layers import CX, digest
+from boot_package import PROFILE, bundle, pnos, write_pins
+
 if TYPE_CHECKING:
     from tests.model.disk_pages import compile_manager, identity, package
 else:
     from model.disk_pages import compile_manager, identity, package
+
+
+PAGE = 2048
+
+
+def resources(archive: bytes, embed: bytes) -> bytes:
+    """Two archives, a log and editable files in a REL directory tree."""
+    payload = bytearray(archive)
+    rows = bytearray()
+    for kind, name, parent, key, data in (
+        (PACKAGE, b"phoe-os.tco2", 0, 0xA5A0, archive),
+        (EMBED, b"phoe-embed.zip", 0, 0x973C, embed),
+        (LOG, b"phoe-log.bin", 0, 0xA63C, b"\xff" * PAGE),
+        (DIR, b"documents", 0, 0x900B, b""),
+        (DIR, b"PyLib", 4, 0x09CC, b""),
+        (FILE, b"ti_hub.tns", 5, 0x1400, b"installed library"),
+        (FILE, b"work.tns", 4, 123, b"X" * 262147),
+    ):
+        offset = archive.index(data) if kind in (PACKAGE, EMBED) else len(payload)
+        if kind == FILE:
+            payload.extend(data)
+        rows.extend(ENTRY.pack(kind, len(data), offset, zlib.crc32(data), key, parent, name))
+    return HEADER.pack(MAGIC, len(rows) // ENTRY.size, zlib.crc32(rows)) + rows + payload
+
+
+def read_rel(disk: Path, *path: str) -> tuple[int, list[int], bytes]:
+    """Walk the active REL root and read direct or indirect data by inode."""
+    with disk.open("rb") as f:
+
+        def page(lba: int) -> bytes:
+            f.seek((11 + lba) * PAGE)
+            return f.read(PAGE)
+
+        def word(b: bytes, pos: int) -> int:
+            return int(struct.unpack_from("<I", b, pos)[0])
+
+        master = page(0)
+        meta = max((page(word(master, k)) for k in (80, 84)), key=lambda b: word(b, 4))
+        index = page(word(meta, 8))
+        assert index[64:68] == b"INDX"
+
+        def inode(number: int) -> bytes:
+            b = page(word(index, 64 + 4 * number))
+            assert word(b, 4) == number
+            return b
+
+        number = 2
+        for part in path:
+            directory = inode(number)
+            pos = 64
+            while pos < word(directory, 8) + 64:
+                size = directory[pos + 3]
+                assert size in (32, 48)
+                raw = directory[pos + 18 : pos + 32] + directory[pos + 34 : pos + size]
+                if raw[: directory[pos + 7]].decode("utf-16le") == part:
+                    number = word(directory, pos + 11)
+                    break
+                pos += size
+            else:
+                raise AssertionError(f"missing REL entry {part}")
+        node = inode(number)
+        amount = word(node, 8)
+        pages = (amount + PAGE - 1) // PAGE
+        assert word(node, 40) == (0x10102 if pages > 496 else 0x10101)
+        sectors: list[int] = []
+        for group in range((pages + 495) // 496):
+            pointers = inode(word(node, 64 + group * 4)) if pages > 496 else node
+            sectors.extend(word(pointers, 64 + i * 4) for i in range(min(496, pages - 496 * group)))
+        return number, sectors, b"".join(page(k) for k in sectors)[:amount]
 
 
 class ResourceUpgrade(unittest.TestCase):
@@ -66,3 +140,114 @@ class ResourceUpgrade(unittest.TestCase):
             self.assertEqual(disk.read_bytes(), before)
             self.assertFalse(partial.exists())
             self.assertFalse(old.exists())
+
+    def test_version_swap_keeps_documents_and_replays_renames(self) -> None:
+        # Real C PNOS/PNRT readers, synthetic streams and two distinct builds.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pins = []
+            docs = root / "documents"
+            packages = docs / "os"
+            rt = docs / "runtime"
+            packages.mkdir(parents=True)
+            rt.mkdir()
+            hosts = []
+            guests = []
+            profiles = []
+            archives = []
+            for index, (label, n) in enumerate(
+                ((b"6.4.0.74", 496 * PAGE - 100), (b"6.4.0.123", 496 * PAGE + 1))
+            ):
+                body = label * 12000
+                embeds = bytes([10 + index]) * n
+                outer = b"ZIP" + embeds + b"end"
+                archives.append((outer, embeds))
+                key = CX + index
+                host, prefix, suffix = b"host" + label, b"guest" + label, b"end"
+                header = bytearray(b"PNCZ".ljust(128, b"\0"))
+                struct.pack_into("<I", header, 36, zlib.crc32(body + prefix + host + suffix))
+                profiles.append(PROFILE.pack(1, digest(body), label + b" Non-CAS"))
+                pins.append((key, 1, digest(body), bytes(header)))
+                hosts.append((key, host, 0))
+                guests.append((key, bytes(header) + prefix + suffix, len(prefix)))
+                dest = packages / f"version{index}.pnos.tns"
+                dest.write_bytes(pnos(key, body, b"", digest(body), resources(outer, embeds), 1))
+            # Run with release matching enabled. Two guest versions target one host.
+            (root / "expected_image.h").write_text(
+                "static const unsigned char pn_expected_header[128]={0};"
+            )
+            write_pins(root, [*pins, (0x1E064074, 2, bytes(32), bytes(128))])
+            run = compile_manager(root, real=True)
+            (rt / "host.pnrt.tns").write_bytes(bundle(b"PNHOST01", hosts))
+            (rt / "guest.pnrt.tns").write_bytes(bundle(b"PNGUES01", guests, profiles))
+
+            def keys(sequence: str, cut: str = "", expected: int = 0) -> str:
+                result = subprocess.run(
+                    [run, root, "cx", sequence],
+                    check=False,
+                    env={**os.environ, "PN_CUT": cut, "PN_TRACE": "1", "PN_WRITE_COUNT": "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                return result.stderr
+
+            keys("1test;[6.4.0.74]11")
+            record = docs / "boot/test"
+            disk = record / "disk.pnvd.tns"
+            old = record / "rollback.pnvd.tns"
+            partial = record / "partial.pnvd.tns"
+            _, instance = identity(disk)
+            state = docs / "boot/state.pnbr.tns"
+            original_state = state.read_bytes()
+            # Edit a library and a 256 KiB document in their existing allocations.
+            paths = (("documents", "work.tns"), ("documents", "PyLib", "ti_hub.tns"))
+            for path in paths:
+                _, sectors, _ = read_rel(disk, *path)
+                with disk.open("r+b") as f:
+                    f.seek((sectors[0] + 11) * PAGE)
+                    f.write(b"user edits")
+            saved = [read_rel(disk, *path) for path in paths]
+            before = disk.read_bytes()
+            target = packages / "version1.pnos.tns"
+            good = target.read_bytes()
+            corrupt = bytearray(good)
+            corrupt[128 + 65537] ^= 1
+            target.write_bytes(corrupt)
+            self.assertIn("written=0", keys("m511"))
+            self.assertEqual(disk.read_bytes(), before)
+            target.write_bytes(good)
+            # A replacement header with an unchanged payload CRC is still the wrong build.
+            guest_file = rt / "guest.pnrt.tns"
+            accepted = guest_file.read_bytes()
+            wrong = bytearray(accepted)
+            wrong[struct.unpack_from("<I", wrong, 28)[0] + 60] ^= 1
+            guest_file.write_bytes(wrong)
+            self.assertIn("written=0", keys("m511"))
+            self.assertEqual(disk.read_bytes(), before)
+            guest_file.write_bytes(accepted)
+            # Power loss after old -> rollback retains the old launchable disk.
+            keys("m511", "rollback", 91)
+            self.assertTrue(old.exists() and partial.exists() and not disk.exists())
+            keys("!")
+            self.assertEqual(disk.read_bytes(), before)
+            self.assertFalse(old.exists() or partial.exists())
+            # Power loss after publish retains the new archives and version.
+            keys("m511", "publish", 92)
+            self.assertTrue(old.exists() and disk.exists() and not partial.exists())
+            keys("!")
+            for index, buttons in ((1, "m61"), (0, "m511"), (1, "m511")):
+                trace = keys(buttons)
+                self.assertEqual("Older OS" in trace, index == 0)
+                written = int(trace.split("written=")[-1])
+                self.assertGreaterEqual(written, disk.stat().st_size)
+                self.assertLessEqual(written, disk.stat().st_size + 12 * PAGE)
+                self.assertEqual(identity(disk), (CX + index, instance))
+                self.assertEqual(state.read_bytes(), original_state)
+                self.assertFalse(old.exists() or partial.exists())
+                self.assertEqual([read_rel(disk, *path) for path in paths], saved)
+                for name, expected in zip(
+                    ("phoe-os.tco2", "phoe-embed.zip"), archives[index], strict=True
+                ):
+                    self.assertEqual(read_rel(disk, name)[2], expected)
