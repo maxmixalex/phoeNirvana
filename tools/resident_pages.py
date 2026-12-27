@@ -14,6 +14,36 @@ def small_page(pa: int, writable: bool, *, private: bool = False, rx: bool = Fal
     return pa | flags | cb
 
 
+CX_POLL = (0x900D0000, 0xDC000000)
+
+
+def map_cx_poll(image: bytearray, base: int) -> None:
+    """Add only read-only, uncached timer and VIC pages to the CX private view."""
+    table = 0x116B0000
+    entries = struct.unpack_from("<4096I", image, base)
+    end = max(entry & -1024 for entry in entries if entry & 3 == 1) + 1024
+    for addr in CX_POLL:
+        i = base + 4 * (addr >> 20)
+        desc = struct.unpack_from("<I", image, i)[0]
+        if not desc:
+            at = base + end - table
+            if end >= 0x116C0000 or at > len(image) or any(image[at : at + 1024]):
+                raise ValueError("no free CX coarse table")
+            if len(image) == at:
+                image.extend(bytes(1024))
+            desc = end | 1
+            struct.pack_into("<I", image, i, desc)
+            end += 1024
+        ptr = desc & -1024
+        if desc & 3 != 1 or not table + 16384 <= ptr < end:
+            raise ValueError("unexpected peripheral page table")
+        pos = base + ptr - table + ((addr >> 12) & 255) * 4
+        expected = small_page(addr, False)
+        if struct.unpack_from("<I", image, pos)[0] not in (0, expected):
+            raise ValueError("occupied peripheral slot")
+        struct.pack_into("<I", image, pos, expected)
+
+
 def private_pages(image: bytearray, cx: bool) -> dict[int, int]:
     """Normalize source-built and imported modules before PNRT compression.
 
@@ -39,6 +69,8 @@ def private_pages(image: bytearray, cx: bool) -> dict[int, int]:
                 continue
             va = (section << 20) + i * PAGE
             pa = desc & -PAGE
+            if cx and va in CX_POLL and desc == small_page(va, False):
+                continue
             if pa == va and (pa in SHARED or pa >= 0x80000000) and desc == small_page(pa, True):
                 continue
             if (

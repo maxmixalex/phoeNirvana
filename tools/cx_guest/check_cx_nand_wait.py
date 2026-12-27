@@ -1,12 +1,19 @@
 """Run the resident NTM against a scripted PL350. Never opens a NAND image."""
 
+import random
 import struct
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import unicorn as un
-from cx_nand_wait import build_nand_wait, install_nand_wait
+from cx_nand_wait import (
+    ECC,
+    WORDS,
+    build_nand_wait,
+    install_ecc_words,
+    install_nand_wait,
+)
 from resident_pages import private_pages
 from unicorn import arm_const as arm
 
@@ -174,6 +181,49 @@ def verify(original: bytes, patched: bytes, device: str) -> None:
     )
 
 
+def check_ecc(original: bytes, patched: bytes) -> None:
+    models = (Model(original, "98a18015"), Model(patched, "98a18015"))
+    rng = random.Random(51)
+
+    def run(model: Model, addr: int, data: bytes) -> tuple[bytes, list[int]]:
+        cpu = model.cpu
+        cpu.mem_write(addr, data)
+        cpu.mem_write(STACK - 32, b"!" * 32)
+        model.put(STACK - 12, addr)
+        cpu.reg_write(arm.UC_ARM_REG_R11, STACK)
+        cpu.reg_write(arm.UC_ARM_REG_SP, STACK - 48)
+        cpu.emu_start(ECC, ECC + 160, count=2000)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == ECC + 160
+        assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK - 48
+        regs = [
+            arm.UC_ARM_REG_SP,
+            arm.UC_ARM_REG_LR,
+            *range(arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R12 + 1),
+        ]
+        return bytes(cpu.mem_read(STACK - 32, 32)), [cpu.reg_read(i) for i in regs]
+
+    hits = []
+    models[1].cpu.hook_add(
+        un.UC_HOOK_CODE, lambda *_: hits.append(1), begin=WORDS + 48, end=WORDS + 48
+    )
+    for k in range(2048):
+        data = (1 << k).to_bytes(256, "little")
+        assert run(models[0], BUF, data) == run(models[1], BUF, data)
+    assert hits
+    for addr, fast in ((DEV + 0xFF35C, True), (DEV + 0xFFF00, True), (DEV + 0xFFF04, False)):
+        hits.clear()
+        data = rng.randbytes(256)
+        assert run(models[0], addr, data) == run(models[1], addr, data)
+        assert bool(hits) == fast
+    for k in range(512):
+        data = rng.randbytes(256)
+        addr = BUF + (k % 4)
+        assert run(models[0], addr, data) == run(models[1], addr, data)
+    print(
+        "ECC matches original ARM results and ABI for all 2048 individual bits and 512 mixed blocks"
+    )
+
+
 if __name__ == "__main__":
     original = (Path(sys.argv[1]) / "noncas/resident.bin").read_bytes()
     full = bytearray(0x1540000) + original
@@ -182,8 +232,11 @@ if __name__ == "__main__":
             full,
             private_pages(full, True),
             build_nand_wait(
-                Path(__file__).resolve().parents[2] / "src/cx64_boot/cx_nand_wait.S", Path(td)
+                Path(__file__).resolve().parents[2] / "src/cx64_boot/cx_nand_wait.S",
+                Path(td),
             ),
         )
+        install_ecc_words(full, private_pages(full, True), Path(td))
+    check_ecc(original, bytes(full[0x1540000:]))
     for name in ("98a18015", "eca10015"):
         verify(original, bytes(full[0x1540000:]), name)

@@ -3,9 +3,9 @@
 import struct
 from pathlib import Path
 
-from build_cx_gate import SHARED, compile_gate
+from build_cx_gate import SHARED, TABLE, compile_gate
+from resident_pages import map_cx_poll
 
-MOUNT = 0x1153B540
 COUNTS = 0x1153B5F8
 
 
@@ -22,7 +22,6 @@ def install_gateway(image: bytearray, output: Path) -> None:
         "pnsi_sectors": 0x11538F2C,
         "pnsg_config": 0x11538F30,
         "pnsg_window_yield": 0x1153B19C,
-        "mount_progress": MOUNT,
         "init": COUNTS,
     }
     if (
@@ -41,3 +40,4 @@ def install_gateway(image: bytearray, output: Path) -> None:
         raise ValueError("missing original CX gateway data")
     data[binding : binding + 28] = old[binding : binding + 28]
     image[start : start + len(data)] = data
+    map_cx_poll(image, TABLE - 0x10000000)

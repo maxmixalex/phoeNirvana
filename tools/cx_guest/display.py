@@ -73,12 +73,14 @@ def compile_display(out: Path, *, plate: bool) -> Path:
                 if plate
                 else []
             ),
+            "-DPN_CX_DISPLAY_OWNER",
             "-ffunction-sections",
             "-fdata-sections",
             "-Ilegacy/CM24/source/boot/include",
             f"-Wl,--gc-sections,-T,{source / 'pn_cx_guest_display.ld'}",
             source / "pn_cx_guest_display.c",
             source / "pn_cx_scanout.c",
+            source / "pn_cx_present.S",
             "-o",
             elf,
         ],

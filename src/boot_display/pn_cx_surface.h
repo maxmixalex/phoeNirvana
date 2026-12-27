@@ -9,12 +9,12 @@
 #define PN_CX_FRONT_TABLE 0x114ffc00
 #ifndef __ASSEMBLER__
 static int pn_cx_cached(unsigned fb) {
-    /* Keep the original publication path for other display owners and
-     * for an unexpected L1 layout where the split was not installed. */
+    /* Write-through needs no explicit clean. Retain write-back cleaning
+     * for other display owners or if the L1 split was not installed. */
     if (fb != PN_CX_FRONT_BASE)
         return 1;
     const volatile unsigned* table = (const volatile unsigned*)PN_CX_FRONT_TABLE;
-    return table[(PN_CX_FRONT_BASE >> 12) & 255] != (PN_CX_FRONT_BASE | 0xff2);
+    return table[(PN_CX_FRONT_BASE >> 12) & 255] != (PN_CX_FRONT_BASE | 0xffa);
 }
 #endif
 #endif

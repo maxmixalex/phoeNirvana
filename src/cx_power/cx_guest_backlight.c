@@ -2,6 +2,7 @@
  * Class 27, 6.4.0.74 non-CAS. The guest counts down from full brightness.
  * The first-generation PWM uses signed steps in the panel's own direction.
  */
+#include "cx_light_sync.h"
 #include "cx_wait_ticks.h"
 #include "handoff.h"
 
@@ -17,14 +18,25 @@ static uint32_t dimmed;
  * A dimmed panel is still on. No MMIO probing in the scheduler loop. */
 __attribute__((section(".cx.idle"))) volatile uint32_t cx_lights_out;
 
-static int wake(void) {
+static int relight(void) {
+    /* An earlier class-27 resume left the lamp dark. Only apply the
+     * calibration once both ENABLE and PWR have reached the controller. */
+    if ((*(volatile uint32_t*)(uintptr_t)0xc0000018u & 0x801u) != 0x801u)
+        return 0;
+    PN_CX_LIGHT_CALLBACK = 0;
     /* The CM and first-generation CX power-on sequences both hold full
      * duty for four 32 kHz ticks. Never leave full duty on a stopped clock. */
     PWM = 0x1ff;
     int rc = cx_wait_ticks(4);
     PWM = panel.duty;
     dimmed = 0;
+    cx_lights_out = 0;
     return rc;
+}
+
+static int wake(void) {
+    PN_CX_LIGHT_CALLBACK = relight;
+    return relight();
 }
 
 static int dim(uint32_t target) {
@@ -73,8 +85,11 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
          * before declaring the driver active. Initial attach inherits PWM. */
         if (req[0] == 101 && state[0])
             req[2] = wake();
+        if (req[0] == 1) {
+            PN_CX_LIGHT_CALLBACK = 0;
+            cx_lights_out = 0;
+        }
         state[0] = 0;
-        cx_lights_out = 0;
         state[2] = (uint32_t)span;
         state[3] = 0;
         state[5] = (uint32_t)((int16_t)v[3] * direction);
@@ -82,19 +97,20 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
     case 7:
     case 100:
     case 1001:
-        PWM = 0x100;
+        PN_CX_LIGHT_CALLBACK = 0;
+        if (!cx_lights_out)
+            PWM = 0x100;
         state[0] = 1;
         cx_lights_out = 1;
         break;
     case 1002:
-        if (state[0])
+        if (state[0] || PN_CX_LIGHT_CALLBACK)
             req[2] = wake();
-        else {
+        else if (dimmed || PWM != panel.duty) {
             PWM = panel.duty;
             dimmed = 0;
         }
         state[0] = 0;
-        cx_lights_out = 0;
         break;
     case 1003:
     case 1005:
@@ -103,7 +119,8 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
             return;
         }
         panel.duty = req[0] == 1003 ? panel.midpoint : (uint32_t)(v[1] - direction * req[3]);
-        PWM = panel.duty;
+        if (!PN_CX_LIGHT_CALLBACK)
+            PWM = panel.duty;
         dimmed = 0;
         break;
     case 1006:
@@ -117,6 +134,8 @@ __attribute__((section(".cx.control"))) void cx_backlight_control(uint32_t* owne
                 req[2] = -110;
                 return;
             }
+            if (PN_CX_LIGHT_CALLBACK)
+                break;
             if (action == CX_LIGHT_DIM)
                 req[2] = dim(duty);
             else {

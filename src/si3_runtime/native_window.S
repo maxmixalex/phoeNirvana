@@ -126,7 +126,11 @@ pnsg_window_yield:
  push {r0-r12,lr}
  ldr r9,=pnsg_window
  ldr r0,[r9]
+#ifdef PN_CX_IRQ_PROBE
+ bl pnsg_window_due
+#else
  cmp r0,#0
+#endif
  beq 8f
  mrs r4,cpsr
  mov r5,sp
@@ -183,4 +187,37 @@ pnsg_window_yield:
  msr cpsr_c,r4
 8: pop {r0-r12,pc}
 .size pnsg_window_yield,.-pnsg_window_yield
+
+#ifdef PN_CX_IRQ_PROBE
+ /* The resident's completion points vastly outnumber native interrupts.
+  * Only read masked IRQ/FIQ status, never the VIC vector (it acknowledges
+  * an interrupt). Keep a periodic path for mount watchdog and animation.
+  * Called after saving the complete private context. Return Z if idle. */
+.section .pn_gate_aux,"ax",%progbits
+.align 2
+pnsg_window_due:
+ cmp r0,#0
+ bxeq lr
+ mov r1,#0xdc000000
+ ldr r0,[r1]
+ ldr r2,[r1,#4]
+ orrs r0,r0,r2
+ ldr r1,=0x900d0024
+ ldr r1,[r1]
+ bne .Lservice
+ ldr r2,.Llast
+ sub r2,r2,r1
+ mov r2,r2,lsl #16
+ cmp r2,#0x01000000      /* 256 ticks at 32768 Hz, including wrap */
+ movlo r0,#0
+ movhs r0,#1
+ cmp r0,#0
+ bxeq lr
+.Lservice:
+ str r1,.Llast
+ bx lr
+.Llast:
+ .word 0
+.ltorg
+#endif
 .section .note.GNU-stack,"",%progbits

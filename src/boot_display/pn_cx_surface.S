@@ -27,7 +27,9 @@ pn_cx_surface:
     bne 5f
 
     /* Use the original WB section permissions for BSS, the log pool,
-     * our code and the table. Only the 50 LCD pages change to uncached.
+     * our code and the table. Only the 50 LCD pages use write-through.
+     * Direct app writes reach the panel while normal refresh can read
+     * adjacent pixels in one cache line (ARM926 C/B = 1/0).
      * 64 KiB pages cover the first 768 KiB to keep TLB pressure low. */
     ldr r2,=PN_CX_FRONT_TABLE
     ldr r3,=0x11400ffd
@@ -41,9 +43,9 @@ pn_cx_surface:
     ldr r3,=0x114c0ffe
     mov r4,#64
 2:  cmp r4,#52
-    biceq r3,r3,#12
+    biceq r3,r3,#4
     cmp r4,#2
-    orreq r3,r3,#12
+    orreq r3,r3,#4
     str r3,[r2],#4
     add r3,r3,#4096
     subs r4,r4,#1

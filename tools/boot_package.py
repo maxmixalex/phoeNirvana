@@ -113,11 +113,16 @@ def prepare(inputs: Path, out: Path, cached: Path | None = None) -> None:
         install_shared(target, bool(cx), out)
         if cx:
             from cx_guest.diagnostics import install
-            from cx_nand_wait import build_nand_wait, install_nand_wait
+            from cx_nand_wait import (
+                build_nand_wait,
+                install_ecc_words,
+                install_nand_wait,
+            )
 
             install_nand_wait(
                 target, pages, build_nand_wait(ROOT / "src/cx64_boot/cx_nand_wait.S", out)
             )
+            install_ecc_words(target, pages, out)
             install(target, out, cm / "pn_boot_font.private.h")
         header, tail = runtime(main, bytes(target), bool(cx))
         prefix, host, suffix = split(tail)

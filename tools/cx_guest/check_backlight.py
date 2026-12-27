@@ -12,6 +12,8 @@ from cx_guest.backlight import CONTROL, PANEL, SERVICE, backlight
 from cx_guest.boot import BASE
 
 PWM = 0x900F0020
+LCD = 0xC0000000
+PENDING = 0x116C1FF4
 TICK = 0x900D0024
 OWNER = 0x12000000
 REQUEST = OWNER + 256
@@ -26,6 +28,7 @@ def verify(work: Path, out: Path, live: Path) -> None:
     cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
     for page, size in (
         (CONTROL, 8192),
+        (LCD, 4096),
         (OWNER, 0x10000),
         (PWM & ~4095, 4096),
         (TICK & ~4095, 4096),
@@ -70,6 +73,7 @@ def verify(work: Path, out: Path, live: Path) -> None:
         return word(REQUEST + 12)
 
     running = True
+    cpu.mem_write(LCD + 24, struct.pack("<I", 0x392D))
     command(1)
     command(1002)
     assert word(PWM) == word(PANEL + 4)
@@ -105,7 +109,22 @@ def verify(work: Path, out: Path, live: Path) -> None:
         assert writes == [0x1FF, mid] and not word(STATE)
         assert command(1004) == high - mid
         command(1002)
-        assert writes == [mid]
+        assert not writes
+        # Resume order on actual CX is normally class 27 then PL111.
+        for _ in range(3):
+            command(1001)
+            assert writes == [0x100]
+            command(100)
+            assert not writes
+            cpu.mem_write(LCD + 24, bytes(4))
+            command(101)
+            assert not writes and word(PWM) == 0x100 and word(PENDING)
+            cpu.mem_write(LCD + 24, struct.pack("<I", 0x392D))
+            cpu.reg_write(arm.UC_ARM_REG_LR, RETURN)
+            cpu.emu_start(word(PENDING), RETURN, count=400000)
+            assert not word(PENDING) and writes == [0x1FF, mid]
+            command(1002)
+            assert not writes and word(PWM) == mid
         command(999, status=-6)
     running = False
     command(1008, status=-50)

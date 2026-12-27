@@ -152,6 +152,32 @@ int pncx_present(const struct pncx_scanout* s, const uint16_t* src, enum pncx_pi
     return live(s) && present(s, src, order, a, cached);
 }
 
+#ifdef PN_CX_DISPLAY_OWNER
+extern void pn_cx_present_rgb(volatile uint16_t* dst, const uint16_t* src, uint32_t stride);
+
+int pncx_present_ui(const struct pncx_scanout* s, const uint16_t* src, int clean_required) {
+    if (!live(s) || !mapped(src))
+        return 0;
+    uintptr_t dst = (uintptr_t)s->pixels, from = (uintptr_t)src;
+    unsigned swap = !(s->control & 0x100u);
+    if (dst < from + BYTES && from < dst + BYTES) {
+        if (dst != from || s->stride != WIDTH || swap)
+            return 0;
+    } else if (!swap && !((dst | from) & 3u)) {
+        pn_cx_present_rgb(s->pixels, src, s->stride);
+    } else if (s->stride == WIDTH) {
+        span(s->pixels, src, 1, WIDTH * HEIGHT, swap);
+    } else {
+        for (unsigned x = 0; x < WIDTH; ++x)
+            span(s->pixels + x * HEIGHT, src + x, WIDTH, HEIGHT, swap);
+    }
+    if (clean_required)
+        clean(s->pixels, WIDTH * HEIGHT);
+    drain();
+    return 1;
+}
+#endif
+
 #define VCOMP 8u
 int pncx_first_frame(struct pncx_scanout* s, volatile uint32_t* r, volatile uint16_t* old,
                      uint32_t base, volatile uint16_t* alias, const uint16_t* src,

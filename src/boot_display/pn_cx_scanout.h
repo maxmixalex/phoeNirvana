@@ -25,6 +25,10 @@ struct pncx_rect {
 /* Read the live geometry in one place, including the W panel clock count. */
 uint32_t pncx_stride(const volatile uint32_t* lcd);
 
+/* Full rows from the guest display task. The ARM owner compares in
+ * physical scan order for both row- and column-scanned panels. */
+int pncx_present_ui(const struct pncx_scanout* out, const uint16_t* src, int clean_required);
+
 /* Copy only this rectangle of an RGB565 320 x 240 surface, or publish
  * in place for matching source and scanout layout. Set cached only on
  * cacheable ARM mappings. The caller owns both complete surfaces. */

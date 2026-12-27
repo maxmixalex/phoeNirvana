@@ -177,7 +177,15 @@ __attribute__((noinline, section(".pn_mount")))
 static uint32_t init_yields, init_renewals;
 #endif
 static void mount_progress(void) {
-    if (pnsg_request.op != 5u || table() != 0xa4004000u) return;
+    if (table() != 0xa4004000u) return;
+    if (pnsg_request.op != 5u) {
+#ifdef PN_CX_IRQ_PROBE
+        /* Document recovery and Nest can retain the disk for many frames.
+         * Sample only in the guest mapping, at existing safe boundaries. */
+        if (word(PNGL_BOOT_RECEIPT+4u) > 1u) pnna_tick();
+#endif
+        return;
+    }
     /* The display already limits frames by elapsed time. Only throttle
      * the watchdog checks, so long reads do not skip seven frames. */
     if ((++init_yields & 7u) == 1u && init_renewals < 4u)

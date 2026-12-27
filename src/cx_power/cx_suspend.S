@@ -56,3 +56,60 @@ pn_cx_idle_wfi:
 .ltorg
 .size pn_cx_idle,.-pn_cx_idle
 .section .note.GNU-stack,"",%progbits
+
+/* The two native fastboot descriptors select every fourth byte of the
+ * guest image. Eliminate the per-byte call, branch and literal reload.
+ * Keep the native CRC table, interval, byte order and final complement.
+ * The remaining descriptors, header and Boot1 verifier stay native. */
+.section .text.pn_cx_suspend_crc,"ax",%progbits
+.global pn_cx_suspend_crc
+.type pn_cx_suspend_crc,%function
+pn_cx_suspend_crc:
+    cmp r2,#4
+    ldrne pc,=0x100fe86c      /* original routine for any other step */
+    push {r4,lr}
+    ldr ip,=0x100fe868        /* native CRC table pointer */
+    mov r2,r0
+    mvn r0,#0
+    ldr ip,[ip]
+    cmp r1,#32
+    blo .Ltail
+.Lblock:
+    ldrb r3,[r2],#4
+    /* Interleave the next byte with the table load. Do not fetch
+     * speculatively beyond the last byte of the descriptor. */
+    .rept 3
+        eor r3,r3,r0,lsr #24
+        ldr r3,[ip,r3,lsl #2]
+        ldrb r4,[r2],#4
+        eor r0,r3,r0,lsl #8
+        eor r4,r4,r0,lsr #24
+        ldr r4,[ip,r4,lsl #2]
+        ldrb r3,[r2],#4
+        eor r0,r4,r0,lsl #8
+    .endr
+    eor r3,r3,r0,lsr #24
+    ldr r3,[ip,r3,lsl #2]
+    ldrb r4,[r2],#4
+    eor r0,r3,r0,lsl #8
+    eor r4,r4,r0,lsr #24
+    ldr r4,[ip,r4,lsl #2]
+    sub r1,r1,#32
+    eor r0,r4,r0,lsl #8
+    cmp r1,#32
+    bhs .Lblock
+.Ltail:
+    cmp r1,#0
+    beq .Ldone
+.Lbyte:
+    ldrb r3,[r2],#4
+    subs r1,r1,#4
+    eor r3,r3,r0,lsr #24
+    ldr r3,[ip,r3,lsl #2]
+    eor r0,r3,r0,lsl #8
+    bhi .Lbyte
+.Ldone:
+    mvn r0,r0
+    pop {r4,pc}
+.ltorg
+.size pn_cx_suspend_crc,.-pn_cx_suspend_crc

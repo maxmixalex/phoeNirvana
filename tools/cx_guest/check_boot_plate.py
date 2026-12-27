@@ -139,6 +139,18 @@ def verify(image: bytes, columns: bool) -> None:
         run(send, 0x36, tile, 1)
         assert not writes
         cpu.hook_del(hook)
+        # The W compatibility exit changes axes before restoring PL111.
+        # Its square frame must not reappear in the native layout.
+        square, n = 0x114CC000, 320 * 320 * 2
+        put(bus, 0x101)
+        put(0x114FFF30, square | 0xFFA)
+        cpu.mem_write(square, bytes([0x53]) * n)
+        tail = word(square + n)
+        run(send, 0xB0, tile, 2)
+        assert word(square) == 0x53535353
+        put(tile, 0xF011)
+        run(send, 0xB0, tile, 2)
+        assert not any(cpu.mem_read(square, n)) and word(square + n) == tail
     else:
         assert send == 0x10010838
     put(STAGE, 0, 0)
@@ -233,6 +245,30 @@ def verify(image: bytes, columns: bool) -> None:
     request(1004)
     transfer()
     assert word(LCD + 0xC10) == center and not word(LCD + 0xC14)
+
+    # Rotate a non-uniform UI and repair one direct write at the edge.
+    # Repeated identical presentations must not touch the live surface.
+    pixels = bytes(i % 251 for i in range(FRAME_BYTES))
+    cpu.mem_write(UI, pixels)
+    transfer()
+    assert frame() == pixels
+    written = 0
+
+    def count(
+        _cpu: un.Uc, _kind: int, _address: int, width: int, _value: int, _data: object
+    ) -> None:
+        nonlocal written
+        written += width
+
+    hook = cpu.hook_add(un.UC_HOOK_MEM_WRITE, count, begin=FRONT, end=FRONT + FRAME_BYTES - 1)
+    transfer()
+    assert written == 0
+    cpu.mem_write(FRONT + FRAME_BYTES - 2, b"\xff\xff")
+    transfer()
+    cpu.hook_del(hook)
+    assert written == 16 and frame() == pixels
+    cpu.mem_write(UI, bytes(FRAME_BYTES))
+    transfer()
 
     # VCOMP can release the screen while a final tick samples its timer.
     def release(*_: object) -> None:

@@ -66,3 +66,55 @@ def install_nand_wait(image: bytearray, pages: dict[int, int], code: bytes) -> N
             raise ValueError(f"unexpected CX NAND routine at {begin:#x}")
     for pc, size in SLICES:
         image[offset(pc) : offset(pc) + size] = code[pc - START : pc - START + size]
+
+
+ECC = 0x10447EB0
+WORDS = 0x10492010
+PARITY = 0x10AD8834
+
+
+def install_ecc_words(image: bytearray, pages: dict[int, int], output: Path) -> None:
+    """Keep the original byte loop and tail in the CX private driver."""
+    import struct
+
+    def offset(addr: int) -> int:
+        return pages[addr & -4096] + (addr & 4095)
+
+    start, slot, parity = map(offset, (ECC, WORDS, PARITY))
+    if zlib.crc32(image[start : start + 160]) != 0x47F27C3D:
+        raise ValueError("unexpected resident ECC byte loop")
+    table = image[parity : parity + 256]
+    if any(
+        table[i ^ j] != table[i] ^ table[j]
+        for i in range(256)
+        for j in (1, 2, 4, 8, 16, 32, 64, 128)
+    ):
+        raise ValueError("resident ECC table does not support lane folding")
+    source = Path(__file__).resolve().parents[1] / "src/resident/pn_ecc_words.S"
+    obj = output / "ecc_words.o"
+    binary = obj.with_suffix(".bin")
+    subprocess.run(
+        [
+            "arm-none-eabi-as",
+            "-mcpu=arm926ej-s",
+            "--defsym",
+            f"PN_ECC_TABLE={PARITY}",
+            "--defsym",
+            f"PN_ECC_BYTES={ECC + 4}",
+            "--defsym",
+            f"PN_ECC_FINISH={ECC + 76}",
+            source,
+            "-o",
+            obj,
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", obj, binary],
+        check=True,
+    )
+    code = binary.read_bytes()
+    if not 0 < len(code) <= 512 or any(image[slot : slot + len(code)]):
+        raise ValueError("unexpected resident ECC veneer slot")
+    image[slot : slot + len(code)] = code
+    struct.pack_into("<I", image, start, 0xEA000000 | ((WORDS - ECC - 8) // 4))

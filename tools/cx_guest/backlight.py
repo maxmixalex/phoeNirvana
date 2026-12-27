@@ -65,6 +65,14 @@ def backlight(work: Path, out: Path, live: Path) -> list[str]:
             f.seek(address - BASE)
             if f.read(4) != struct.pack("<I", expected):
                 raise ValueError(f"unexpected backlight service at {address:#x}")
+    binary = compile_light(out)
+    data = bytearray(binary.read_bytes())
+    data[PANEL - CONTROL :] = capture(live, out)
+    binary.write_bytes(data)
+    return ["--load", hex(CONTROL), str(binary), "--set32", hex(SERVICE), hex(CONTROL)]
+
+
+def compile_light(out: Path) -> Path:
     elf = out.resolve() / "cx_guest_backlight.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(
@@ -85,6 +93,12 @@ def backlight(work: Path, out: Path, live: Path) -> list[str]:
     data = bytearray(binary.read_bytes())
     if len(data) != PANEL - CONTROL + 32:
         raise ValueError("invalid backlight input area")
-    data[PANEL - CONTROL :] = capture(live, out)
-    binary.write_bytes(data)
-    return ["--load", hex(CONTROL), str(binary), "--set32", hex(SERVICE), hex(CONTROL)]
+    return binary
+
+
+def install_light(image: bytearray, out: Path) -> None:
+    """Replace the driver only. The launcher fills in this unit's panel data."""
+    if struct.unpack_from("<I", image, SERVICE - BASE)[0] != CONTROL:
+        raise ValueError("unexpected paired class-27 binding")
+    size = PANEL - CONTROL
+    image[CONTROL - BASE : PANEL - BASE] = compile_light(out).read_bytes()[:size]

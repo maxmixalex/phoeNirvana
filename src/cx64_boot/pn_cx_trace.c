@@ -10,6 +10,20 @@ extern void pn_cx_stop_screen(uint32_t error);
 
 extern void pn_cx_mount_line(uint32_t count, uint32_t renewals);
 
+/* The imported Nest code has power polls but predates the CM progress
+ * callback. Use its four foreground watchdog calls after the lease check.
+ * Leave the terminal storage wait and the native OS timer alone. */
+extern void pn_cx_watch(void);
+extern void pn_cx_tick(void);
+void pn_cx_nest_poll(void) {
+    pn_cx_watch();
+    uint32_t ctrl, table;
+    __asm__ volatile("mrc p15,0,%0,c1,c0,0" : "=r"(ctrl));
+    __asm__ volatile("mrc p15,0,%0,c2,c0,0" : "=r"(table));
+    if ((ctrl & 1u) && (table & 0xffffc000u) == 0xa4004000u)
+        pn_cx_tick();
+}
+
 static void record(unsigned stage, const uint32_t* saved, uint32_t spsr, uint32_t caller) {
     uint32_t argument = saved[1];
     struct pn_stage_record r;
@@ -19,6 +33,10 @@ static void record(unsigned stage, const uint32_t* saved, uint32_t spsr, uint32_
     uint32_t* w = r.word;
     unsigned previous = w[6];
     if (stage == PN_STAGE_GUEST_WINDOW) {
+        /* Preview itself polls the guest window. Do not replace a return
+         * checkpoint with the already-observed UI or erase wake details. */
+        if (previous == PN_STAGE_GUEST_UI && w[11] >> 16u == 0x5254u)
+            return;
         unsigned phase = RECEIPT(1);
         if (RECEIPT(0) != 0x52424e50u)
             return;

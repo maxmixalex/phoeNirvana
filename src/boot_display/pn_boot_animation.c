@@ -275,6 +275,13 @@ void pnba_mount_line(struct pnba_state *s, uint32_t count, uint32_t renewals) {
 int pnba_error(struct pnba_state *s, uint32_t owner, uint32_t error) {
     if (!s || !s->active || s->owner!=owner || !error) return 0;
     s->error=error;
+#ifdef PN_CX_RETAINED
+    /* A failed return is painted over live guest menus, not a black splash. */
+    if ((error >> 16u) == 0x5254u)
+        for (unsigned y=PNBA_BAR_Y; y<170u; ++y)
+            for (unsigned x=0; x<PNBA_WIDTH; ++x)
+                s->pixels[pnba_index(s->stride,x,y)]=0;
+#endif
     for (unsigned y=0; y<PNBA_BAR_HEIGHT; ++y)
         for (unsigned x=0; x<PNBA_BAR_WIDTH; ++x)
             s->pixels[pnba_index(s->stride,PNBA_BAR_X+x,PNBA_BAR_Y+y)]=color(s->format,0xb904u);
@@ -283,10 +290,20 @@ int pnba_error(struct pnba_state *s, uint32_t owner, uint32_t error) {
         for (unsigned x=y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?0u:79u;
              x<(y<PNBA_TEXT_Y+PNBA_TEXT_HEIGHT?PNBA_WIDTH:239u); ++x)
             s->pixels[pnba_index(s->stride,x,y)]=0;
-    stop_text(s,"STARTUP STOPPED",118u,136u);
+#ifdef PN_CX_RETAINED
+    if ((error >> 16u) == 0x5254u)
+        stop_text(s,"RETURN STOPPED",118u,136u);
+    else
+#endif
+        stop_text(s,"STARTUP STOPPED",118u,136u);
     letter(s,14u,128u,148u,1u,0xe73cu); /* E followed by the exact hex code. */
     for (unsigned i=0; i<8; ++i) letter(s,(error>>(28u-i*4u))&15u,136u+i*6u,148u,1u,0xe73cu);
-    stop_text(s,"RESTART ORIGINAL OS",103u,160u);
+#ifdef PN_CX_RETAINED
+    if ((error >> 16u) == 0x5254u)
+        stop_text(s,"PRESS RESET",127u,160u);
+    else
+#endif
+        stop_text(s,"RESTART ORIGINAL OS",103u,160u);
     return 1;
 }
 void pnba_release(struct pnba_state *s, uint32_t owner) {

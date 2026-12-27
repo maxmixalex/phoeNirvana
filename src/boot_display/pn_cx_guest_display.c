@@ -7,6 +7,9 @@
 static int pn_cx_cached(unsigned fb) __attribute__((noinline));
 #include "pn_cx_surface.h"
 #include "../cx_power/cx_wait_ticks.h"
+#ifdef PN_CX_BOOT_PLATE
+#include "../cx_power/cx_light_sync.h"
+#endif
 #include "../native_app/pn_ndless_resource.h"
 #include "pn_boot_animation.h"
 #include "pn_cx_scanout.h"
@@ -90,6 +93,10 @@ static __attribute__((noinline)) int resume_lcd(void) {
     LCD[6] = control;
     LCD[10] = 8u; /* clear the old VCOMP before enabling the next frame */
     LCD[7] = sleeping.mask;
+#ifdef PN_CX_BOOT_PLATE
+    __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0u) : "memory");
+    pn_cx_backlight_ready();
+#endif
     sleeping.control = 0;
     return result;
 }
@@ -167,6 +174,7 @@ extern void pnna_tick(void);
  * at most five 9-bit words, fitting either PL022 FIFO without refilling. */
 extern void pn_ssp_open(void);
 extern void pn_ssp_close(void);
+extern void pn_cx_blank_rgb(unsigned dst, unsigned bytes);
 static __attribute__((target("thumb"), noinline)) void
 panel_write(unsigned command, const uint8_t* data, unsigned count) {
     volatile uint32_t* const ssp = (volatile uint32_t*)0x90040000u;
@@ -191,6 +199,13 @@ panel_write(unsigned command, const uint8_t* data, unsigned count) {
     uint32_t format = ssp[0];
     if (ssp[1] || ssp[5] || ssp[9] || (ssp[3] & 0x15u) != 1 || ssp[4] < 2 || (ssp[4] & 1u))
         goto close;
+    /* Ndless changes the panel back before restoring the PL111 layout.
+     * Discard the old square frame while it still has its original axes.
+     * The PL111 itself is unmapped in this callback. Touch only the
+     * reserved DMA surface in the matching layout. */
+    if (command == 0xb0u && count == 2 && data[0] == 0x11 && data[1] == 0xf0 &&
+        !pn_cx_cached(PN_CX_FRONT_BASE))
+        pn_cx_blank_rgb(PN_CX_FRONT_BASE, PN_CX_FRONT_BYTES);
     uint8_t saved = *select;
     *select = saved & 0x7fu;
     /* Preserve the stock clock dividers. Use SPI mode 3, 9-bit frames. */
@@ -215,7 +230,7 @@ close:
 
 /* The paired r2023 loader normally infers scan direction from an OS
  * mirror pointer. 6.4 leaves that slot empty on CX II. Populate it from
- * the live uncached scanout on column panels, before any autostart.
+ * the live write-through scanout on column panels, before any autostart.
  * The OS row mirror is cacheable and allocated for just 320x240. The
  * compatibility timings can fetch 320x320, even though 80 rows are hidden.
  * Both nl_lcd_blit and older applications then use Ndless's existing
@@ -305,8 +320,7 @@ int pn_cx_lcd_transfer(uint32_t channel, const uint16_t* src, volatile uint16_t*
 #ifdef PN_CX_BOOT_PLATE
                  keep_boot(&out, src, arg) ||
 #endif
-                 pncx_present(&out, src, PNCX_ROWS, (struct pncx_rect){0, 0, WIDTH, HEIGHT},
-                              pn_cx_cached(out.base)));
+                 pncx_present_ui(&out, src, pn_cx_cached(out.base)));
     if (done)
         done(ok, arg);
     return ok ? 0 : -1;

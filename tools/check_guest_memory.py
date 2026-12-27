@@ -84,7 +84,7 @@ def check(path: Path, request: int) -> None:
         if i < 192:
             desc = (addr & ~65535) | 0xFFD
         else:
-            desc = addr | (0xFF2 if FRONT <= addr < SURFACE_CODE else 0xFFE)
+            desc = addr | (0xFFA if FRONT <= addr < SURFACE_CODE else 0xFFE)
         assert word(table + 4 * i) == desc
     prev = word(0x10429E34)
     print(f"{BASE:08x}..{prev:08x} {'Guest':10} {prev - BASE:9d}")

@@ -12,14 +12,13 @@ from unicorn import arm_const as arm
 
 from cx_guest.check_prefetch import stage_tags
 from cx_guest.diagnostics import install
-from cx_guest.mount_progress import COUNTS, MOUNT
+from cx_guest.mount_progress import COUNTS
 from cx_guest.splash import lookup
 
 BASE = 0x10000000
 NATIVE = 0xA4004000
 WINDOW = 0x1153B08C
 REQUEST = 0x1153B000
-START = 0x1153B3A8
 WD = 0x90060000
 TICK = 0x116C9000
 POLL = 0x10337EC4
@@ -46,6 +45,27 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
     def word(addr: int) -> int:
         return int.from_bytes(cpu.mem_read(addr, 4), "little")
 
+    # Exercise the resident-side predicate without impersonating a native
+    # IRQ handler. Z means return to the resident without changing TTBR.
+    vic = 0xDC000000
+    cpu.mem_map(vic, 4096)
+
+    def due(timer: int, irq: int = 0, fiq: int = 0, enabled: int = 1) -> bool:
+        put(vic, irq, fiq)
+        put(0x900D0024, timer)
+        cpu.reg_write(arm.UC_ARM_REG_R0, enabled)
+        cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+        cpu.emu_start(symbols["pnsg_window_due"], STOP, count=40)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP
+        return not (cpu.reg_read(arm.UC_ARM_REG_CPSR) & (1 << 30))
+
+    assert not due(98, irq=1, enabled=0)
+    assert due(98, irq=1)
+    assert not due(97)
+    assert due(96, fiq=8)
+    assert not due((96 - 255) & 0xFFFF)
+    assert due((96 - 256) & 0xFFFF)
+    assert not due((96 - 257) & 0xFFFF)
     put(0x900B0024, 0x1A1002)
     put(0x900D0024, 65535)
     put(0xC0000000, 14 << 2, 319, 239 << 16, 0, 0x12800000, 0x12800000, 0x92D)
@@ -80,7 +100,11 @@ def verify(image: bytes, symbols: dict[str, int]) -> None:
         cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
         cpu.reg_write(arm.UC_ARM_REG_R4, WINDOW)
         old = [cpu.reg_read(i) for i in range(arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R11 + 1)]
-        cpu.emu_start(START if ttbr == NATIVE else MOUNT, STOP, count=500000)
+        cpu.emu_start(
+            symbols["pnsg_window_native"] if ttbr == NATIVE else symbols["mount_progress"],
+            STOP,
+            count=500000,
+        )
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 255 == 0xD3

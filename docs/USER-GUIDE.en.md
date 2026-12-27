@@ -1,8 +1,12 @@
 # phoeNirvana on CM and CX
 
-**Updating from W43–W49?** On the original OS, replace `launcher.tns` and `runtime/guest.pnrt.tns` in the existing folder. Keep `boot/`, `os/` and `runtime/host.pnrt.tns`. Disconnect USB, open the launcher and choose your existing record.
+**Updating from W39–W50?** Back up important documents or the whole record to your computer. On the original OS, replace these three files together from the update package.
 
-**Updating from W39 through W42?** Use the full package. Replace the launcher and both files under `runtime/`. Keep your existing `boot/` and `os/` folders.
+- `launcher.tns`
+- `runtime/host.pnrt.tns`
+- `runtime/guest.pnrt.tns`
+
+Keep `boot/` and `os/`. Disconnect USB, open the launcher and choose your existing record.
 
 Both handhelds use the same package and require working Ndless on the original OS.
 
@@ -42,13 +46,15 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
-## Trying W50 on the original CX
+## Trying W51 on the original CX
 
-1. W49 can crash at stage 11. Replace both files and start your usual record. Keep the disk.
-2. Save your work and unplug USB. Press and release [Ctrl]+[On]. Wait 15 seconds. The screen should stay off until you tap [On]. Try this twice.
-3. If you use guest Ndless, try the up and down keys and [2] and [8] in the mViewerCX file list. In GBC4nspire, check for vertical stripes. The compatibility notice is normal.
+1. Try returning first. From the 6.4 Home screen press [5] → [9] and confirm. Wait for the original Home screen. If storage is busy, close any open documents or let transfers finish, then retry.
+2. Start 6.4 again. Check the progress bar from stage 12 onwards and scroll through My Documents. If using GBC4nspire, check the screen on exit.
+3. Save, disconnect USB and press [Ctrl]+[On]. Release both keys and wait for the screen to turn off. Tap [On] to wake. Repeat twice, checking for flicker. Return with [5] → [9].
 
-To roll back, restore the W48 launcher and guest runtime together from the original OS. Keep the disk.
+**If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
+
+To roll back, restore the launcher and both runtime files from one working release. Keep the disk.
 
 **If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 

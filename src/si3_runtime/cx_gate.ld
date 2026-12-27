@@ -13,9 +13,9 @@ SECTIONS {
     .bss (NOLOAD) : { *(.bss*) *(COMMON) }
     /* Shared mailbox ends below the 4th page's interrupt trampoline. */
     .pn_irq_text : { *(.pn_irq_text) }
-    .pn_mount 0x1153b540 : { *(.pn_mount) }
     .pn_counts 0x1153b5f8 (NOLOAD) : { *(.pn_counts) }
     .pn_gate_aux 0x1153b600 : { *(.pn_gate_aux) }
+    .pn_mount : { *(.pn_mount) }
     .pn_doc_data (NOLOAD) : { *(.pn_doc_data) }
     ASSERT(pnsg_payload == 0x11539000 && SIZEOF(.payload) == 8192, "unexpected CX payload ABI")
     ASSERT(pnsg_request == 0x1153b000 && SIZEOF(.request) == 40, "unexpected CX request ABI")

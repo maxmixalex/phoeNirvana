@@ -98,10 +98,14 @@ __attribute__((section(".start"))) void pnna_tick(void) {
         volatile uint16_t* dst = (void*)(uintptr_t)fb;
         int redraw = progress.stage != stage || progress.buffer != fb;
         if (redraw) {
+            /* A caption change does not restart the 50 ms frame clock.
+             * The LDF compositor preserves the logo on this same surface. */
+            if (progress.buffer != fb) {
+                progress.buffer = fb;
+                progress.tick = now;
+                pnba_logo(dst, stride);
+            }
             progress.stage = stage;
-            progress.buffer = fb;
-            progress.tick = now;
-            pnba_logo(dst, stride);
 #ifdef PN_BOOT_FONT_HEADER
             pnba_caption(dst, stride, stage);
 #endif
