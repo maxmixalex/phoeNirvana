@@ -14,7 +14,6 @@ from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
-from resident_sparse import install_sparse
 from vbf_regions import install_regions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -325,6 +324,7 @@ def prepare(
     from guest_link import derive as link_cx
     from guest_link import load_symbols
     from guest_parity import install_shared
+    from resident_sparse import install_sparse
     from return_link import link_return
 
     common = SharedLayers()
