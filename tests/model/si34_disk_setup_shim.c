@@ -106,6 +106,7 @@ int pn_check_boot(struct pn_disk_progress* ui, const char* file, uint8_t* scratc
 int pn_catalog_read(struct pn_os_catalog* index, const char* dir,
                     const struct pn_disk_progress* ui) {
     (void)dir;
+    index->sparse = 1;
     index->ids[0] = ui->cx;
     return 1;
 }

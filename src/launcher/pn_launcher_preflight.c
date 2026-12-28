@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_launcher_preflight.h"
 #include "pnsc_transaction.h"
+#include "../stock_container/pn_sparse.h"
 
 static uint32_t read32(const uint8_t *p) {
     return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
@@ -43,11 +44,22 @@ int32_t pnl_check_existing(const struct pnl_read_io *io,void *owner,
     if(got>PNST_SECTOR_BYTES) {result=PNL_READ;goto close;}
     observation->bytes_read+=got;
     if(got!=PNST_SECTOR_BYTES||io->error(owner,file)) {result=PNL_READ;goto close;}
+#if defined(PN_UNIFIED) && defined(PN_DISK_FAMILY)
+    int sparse=sp_header(buffer);
+    if(sparse)sp_mark(buffer,0);
+#endif
     if(pnst_validate_header(buffer,PNST_SECTOR_BYTES,bytes,
                             identity,sectors,&parsed)) {
         result=PNL_HEADER;goto close;
     }
     observation->header_valid=1;
+#if defined(PN_UNIFIED) && defined(PN_DISK_FAMILY)
+    if(sparse){
+        extern unsigned pn_sparse_bytes(void*,unsigned);
+        if(!pn_sparse_bytes(file,sectors)){result=PNL_READ;goto close;}
+        observation->exact_length=1;result=PNL_OK;goto close;
+    }
+#endif
 #if defined(PN_PAIRED_DECODE) && PNL_CONTAINER_SECTORS == 8192u
     /* Same open handle as the validated format-3 header. A read of the
      * last expected byte followed by EOF detects both short and long files.

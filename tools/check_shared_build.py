@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+from struct import pack
 
 from boot_layers import expand
 from boot_package import ENTRY, HOST_SLOTS, OS, PROFILE, RUNTIME_SLOTS, unpack
@@ -46,6 +47,8 @@ def symbols(path: Path) -> dict[str, tuple[int, int]]:
 def resident_code(files: Path, launcher: bytes) -> int:
     """Recover actual pages via the PNRT directory, including both copies."""
     host = (files / "runtime/host.pnrt.tns").read_bytes()
+    if not host[8 + HOST_SLOTS * ENTRY.size] & 1:
+        raise ValueError("host directory does not advertise sparse PNVD")
     residents: dict[int, bytearray] = {}
     for i in range(HOST_SLOTS):
         family, offset, length, _ = ENTRY.unpack_from(host, 8 + i * ENTRY.size)
@@ -81,6 +84,24 @@ def resident_code(files: Path, launcher: bytes) -> int:
         if family not in residents or residents[family] not in image:
             raise ValueError(f"{path.name} changed the resident of host family {family}")
         pages = private_pages(bytearray(image), family == 1)
+        adapter = files.parent / ("sparse-cx" if family == 1 else "sparse-cm")
+        with (adapter / "adapter.elf").open("rb") as stream:
+            elf = ELFFile(stream)
+            section = elf.get_section_by_name(".text")
+            start = section["sh_addr"]
+            at = pages[start & -4096] + start % 4096
+            if image[at : at + section.data_size] != section.data():
+                raise ValueError("resident sparse adapter differs from its linked code")
+            symbols = elf.get_section_by_name(".symtab")
+            hooks = pack(
+                "<3I",
+                *(
+                    symbols.get_symbol_by_name("sparse_" + name)[0]["st_value"] | 1
+                    for name in ("seek", "read", "write")
+                ),
+            )
+            if not any(hooks in image[pos : pos + 4096] for pos in pages.values()):
+                raise ValueError("resident file operations omit the sparse adapter")
         profile = CX_LOOPS if family == 1 else CM_LOOPS
         for name, address, size in (
             ("copy", profile.copies[0], 0x158),

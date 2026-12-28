@@ -26,7 +26,7 @@ enum pn_catalog_issue {
 struct pn_os_catalog {
     struct pn_runtime_profile profiles[PN_RUNTIME_SLOTS];
     uint32_t ids[PN_RUNTIME_SLOTS];
-    unsigned count;
+    unsigned count, sparse;
     enum pn_catalog_issue issue;
 };
 int pn_catalog_read(struct pn_os_catalog*, const char* dir, const struct pn_disk_progress*);

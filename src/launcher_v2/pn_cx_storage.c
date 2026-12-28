@@ -2,6 +2,7 @@
 #include "pn_cx_storage.h"
 #include "gateway.h"
 #include "pnsc_transaction.h"
+#include "../stock_container/pn_sparse.h"
 #include "resident_stock31_platform.h"
 #include "stock31_selected.h"
 
@@ -33,6 +34,14 @@ static int inspect(const char* launcher, const char* name, uint8_t* scratch,
     int32_t size = pn_stock31_seek(fd, 0, 2);
     if (pn_stock31_close(fd) || got != PNST_SECTOR_BYTES || size < 0)
         return 0;
+    if (sp_header(scratch)) {
+        unsigned sectors = sp_word(scratch + 20);
+        if (!sectors || sectors > 40960 || sectors % 8192 || size < SP_DATA ||
+            (unsigned)size > SP_DATA + (sectors / 32 + 1) * SP_BLOCK)
+            return 0;
+        sp_mark(scratch, 0);
+        size = (int)((sectors + 11) * SP_SECTOR);
+    }
     disk->protocol = 1;
     disk->reserved = 0;
     return pnst_validate_header(scratch, PNST_SECTOR_BYTES, (uint32_t)size, 0, 0,

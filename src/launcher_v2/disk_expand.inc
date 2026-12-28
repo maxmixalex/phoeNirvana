@@ -53,8 +53,8 @@ static int bd_growth_save(const char* log, struct bd_growth* g) {
 static int bd_growth_matches(struct bd_growth* g, int before, int after) {
     struct bd_job* j = &g->job;
     uint8_t* p = j->temp + sizeof(j->temp) - BD_SEC;
-    if (pn_fseek(j->input, disk_bytes(before) - 1, 0) || !read_all(j->input, p, 1) ||
-        pn_fseek(j->input, disk_bytes(after), 0) || !at_end(j->input))
+    if (!j->sparse && (pn_fseek(j->input, disk_bytes(before) - 1, 0) || !read_all(j->input, p, 1) ||
+                       pn_fseek(j->input, disk_bytes(after), 0) || !at_end(j->input)))
         return 0;
     for (unsigned k = 0; k <= BD_HDR; ++k) {
         if (!bd_read(j, k, 1, p))
@@ -74,14 +74,21 @@ static int bd_growth_write(struct bd_job* j, const char* moving, int before, int
     PN_FILE* f = pn_fopen(moving, "r+b");
     if (!f)
         return 0;
-    int ok = !pn_fseek(f, disk_bytes(before), 0) && pn_fwrite(maps, 1, n, f) == n && !pn_ferror(f);
-    memset(maps, 0, CHUNK);
-    while (ok && n < bytes) {
-        unsigned size = bytes - n > CHUNK ? CHUNK : bytes - n;
-        ok = pn_fwrite(maps, 1, size, f) == size && !pn_ferror(f);
-        n += size;
-        if (j->ui)
-            j->ui->draw(j->ui, 1, n);
+    int ok;
+    if (j->sparse) {
+        ok = bd_store(&f, j->sparse, moving, disk_bytes(before), maps, n, 0);
+        if (!f)
+            return 0;
+    } else {
+        ok = !pn_fseek(f, disk_bytes(before), 0) && pn_fwrite(maps, 1, n, f) == n && !pn_ferror(f);
+        memset(maps, 0, CHUNK);
+        while (ok && n < bytes) {
+            unsigned size = bytes - n > CHUNK ? CHUNK : bytes - n;
+            ok = pn_fwrite(maps, 1, size, f) == size && !pn_ferror(f);
+            n += size;
+            if (j->ui)
+                j->ui->draw(j->ui, 1, n);
+        }
     }
     /* Do not publish new geometry until its entire backing region is closed. */
     if (pn_fclose(f) || !ok)
@@ -103,6 +110,7 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
         return 0;
     struct bd_job* j = &g->job;
     j->ui = ui;
+    j->sparse = 0;
     uint8_t* head = g->note + 16;
     int ok = 0;
     if (ui) {
@@ -131,6 +139,9 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
             goto out;
         target = (int)bd_u32(g->note + 8);
     }
+    int sparse = sp_header(head);
+    if (sparse)
+        sp_mark(head, 0);
     int before = bd_slot(head, cx);
     struct pnst_identity id;
     struct pn_record old = {.slot = (unsigned)before};
@@ -150,8 +161,17 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
         ids = pn_cx_disk_id;
 #endif
     struct pn_copy_io io = {bd_growth_read, 0, g};
-    ok = pn_grow_plan(&io, j->temp, ids[before], ids[target]) &&
-         (ui ? exact_length(j->input, disk_bytes(before)) : bd_growth_matches(g, before, target));
+    if (sparse) {
+        j->sparse = pn_malloc(sizeof(*j->sparse));
+        ok = j->sparse && bd_sparse_open(j->input, j->sparse, capacity(ui ? before : target) * 512);
+    }
+    ok = ok && pn_grow_plan(&io, j->temp, ids[before], ids[target]);
+    if (ok && sparse) {
+        sp_mark(head, 1);
+        sp_mark(j->temp, 1);
+    }
+    ok = ok && (ui ? (sparse || exact_length(j->input, disk_bytes(before)))
+                   : bd_growth_matches(g, before, target));
     if (pn_fclose(j->input))
         ok = 0;
     if (!ok)
@@ -179,6 +199,8 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
         ui->mib = capacity(target);
     }
 out:
+    if (j->sparse)
+        pn_free(j->sparse);
     pn_free(g);
     return ok;
 }

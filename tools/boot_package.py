@@ -14,6 +14,7 @@ from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
+from resident_sparse import install_sparse
 from vbf_regions import install_regions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,9 +135,9 @@ def bundle(
             raise ValueError("runtime outside launcher bounds")
         index.extend(ENTRY.pack(key, offset, logical, split_at))
         data.extend(body)
-    if tag == HOST_TAG:
-        return bytes(index.ljust(size, b"\0") + data)
-    index = index.ljust(size - 8, b"\0") + struct.pack("<I", int(debug_allow_cas))
+    # The host mode advertises storage capabilities, independent of guest builds.
+    mode = 1 if tag == HOST_TAG else int(debug_allow_cas)
+    index = index.ljust(size - 8, b"\0") + struct.pack("<I", mode)
     return bytes(index + struct.pack("<I", crc32(index)) + data)
 
 
@@ -368,6 +369,7 @@ def prepare(
         install_regions(target, pages, bool(cx))
         install_shared(target, bool(cx), out)
         install_resident_fast(target, pages, out, cx=bool(cx))
+        install_sparse(target, pages, out, bool(cx))
         if not cx:
             install_cm_poll(target, out)
         else:

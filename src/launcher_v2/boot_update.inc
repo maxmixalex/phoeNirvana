@@ -92,8 +92,8 @@ static int bd_put_archive(struct bd_job* j, const uint8_t* data, unsigned count)
         if (used) {
             if (!bd_log_extent(j, e->next, n, data))
                 return 0;
-        } else if (pn_fseek(j->input, e->next * BD_SEC, 0) ||
-                   pn_fwrite(data, 1, n * BD_SEC, j->input) != n * BD_SEC || pn_ferror(j->input))
+        } else if (!bd_store(&j->input, j->sparse, j->ui->live, e->next * BD_SEC, data, n * BD_SEC,
+                             e->host))
             return 0;
         data += n * BD_SEC;
         count -= n;
@@ -106,7 +106,8 @@ static int bd_put_archive(struct bd_job* j, const uint8_t* data, unsigned count)
 /* The commit stream has no paths, only bounded extents in this record.
  * The first entry replaces both PNST journals and the master. Physical
  * sector zero never changes. Read the whole stream before applying a byte. */
-static int bd_walk(PN_FILE* log, PN_FILE* out, const struct bd_ticket* h, uint8_t* buffer) {
+static int bd_walk(PN_FILE* log, PN_FILE* out, struct bd_sparse* sparse, const struct bd_ticket* h,
+                   uint8_t* buffer) {
     unsigned crc = h->crc, limit = capacity((int)h->slot) * 512 + BD_HDR, left = limit;
     if (pn_fseek(log, sizeof(*h), 0))
         return 0;
@@ -130,8 +131,7 @@ static int bd_walk(PN_FILE* log, PN_FILE* out, const struct bd_ticket* h, uint8_
         if (!out) {
             crc = pncp_crc32_extend(crc, range, sizeof(range));
             crc = pncp_crc32_extend(crc, buffer, bytes);
-        } else if (pn_fseek(out, at * BD_SEC, 0) || pn_fwrite(buffer, 1, bytes, out) != bytes ||
-                   pn_ferror(out))
+        } else if (!bd_store(&out, sparse, 0, at * BD_SEC, buffer, bytes, 0))
             return 0;
     }
 }
@@ -146,8 +146,12 @@ static int bd_recover_owner(const char* path, int cx, struct pn_record* r, uint8
         return 0;
     int slot = read_all(f, data, BD_SEC) ? bd_slot(data, cx) : -1;
     struct pnst_identity identity;
+    r->sparse = slot >= 0 && sp_header(data);
+    if (r->sparse)
+        sp_mark(data, 0);
     int ok = slot >= 0 && !pnst_validate_header(data, BD_SEC, disk_bytes(slot), 0, 0, &identity) &&
-             exact_length(f, disk_bytes(slot));
+             (r->sparse ? pn_sparse_bytes(f, capacity(slot) * 512) != 0
+                        : exact_length(f, disk_bytes(slot)));
     if (ok) {
         r->slot = (unsigned)slot;
         ok = !pn_fseek(f, 2 * BD_SEC, 0) && read_all(f, data, BD_SEC) && bd_record(data, r) &&
@@ -165,7 +169,7 @@ static int bd_publish_edit(const char* dst, const char* name, const char* moving
         return 0;
     struct bd_ticket h;
     if (!read_all(log, &h, sizeof(h)) || !bd_owner(&h, r, 0) || (prepare && h.from != r->os_id) ||
-        !bd_walk(log, 0, &h, scratch)) {
+        !bd_walk(log, 0, 0, &h, scratch)) {
         pn_fclose(log);
         return 0;
     }
@@ -174,7 +178,11 @@ static int bd_publish_edit(const char* dst, const char* name, const char* moving
         return absent(moving) ? 0 : -3;
     }
     PN_FILE* out = pn_fopen(moving, "r+b");
-    int ok = out && bd_walk(log, out, &h, scratch);
+    struct bd_sparse* s = r->sparse ? pn_malloc(sizeof(*s)) : 0;
+    int ok = out && (!r->sparse || (s && bd_sparse_open(out, s, capacity(r->slot) * 512))) &&
+             bd_walk(log, out, s, &h, scratch);
+    if (s)
+        pn_free(s);
     if (out && pn_fclose(out))
         ok = 0;
     if (pn_fclose(log) || !ok || !absent(dst) || pn_rename(moving, dst))

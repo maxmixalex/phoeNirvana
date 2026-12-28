@@ -18,12 +18,15 @@ struct bd_job {
     struct pn_disk_progress* ui;
     PN_FILE *input, *output, *source;
     struct bd_update* edit;
+    struct bd_sparse* sparse;
+    unsigned creating_sparse;
     struct pn_os_info os;
     struct bd_spec file[BD_LIMIT];
     struct bd_inode node[BD_LIMIT];
     unsigned count, start, sectors, maps, index, used, progress, instance;
     uint8_t temp[65536];
 };
+#include "disk_sparse.inc"
 static unsigned bd_u32(const uint8_t* p) {
     return (unsigned)p[0] | (unsigned)p[1] << 8 | (unsigned)p[2] << 16 | (unsigned)p[3] << 24;
 }
@@ -100,11 +103,19 @@ static int bd_inspect(const char* path, int cx, struct pn_record* r, int complet
     uint8_t* p = pn_malloc(BD_SEC);
     int slot = p && read_all(f, p, BD_SEC) ? bd_slot(p, cx) : -1;
     struct pnst_identity identity;
+    r->sparse = slot >= 0 && sp_header(p);
+    if (r->sparse)
+        sp_mark(p, 0);
     int ok = slot >= 0 && !pnst_validate_header(p, BD_SEC, disk_bytes(slot), 0, 0, &identity);
     if (ok) {
         r->slot = (unsigned)slot;
         ok = !pn_fseek(f, BD_HDR * BD_SEC, 0) && read_all(f, p, BD_SEC) && bd_record(p, r) &&
-             (!complete || exact_length(f, disk_bytes(slot)));
+             (!complete || r->sparse || exact_length(f, disk_bytes(slot)));
+        r->physical = disk_bytes(slot);
+        if (ok && complete && r->sparse) {
+            r->physical = pn_sparse_bytes(f, capacity(slot) * 512);
+            ok = r->physical != 0;
+        }
     }
     if (p)
         pn_free(p);
@@ -203,13 +214,20 @@ static int bd_emit(void* owner, const uint8_t* data, uint32_t sectors) {
     unsigned n = sectors * BD_SEC;
     if (pn_fwrite(data, 1, n, j->output) != n || pn_ferror(j->output))
         return 0;
+    if (j->creating_sparse && !j->progress) {
+        if (n != SP_HEAD)
+            return 0;
+        memset(j->temp, 0, 2 * SP_TABLE);
+        if (!bd_raw_write(j->output, j->temp, 2 * SP_TABLE))
+            return 0;
+    }
     j->progress += n;
     j->ui->draw(j->ui, 1, j->progress);
     return 1;
 }
 static int bd_read(void* owner, uint32_t sector, uint32_t count, uint8_t* data) {
     struct bd_job* j = owner;
-    return !pn_fseek(j->input, sector * BD_SEC, 0) && read_all(j->input, data, count * BD_SEC);
+    return bd_sparse_fetch(j->sparse, j->input, sector * BD_SEC, data, count * BD_SEC);
 }
 /* Stream whole sectors. Only the final piece of a file needs padding. */
 static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
@@ -351,6 +369,8 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
 
     bd_set(m + BD_META + 20, 0);
     bd_stamp(m, j->os.os_id, j->instance);
+    if (j->creating_sparse)
+        sp_mark(p, 1);
     if (!bd_emit(j, p, 12))
         return 0;
     for (unsigned bank = 0; bank < 2; bank++) {
@@ -397,6 +417,8 @@ static int bd_format(struct bd_job* j, int slot) {
     for (unsigned k = 0; k < j->count; k++)
         if (!(j->file[k].kind == BD_DIR ? bd_directory(j, k + 1) : bd_regular(j, k)))
             return 0;
+    if (j->creating_sparse)
+        return bd_sparse_finish(j);
     memset(j->temp, 0, CHUNK);
     for (unsigned left = j->sectors - j->used; left;) {
         unsigned n = left > CHUNK / BD_SEC ? CHUNK / BD_SEC : left;
@@ -436,7 +458,20 @@ struct bd_install {
     unsigned rename_lba, rename_at;
 };
 static int bd_write(struct bd_job* j, unsigned lba, unsigned n, const uint8_t* p) {
-    return lba && lba < j->sectors && n <= j->sectors - lba && bd_log_extent(j, lba + BD_HDR, n, p);
+    if (!lba || lba >= j->sectors || n > j->sectors - lba)
+        return 0;
+    /* Any newly external index pages must have backing before commit.
+     * Replay itself must work without allocating additional storage. */
+    if (j->sparse) {
+        for (unsigned i = 0; i < n; i++) {
+            unsigned k = (lba + i - 1) / 32;
+            if (!j->sparse->active->slot[k] &&
+                (pnnest_disk_space31(j->edit->host, SP_BLOCK + SP_KEEP) ||
+                 !bd_sparse_reserve(j->sparse, &j->input, j->ui->live, k)))
+                return 0;
+        }
+    }
+    return bd_log_extent(j, lba + BD_HDR, n, p);
 }
 static int bd_fetch(struct bd_job* j, unsigned lba, uint8_t* p) {
     return lba && lba < j->sectors && bd_read(j, BD_HDR + lba, 1, p);
@@ -473,12 +508,17 @@ static unsigned bd_claim(struct bd_install* u) {
     for (;;) {
         while (u->next < u->j->sectors) {
             unsigned n = u->next++;
-            if ((unsigned)bd_was_used(e, n) == e->spill && bd_mark(u, n, 1))
+            /* Prefer already backed free space, then old archive pages
+             * protected by redo. Only grow if neither has room. */
+            unsigned pass = (unsigned)bd_was_used(e, n);
+            if (u->j->sparse && !u->j->sparse->active->slot[(n - 1) / 32])
+                pass = 2;
+            if (pass == e->spill && bd_mark(u, n, 1))
                 return n;
         }
-        if (e->spill)
+        if (e->spill == (u->j->sparse ? 2u : 1u))
             return 0;
-        e->spill = 1;
+        e->spill++;
         u->next = 1;
     }
 }
@@ -709,11 +749,16 @@ static int bd_rebuild(struct bd_install* u) {
      * two map banks, both journal slots, the index and an edition rename. */
     unsigned need = j->edit->total;
     unsigned pages = BD_HDR + 2 * (j->maps + 1) + 4 + u->capacity / (BD_SEC / 4);
-    if (need > u->free)
-        pages += need - u->free;
+    pages += 4; /* possible home sectors of a still-live journal */
+    unsigned free_before = u->free;
     for (unsigned i = 0; i < 2; i++)
         if (!bd_free_resource(u, i))
             return 0;
+    if (j->sparse) {
+        unsigned released = u->free - free_before;
+        pages += need < released ? need : released;
+    } else if (need > free_before)
+        pages += need - free_before;
     if (u->free < need || !bd_redo_start(j, pages) ||
         !bd_log_extent(j, 1, BD_HDR, j->temp + BD_SEC))
         return 0;
@@ -810,6 +855,13 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
                             !equal(q + BD_SEC, p + 12 * BD_SEC, n * BD_SEC)))
             return 0;
         if (upgrade) {
+            /* A factory journal can still point at REL-free sectors. Staging
+             * archives there would invalidate the pre-commit disk on retry.
+             * Route those pages through redo until the journals are replaced. */
+            if (q == latest) {
+                for (unsigned t = lba; t < lba + n; ++t)
+                    j->edit->released[t >> 3] |= (uint8_t)(1u << (t & 7));
+            }
             /* Both journal slots now describe a committed master. Replaying
              * stale IMAP/META writes would undo the new allocation snapshot. */
             n = 1;
@@ -826,7 +878,20 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
     }
     if (upgrade)
         return bd_upgrade_maps(j) && bd_redo_end(j);
-    return bd_emit(j, p, 12) && bd_copy_to(j, BD_HDR + j->sectors);
+    if (!bd_emit(j, p, 12))
+        return 0;
+    if (!r->sparse)
+        return bd_copy_to(j, BD_HDR + j->sectors);
+    if (pn_fseek(j->input, SP_HEAD, 0))
+        return 0;
+    for (unsigned left = r->physical - SP_HEAD; left;) {
+        unsigned n = left > CHUNK ? CHUNK : left;
+        if (!read_all(j->input, p, n) || !bd_emit(j, p, n / BD_SEC))
+            return 0;
+        left -= n;
+    }
+    j->progress = disk_bytes(r->slot);
+    return 1;
 }
 enum bd_op { BD_NEW, BD_COPY, BD_UPDATE };
 static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum bd_op op,
@@ -871,12 +936,20 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
         }
 #endif
     }
+    j->creating_sparse = op == BD_NEW && ui->sparse;
     int ok = op == BD_COPY || bd_manifest(j);
+    if (ok && j->creating_sparse)
+        ok = !pnnest_disk_space31(host,
+                                  SP_DATA + (bd_sparse_chunks(j->used) + 1) * SP_BLOCK + SP_KEEP);
     if (update && j->os.os_id != target)
         ok = 0;
     if (ok && op != BD_NEW) {
         j->input = pn_fopen(ui->live, update ? "r+b" : "rb");
         ok = j->input != 0;
+        if (ok && r.sparse) {
+            j->sparse = pn_malloc(sizeof(*j->sparse));
+            ok = j->sparse && bd_sparse_open(j->input, j->sparse, j->sectors);
+        }
     }
     if (ok) {
         ui->buffer = j->temp;
@@ -898,6 +971,8 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
         if (j->output && pn_fclose(j->output))
             ok = 0;
     }
+    if (j->sparse)
+        pn_free(j->sparse);
     if (j->source && pn_fclose(j->source))
         ok = 0;
     if (j->input && pn_fclose(j->input))
@@ -924,8 +999,9 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     pn_free(j);
     return result;
 }
-static int pn_create(const char* dst, int slot, struct pn_disk_progress* ui) {
-    return bd_run(dst, slot, ui, BD_NEW, 0, 0);
+static int pn_create(const char* dst, int slot, struct pn_disk_progress* ui,
+                     const struct pnnest_handoff* host) {
+    return bd_run(dst, slot, ui, BD_NEW, 0, host);
 }
 static int pn_clone(const char* dst, struct pn_disk_progress* ui) {
     return bd_run(dst, 0, ui, BD_COPY, 0, 0);

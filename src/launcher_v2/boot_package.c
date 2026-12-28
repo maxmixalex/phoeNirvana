@@ -115,8 +115,10 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     if (!read_at(p->host, 0, &index, HOST_BYTES) || !same8(index.magic, "PNHOST02") ||
         !resident(&index, PN_BOARD_MODEL(ui->product), &p->h))
         return 0;
-    if (catalog)
+    if (catalog) {
+        catalog->sparse = index.parts[HOST_SLOTS].id & 1u;
         catalog->issue = PN_CATALOG_GUEST;
+    }
     void* f = pn_fopen(p->guest, "rb");
     if (!f)
         return 0;
@@ -173,6 +175,7 @@ int pn_catalog_read(struct pn_os_catalog* catalog, const char* dir,
     unsigned n = 0;
     while (dir[n])
         n++;
+    catalog->sparse = 0;
     catalog->count = 0;
     catalog->issue = PN_CATALOG_PATH;
     return profiles(dir, n, ui, &plan, catalog);

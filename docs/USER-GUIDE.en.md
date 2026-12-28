@@ -1,10 +1,10 @@
-# phoeNirvana W58 on CM and CX
+# phoeNirvana W59 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Keep `boot/` and back up your documents on the original OS. From W54 through W57, replace `launcher.tns` and `runtime/guest.pnrt.tns` together. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
+Keep `boot/` and back up your documents on the original OS. From W54 through W58, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep both `boot/` and `os/`. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -14,7 +14,7 @@ Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.
 
 1. Charge the handheld. Budget about 12 MiB for the program and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
-3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
+3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS. For a sparse disk select **Sparse Disk...** and choose a limit. For fixed allocation choose a size directly (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
 
 Press the upper or lower edge of the touchpad to move. Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
@@ -35,17 +35,23 @@ Replace `main` with your record name. **Nest moves files.** Keep copies of impor
 
 Select a record and press **[Menu]**. Each record owns a folder. Its disk is `phoe/boot/main/disk.pnvd.tns`. To back up, return to the original OS and copy all of `phoe/`. Keep W38 separate. This version cannot import old disks.
 
-- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Only cloning requires another full disk. Expansion needs the added capacity and some working space. W57 auto-grow disks keep their current size. Growth is manual.
+- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Cloning needs space for the actual file and Ndless. Fixed disks allocate the full increase. Sparse disks only need the new filesystem metadata to raise their limit. W57 auto-grow disks keep their current size. Growth is manual.
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
+## Sparse disks
+
+Select item 6 during creation. Existing fixed disks keep their layout. Clones retain the source type. Under **[Menu] → Properties**, **Sparse disk** shows the limit in MiB and the allocated file size in KiB. System resources take space immediately. First use of a new region adds 64 KiB to the file. Space freed by deleting documents can be reused inside the guest. The host file does not shrink automatically.
+
+Check free storage on the original system before large transfers. The guest reports its virtual limit. Each new allocation checks for 512 KiB of headroom on the host. Writes can fail and unsaved edits can be lost if host storage runs out. Stop writing, return with [5] → [9] if possible, keep the entire record and free host space before reopening it. Decline format prompts. W58 and older versions cannot read sparse records.
+
 ## Changing the guest OS
 
 Back up the record on your PC. Copy the target PNOS into `os/`. If space is tight, move the previous PNOS to the PC first. Select the record and choose **[Menu] → Upgrade Operating System...**. A supported record whose package is missing is marked `!`. Use [Enter] to access the same upgrade option. Restore the previous PNOS to boot other records that need it.
 
-Wait for the menu before booting. A 16 MiB disk with room for the incoming resources typically needs about 0.1 MiB of free host storage. A nearly full disk needs additional temporary space for the shortfall. After an interruption keep all files and reopen the launcher. Stop if recovery fails. Older systems may not open newer documents.
+Wait for the menu before booting. Allow about 8 MiB of host workspace when changing the OS on a sparse disk. The temporary log protects the system files being replaced. A fixed disk with unused space can stage most of the resources in place. After an interruption keep all files and reopen the launcher. Stop if recovery fails. Older systems may not open newer documents.
 
 Guest **[5] → [A]** shows the selected edition. The optional guest Ndless resource is for 6.4.
 

@@ -7,6 +7,7 @@
 #include "disk_family.h"
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
+#include "../stock_container/pn_sparse.h"
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
 #include "boot_package.h"
 #include "disk_setup.h"
@@ -111,7 +112,7 @@ static int same(const char* a, const char* b) {
     return !*a && !*b;
 }
 struct pn_record {
-    uint32_t os_id, id, slot;
+    uint32_t os_id, id, slot, sparse, physical;
 };
 #include "boot_disk39.inc"
 
@@ -211,7 +212,7 @@ struct browser {
         struct pn_os_catalog catalog;
         struct instance records[MAX_RECORDS];
     };
-    unsigned count, systems, known;
+    unsigned count, systems, known, sparse;
     enum pn_catalog_issue issue;
 };
 /* Keep Settings available, including About, even with a broken installation.
@@ -403,7 +404,7 @@ static int confirm(struct browser* b, const char* title, const char* body) {
 static int choose_size(struct browser* b, int slot) {
     unsigned n = 0;
     char sizes[PN_DISK_COUNT][8];
-    const char* items[PN_DISK_COUNT];
+    const char* items[PN_DISK_COUNT + 1];
     for (int k = slot + 1; k < (int)PN_DISK_COUNT; k++) {
         put(sizes[n], "00 MiB");
         digits(sizes[n], k);
@@ -417,7 +418,23 @@ static int choose_size(struct browser* b, int slot) {
         return rc > 0 ? slot + 1 + rc : rc;
     }
     struct pn_disk_progress* ui = b->ui;
-    return ui->menu(ui, "Virtual Disk Size", "Choose a size", items, n);
+    items[n] = "Sparse Disk...";
+    ui->sparse = 0;
+    for (;;) {
+        int choice = ui->menu(ui, "Virtual Disk Size", "Fixed size or sparse", items, n + 1);
+        if (choice <= (int)n)
+            return choice;
+        if (!b->sparse) {
+            if (alert(b, "Sparse Disk", "Update runtime/host.pnrt.tns.") < 0)
+                return -1;
+            continue;
+        }
+        choice = ui->menu(ui, "Sparse Disk Limit", "Grows as data is written", items, n);
+        if (choice) {
+            ui->sparse = choice > 0;
+            return choice;
+        }
+    }
 }
 static int choose_os(struct browser* b, const char* title, int except) {
     unsigned n = 0, map[MAX_OS];
@@ -571,6 +588,7 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
         if (source) {
             os = source->os;
             slot = source->disk.slot;
+            ui->sparse = source->disk.sparse;
             break;
         }
         for (;;) {
@@ -600,7 +618,10 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
             !join(files.src, sizeof(files.src), files.src, "ndless") || !visit_tree(b, &files))
             return alert(b, "Clone", "Cannot read the Ndless folder.");
     }
-    if (pnnest_disk_space31(b->host, disk_bytes(slot) + files.bytes + 8192u))
+    unsigned cost = source ? source->disk.physical : disk_bytes(slot);
+    if (!source && ui->sparse)
+        cost = SP_DATA;
+    if (pnnest_disk_space31(b->host, cost + files.bytes + 8192u + (ui->sparse ? SP_KEEP : 0)))
         return alert(b, "Storage", "Not enough free space.");
     if (pn_mkdir(dir, 0700))
         return alert(b, "Boot Manager", "Cannot create folder. Check name.");
@@ -615,7 +636,7 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
     if (ok) {
         put(ui->payload, b->images[os].file);
         ui->instance_id = fresh_id(b, stem);
-        ok = source ? pn_clone(dest, ui) : pn_create(dest, slot, ui);
+        ok = source ? pn_clone(dest, ui) : pn_create(dest, slot, ui, b->host);
     }
     if (!ok) {
         /* Only this newly acquired directory is owned by this operation. */
@@ -721,8 +742,24 @@ static int last_boot(struct browser* b) {
     return alert(b, "Last Boot Diags", "No boot record in memory.");
 }
 static int properties(struct browser* b, const struct instance* d) {
-    char size[24] = "00 MiB", id[9], path[128], root[128];
+    char size[28] = "00 MiB", id[9], path[128], root[128];
     digits(size, d->disk.slot);
+    if (d->disk.sparse) {
+        /* KiB is exact even for a 64 KiB allocation. */
+        put(size + 6, ", ");
+        unsigned kib = d->disk.physical >> 10;
+        char* end = size + 8;
+        for (unsigned scale = 10000; scale; scale /= 10) {
+            unsigned digit = 0;
+            while (kib >= scale) {
+                kib -= scale;
+                digit++;
+            }
+            if (digit || end != size + 8 || scale == 1)
+                *end++ = (char)('0' + digit);
+        }
+        put(end, " KiB");
+    }
     hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
         return alert(b, "Properties", "Invalid record path.");
@@ -737,7 +774,7 @@ static int properties(struct browser* b, const struct instance* d) {
     rows[1] = d->name;
     rows[2] = "System";
     rows[3] = b->images[d->os].info.label;
-    rows[4] = "Disk size";
+    rows[4] = d->disk.sparse ? "Sparse disk" : "Disk size";
     rows[5] = size;
     rows[6] = "Ndless file";
     rows[7] = ndless;
@@ -936,7 +973,8 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
             return rc;
         os = rc - 1;
     }
-    if (action == 4 && expansion_full(b, d->disk.slot, slot))
+    if (action == 4 && (d->disk.sparse ? pnnest_disk_space31(b->host, SP_KEEP + 3 * SP_BLOCK)
+                                       : expansion_full(b, d->disk.slot, slot)))
         return alert(b, "Storage", "Not enough space for expansion.");
     if (pending(b, d))
         return alert(b, "Nest", "Complete pending transfers first.");
@@ -995,6 +1033,7 @@ static int manager(struct browser* b) {
     ui->edit_name = 0;
     int available = pn_catalog_read(&b->catalog, b->os, ui);
     b->issue = b->catalog.issue;
+    b->sparse = available && b->catalog.sparse;
     if (available && !discover(b, 0)) {
         b->issue = PN_CATALOG_OS_DIR;
         b->systems = 0;
@@ -1075,6 +1114,11 @@ static int manager(struct browser* b) {
                 return -1;
             if (rc != 2)
                 continue;
+        }
+        if (b->records[k].disk.sparse && !b->sparse) {
+            if (alert(b, "Sparse Disk", "Update runtime/host.pnrt.tns.") < 0)
+                return -1;
+            continue;
         }
         ui->remember = selected != b->note.last;
         ui->force_menu = 1;
