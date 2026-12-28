@@ -9,5 +9,8 @@ struct pn_copy_io {
     int (*append)(void*, const uint8_t*, uint32_t);
     void* owner;
 };
+/* Plan only. Scratch receives 12 replacement sectors, then the two
+ * relocated banks to append at the old EOF. No source data is copied. */
+int pn_grow_plan(const struct pn_copy_io*, uint8_t*, const uint8_t[32], const uint8_t[32]);
 int pn_grow(const struct pn_copy_io*, uint8_t*, const uint8_t[32], const uint8_t[32]);
 #endif

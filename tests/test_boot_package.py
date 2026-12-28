@@ -39,6 +39,76 @@ else:
 
 
 class Package(unittest.TestCase):
+    def test_signed_guest_extension_without_relink(self) -> None:
+        from runtime_sign import Signer, create
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            create(work / "runtime.seed")
+            signer = Signer(work, False)
+            (work / "cm").mkdir()
+            signer.save(work)
+            (work / "runtime_key.h").write_bytes((work / "cm/runtime_key.h").read_bytes())
+            exe = compile_manager(work, real=True)
+            docs = work / "documents"
+            rt = docs / "runtime"
+            folder = docs / "os"
+            rt.mkdir(parents=True)
+            folder.mkdir()
+            host = b"resident"
+            hosts = rt / "host.pnrt.tns"
+            hosts.write_bytes(bundle(HOST_TAG, [(2, host, 0)]))
+            original = (exe.read_bytes(), hosts.read_bytes())
+            guests = rt / "guest.pnrt.tns"
+            parts = io.BytesIO()
+            with zipfile.ZipFile(parts, "w") as archive:
+                archive.writestr("embedresources.zip", b"test" * 300000)
+            manifest = install_manifest(parts.getvalue(), False, False)
+            rows = []
+            profiles = []
+            for i in range(2):
+                body = bytes([7 + i]) * 90000
+                key = CM + i
+                version = f"6.4.0.{74 + i}"
+                profile = PROFILE.pack(2, digest(body), (version + " CAS").encode())
+                header = bytearray(b"PNCZ".ljust(128, b"\0"))
+                struct.pack_into("<I", header, 36, crc32(body + b"pre" + host + b"end"))
+                profiles.append(profile)
+                rows.append((key, bytes(header) + b"preend", 3))
+                guests.write_bytes(bundle(GUEST_TAG, rows, profiles, signer))
+                (folder / f"{i}.pnos.tns").write_bytes(
+                    pnos(key, body, b"", digest(body), manifest, 0)
+                )
+                self.assertEqual(
+                    int(
+                        subprocess.check_output([exe, work, "ok", f"{i + 1}disk{i};[{version}]11"])
+                    ),
+                    0,
+                )
+            self.assertEqual(original, (exe.read_bytes(), hosts.read_bytes()))
+            # The second binding now exists. A damaged header or signature must
+            # not commit an update to the older record.
+            disk = docs / "boot/disk0/disk.pnvd.tns"
+            before = disk.read_bytes()
+            payload = guests.read_bytes()
+            at = ENTRY.unpack_from(payload, 8 + ENTRY.size)[1]
+            for offset in (at + 60, at - 128):
+                bad = bytearray(payload)
+                bad[offset] ^= 1
+                guests.write_bytes(bad)
+                result = subprocess.run(
+                    [exe, work, "ok", "m511"],
+                    env={**system.environ, "PN_TRACE": "1"},
+                    check=True,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertIn("Cannot load target OS", result.stderr)
+                self.assertEqual(before, disk.read_bytes())
+            signer.save(work)
+            (work / "runtime.seed").unlink()
+            self.assertEqual(bundle(GUEST_TAG, rows, profiles, Signer(work, False)), payload)
+
     def test_storage_builders_agree(self) -> None:
         for writable, flags in [(False, 10), (True, 0x55E)]:
             self.assertEqual(small_page(PACKED, writable, private=True), PACKED | flags)
@@ -125,7 +195,7 @@ class Package(unittest.TestCase):
 
             guest_file.write_bytes(b"PNGUES02" + active[8:])
             self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
-            self.assertIn("from the same update.", trace_issue("1x"))
+            self.assertIn("standard or debug edition.", trace_issue("1x"))
             guest_file.write_bytes(active[:32])
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
             guest_file.unlink()
@@ -286,7 +356,7 @@ class Package(unittest.TestCase):
             )
             self.assertNotIn("OS 6.4.0.74", scan.stderr)
 
-    def test_publish_twelve_guests_with_two_residents(self) -> None:
+    def test_publish_full_directory_with_two_residents(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root / "files/os"
@@ -331,10 +401,11 @@ class Package(unittest.TestCase):
             )
             for (name, family), image in expected.items():
                 self.assertEqual(unpack(root / "files", Path(name), family=family), image)
-            # Re-publication should replace, not accumulate, compact CM pins.
+            # The guest list must never be linked into the CM decoder.
             publish(root, releases[::-1])
             self.assertEqual(
-                (root / "cm/expected_image.h").read_text().count("#define PN_IMAGE_COUNT 6u"), 1
+                (root / "cm/expected_image.h").read_text(),
+                "static const unsigned char pn_expected_header[128]={0};",
             )
             with self.assertRaisesRegex(ValueError, "host stream varies"):
                 publish(root, [*releases[:-1], releases[-1]._replace(host=b"other")])

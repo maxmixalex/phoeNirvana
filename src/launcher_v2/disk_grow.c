@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
- * Copy-on-grow for the project's 2048-byte REL volumes. Move the map banks
+ * Geometry planner for the project's 2048-byte REL volumes. Move the map banks
  * into new space so every file, directory and inode keeps its original LBA.
- * Both snapshots keep their own map selectors. No in-place edits.
+ * Both snapshots keep their own map selectors. Input is read-only.
  */
 #include "disk_grow.h"
 #include <string.h>
@@ -49,8 +49,8 @@ static void mark(uint8_t* bank, unsigned lba, unsigned state) {
     unsigned shift = 2 * (lba & 3);
     *p = (uint8_t)((*p & ~(3u << shift)) | (state << shift));
 }
-int pn_grow(const struct pn_copy_io* io, uint8_t* scratch, const uint8_t from[32],
-            const uint8_t to[32]) {
+int pn_grow_plan(const struct pn_copy_io* io, uint8_t* scratch, const uint8_t from[32],
+                 const uint8_t to[32]) {
     unsigned n = word(from + 16), m = word(to + 16);
     if (!n || n >= m || m > 40960 || n % 8192 || m % 8192)
         return 0;
@@ -131,6 +131,15 @@ int pn_grow(const struct pn_copy_io* io, uint8_t* scratch, const uint8_t from[32
             put(rec + 64, pncp_crc32(rec, SECTOR));
         }
     }
+    return 1;
+}
+/* The standalone image tool can still render a new disk from the same plan. */
+int pn_grow(const struct pn_copy_io* io, uint8_t* scratch, const uint8_t from[32],
+            const uint8_t to[32]) {
+    if (!pn_grow_plan(io, scratch, from, to))
+        return 0;
+    unsigned n = word(from + 16), m = word(to + 16), next = m / 8192 + 1;
+    uint8_t* maps = scratch + (HEADER + 1) * SECTOR;
     if (!io->append(io->owner, scratch, HEADER + 1))
         return 0;
     for (unsigned at = 1; at < n;) {

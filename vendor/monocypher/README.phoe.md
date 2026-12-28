@@ -1,0 +1,1 @@
+Upstream [Monocypher 4.0.2](https://github.com/LoupVaillant/Monocypher/tree/4.0.2), unmodified. Core files come from src/, Ed25519 files from src/optional/. See LICENCE.md. The launcher calls only crypto_ed25519_check before leaving the host. Unused functions are removed at link time.

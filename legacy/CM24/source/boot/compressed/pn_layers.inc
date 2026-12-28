@@ -10,18 +10,13 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
         bytes < 128u || (uintptr_t)out != PNCP_OUTPUT_BASE)
         return PNCP_ARGUMENT;
     Byte hash[32];
-#ifdef PN_PAIRED_DECODE
-#ifdef PN_IMAGE_COUNT
-    /* The launcher already matched all header bytes. Store only fingerprints
-     * for the post-relocation check so more guests fit in the same SRAM. */
-    digest(header,128,hash);
-    unsigned i = 0;
-    while (i < PN_IMAGE_COUNT && !equal(hash,pn_image_hashes[i],32)) ++i;
-    if (i == PN_IMAGE_COUNT) return PNCP_HEADER;
-#else
-    if (!equal(header,pn_expected_header,128)) return PNCP_HEADER;
-#endif
-#endif
+    /* The launcher authenticated this individual binding before detach.
+     * Check its fixed format and the moved header before consuming lengths. */
+    uint32_t saved=rd32(header+104), zero=0;
+    uint32_t crc=pncp_crc32_extend(0,header,104);
+    crc=pncp_crc32_extend(crc,&zero,4);
+    if (rd32(header)!=0x5a434e50u || rd32(header+4)!=0x00800001u ||
+        pncp_crc32_extend(crc,header+108,20)!=saved) return PNCP_HEADER;
     uint32_t left = bytes-128u, total = rd32(header+16), done = 0;
     if (rd32(header+8)!=4 || rd32(header+12)!=left || !total || total>capacity)
         return PNCP_BOUNDS;

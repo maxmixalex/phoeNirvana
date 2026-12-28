@@ -104,7 +104,7 @@ static void pnui_show(void *parent) {
 #endif
     uint32_t phase=*(volatile const uint32_t *)(uintptr_t)PNUI->phase;
     uint32_t disk=*(volatile const uint32_t *)(uintptr_t)PNUI->sectors;
-    uint16_t title[32],body[320];
+    uint16_t title[32],body[328];
     uint16_t *w=body;
     const uint16_t *s=PNUI_STRING(t->about);
     unsigned n=0;
@@ -148,6 +148,12 @@ static void pnui_show(void *parent) {
         unsigned pad=(width>=24&&width<94)?(97u-(unsigned)width)/4u:1u;
         while(pad--)*w++=' ';
         for(s=values[i];*s;)*w++=*s++;
+#ifdef PNUI_LINKED
+        /* The selected PNOS supplies the edition. A debug CX can run CAS
+         * while the hardware line still reads TI-Nspire CX. */
+        if(i==2)
+            for(s=PNUI_STRING(PNUI->guest);*s;)*w++=*s++;
+#endif
         *w++='\n';
     }
 #ifndef PNUI_LINKED

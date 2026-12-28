@@ -306,7 +306,9 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
               : growing == 2 ? "Cloning Disk"
               : growing      ? "Expanding Disk"
                              : "Creating Disk",
-              phase == 1 ? "Writing the new disk" : "Checking the new disk");
+              growing == 3 ? (phase == 1 ? "Updating system files" : "Preparing update")
+              : phase == 1 ? "Writing the new disk"
+                           : "Checking the new disk");
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
         frame(s, 58, 116, 204, 18);
     }

@@ -12,6 +12,7 @@
     "test_instances",
     "test_nand_web",
     "test_disk_family",
+    "test_disk_expansion",
     "test_boot_disk39",
     "test_boot_package",
     "test_boot_arrows",

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from boot_layers import expand
-from boot_package import ENTRY, OS, PROFILE, RUNTIME_SLOTS, unpack
+from boot_package import ENTRY, HOST_SLOTS, OS, PROFILE, RUNTIME_SLOTS, unpack
 from elftools.elf.elffile import ELFFile
 from resident_fast import CM_LOOPS, CX_LOOPS
 from resident_pages import private_pages
@@ -47,7 +47,7 @@ def resident_code(files: Path, launcher: bytes) -> int:
     """Recover actual pages via the PNRT directory, including both copies."""
     host = (files / "runtime/host.pnrt.tns").read_bytes()
     residents: dict[int, bytearray] = {}
-    for i in range(RUNTIME_SLOTS):
+    for i in range(HOST_SLOTS):
         family, offset, length, _ = ENTRY.unpack_from(host, 8 + i * ENTRY.size)
         if not family:
             continue
@@ -66,8 +66,8 @@ def resident_code(files: Path, launcher: bytes) -> int:
         if not key:
             continue
         family, identity, _ = PROFILE.unpack_from(index, pos - PROFILE.size)
-        if index[pos : pos + 128] not in launcher:
-            raise ValueError("unpaired guest header in launcher")
+        if index[pos : pos + 128] in launcher:
+            raise ValueError("guest-specific header linked into launcher")
         for path in (files / "os").glob("*.pnos.tns"):
             with path.open("rb") as stream:
                 header = OS.unpack(stream.read(OS.size))

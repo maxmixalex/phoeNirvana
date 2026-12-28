@@ -122,7 +122,7 @@ SECTIONS {{
             f"-I{CM}/include",
             f"-I{out}",
             *flags,
-            f"-Wl,--build-id=none,-T,{script}",
+            f"-Wl,--emit-relocs,--build-id=none,-T,{script}",
             source / "guest_about.c",
             *extra,
             "-o",
@@ -169,3 +169,79 @@ SECTIONS {{
     image[slot] = body
     struct.pack_into("<I", image, site - BASE, call)
     struct.pack_into("<I", image, hook, syms["pnui_show"])
+
+
+def bind_edition(image: bytearray, cx: bool, os_id: int) -> None:
+    """Reuse the unused static version field, separate from the live board label."""
+    at = PNUI[cx] - BASE
+    start, end = struct.unpack_from("<HH", image, at + 20)
+    edition = os_id >> 24
+    if edition not in (0x1D, 0x1E) or end - start != 18 or end > 4096:
+        raise ValueError("invalid About edition or field")
+    label = " CAS" if edition == 0x1E else " Non-CAS"
+    image[at + start : at + end] = label.encode("utf-16-le").ljust(end - start, b"\0")
+
+
+def about_imports(out: Path, cx: bool, pointers: list[int], branches: list[int]) -> None:
+    """Replace stale About offsets using the linked ARM calls and Thumb veneers."""
+    from elftools.elf.elffile import ELFFile
+
+    start, end = REGIONS[cx]
+    for group in (pointers, branches):
+        group[:] = [i for i in group if not start <= BASE + i < end]
+    path = out / ("about-noncas.elf" if cx else "about-cas.elf")
+    with path.open("rb") as stream:
+        elf = ELFFile(stream)
+        rel = elf.get_section_by_name(".rel.text")
+        table = elf.get_section_by_name(".symtab")
+        text = elf.get_section_by_name(".text").data()
+        for entry in rel.iter_relocations():
+            symbol = table.get_symbol(entry["r_info_sym"])
+            target = int(symbol["st_value"])
+            if not BASE <= target < 0x114F9000:
+                continue
+            pc = int(entry["r_offset"])
+            kind = entry["r_info_type"]
+            if kind in (28, 29):  # R_ARM_CALL or R_ARM_JUMP24
+                branches.append(pc - BASE)
+            elif kind == 10:  # R_ARM_THM_CALL via interworking stub
+                (veneer,) = table.get_symbol_by_name(f"__{symbol.name}_from_thumb")
+                literal = (int(veneer["st_value"]) & ~1) + int(veneer["st_size"]) - 4
+                if struct.unpack_from("<I", text, literal - start)[0] != target:
+                    raise ValueError(f"unexpected About veneer for {symbol.name}")
+                if literal - BASE not in pointers:
+                    pointers.append(literal - BASE)
+            else:
+                raise ValueError(f"unexpected About import {symbol.name} at {pc:#x}")
+
+
+def saving_notice_offset(image: bytes | bytearray, threshold: int) -> int:
+    """Find only the native hold-and-dismiss helper, never a filesystem timeout."""
+    # Both clock calls read the same monotonically increasing millisecond value.
+    # After saving and handling errors, the sole caller supplies the time
+    # at which it first showed the notice. Resolve this on the desktop.
+    start = struct.pack("<5I", 0xE92D4070, 0xE59F604C, 0xE24DD008, 0xE1A05001, 0xE1A04000)
+    pc = image.find(start, 0, 0x114F9000 - BASE)
+    if pc < 0 or pc & 3 or image.find(start, pc + 4, 0x114F9000 - BASE) != -1:
+        raise ValueError("missing or ambiguous Saving notice")
+    code = struct.unpack_from("<23I", image, pc)
+    if (
+        code[5] >> 24 != 0xEB
+        or code[9] != code[5] - 4
+        or code[6:9] != (0xE0650000, 0xE1500006, 0x8A000003)
+        or code[10:13] != (0xE0651000, 0xE1510006, 0x9AFFFFFB)
+        or code[19] >> 24 != 0xEB
+        or code[20:] != (0xE28DD008, 0xE8BD8070, threshold)
+        or struct.unpack_from("<I", image, pc + 0xF8)[0] != branch(pc + 0xF8, pc, True)
+    ):
+        raise ValueError("unexpected Saving notice timer")
+    return pc + 88
+
+
+def bind_guest_ui(image: bytearray, cx: bool, os_id: int) -> None:
+    """Bind the selected guest's About label and shorten the Saving notice."""
+    hold = saving_notice_offset(image, 999)
+    bind_edition(image, cx, os_id)
+    # Native code polls while elapsed <= threshold, in 10 ms steps. Keep
+    # the notice for 120 ms total. A longer save already meets this minimum.
+    struct.pack_into("<I", image, hold, 119)

@@ -1,5 +1,5 @@
 #include "pn_compressed.h"
-#ifdef PN_PAIRED_DECODE
+#if defined(PN_PAIRED_DECODE) && !defined(PN_PACKAGE39)
 #include "expected_image.h"
 _Static_assert(sizeof(pn_expected_header) == PNCP_HEADER_BYTES, "pinned PNCZ header");
 #endif

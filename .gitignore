@@ -34,3 +34,5 @@ phoe-harness
 
 tools/nand/device/build/
 tools/nand/web/nand.html
+
+runtime.seed

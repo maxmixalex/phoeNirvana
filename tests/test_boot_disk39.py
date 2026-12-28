@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from boot_disk39 import DIR, EMBED, ENTRY, FILE, HEADER, LOG, MAGIC, PACKAGE
 from boot_layers import CM, CX, digest
-from boot_package import GUEST_TAG, HOST_TAG, PROFILE, bundle, pnos, write_pins
+from boot_package import GUEST_TAG, HOST_TAG, PROFILE, bundle, pnos
 
 if TYPE_CHECKING:
     from tests.model.disk_pages import compile_manager, identity, package
@@ -143,7 +143,15 @@ class ResourceUpgrade(unittest.TestCase):
             bigger.write_bytes(data)
             before = disk.read_bytes()
             self.assertEqual(keys("m511"), -1)
-            self.assertEqual(disk.read_bytes(), before)
+            # Only unallocated pages may contain staged bytes. Check every
+            # page reachable through the previous allocation map.
+            after = disk.read_bytes()
+            self.assertEqual(after[: 12 * PAGE], before[: 12 * PAGE])
+            for lba in range(8192):
+                imap = (12 + lba // 8160) * PAGE + 8
+                if (before[imap + lba % 8160 // 4] >> (lba % 4 * 2)) & 3:
+                    pos = (11 + lba) * PAGE
+                    self.assertEqual(after[pos : pos + PAGE], before[pos : pos + PAGE])
             self.assertFalse(partial.exists())
             self.assertFalse(old.exists())
 
@@ -151,7 +159,6 @@ class ResourceUpgrade(unittest.TestCase):
         # Real C PNOS/PNRT readers, synthetic streams and two distinct builds.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            pins = []
             docs = root / "documents"
             packages = docs / "os"
             rt = docs / "runtime"
@@ -173,24 +180,25 @@ class ResourceUpgrade(unittest.TestCase):
                 header = bytearray(b"PNCZ".ljust(128, b"\0"))
                 struct.pack_into("<I", header, 36, zlib.crc32(body + prefix + host + suffix))
                 profiles.append(PROFILE.pack(1, digest(body), label + b" Non-CAS"))
-                pins.append((key, 1, digest(body), bytes(header)))
                 guests.append((key, bytes(header) + prefix + suffix, len(prefix)))
                 dest = packages / f"version{index}.pnos.tns"
                 dest.write_bytes(pnos(key, body, b"", digest(body), resources(outer, embeds), 1))
-            # Run with release matching enabled. Two guest versions target one host.
-            (root / "expected_image.h").write_text(
-                "static const unsigned char pn_expected_header[128]={0};"
-            )
-            write_pins(root, [*pins, (0x1E064074, 2, bytes(32), bytes(128))])
+            # Two guest versions target one host.
             run = compile_manager(root, real=True)
             (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(1, host, 0)]))
             (rt / "guest.pnrt.tns").write_bytes(bundle(GUEST_TAG, guests, profiles))
 
-            def keys(sequence: str, cut: str = "", expected: int = 0) -> str:
+            def keys(sequence: str, cut: str = "", expected: int = 0, cap: int = 65536) -> str:
                 result = subprocess.run(
                     [run, root, "cx", sequence],
                     check=False,
-                    env={**os.environ, "PN_CUT": cut, "PN_TRACE": "1", "PN_WRITE_COUNT": "1"},
+                    env={
+                        **os.environ,
+                        "PN_CUT": cut,
+                        "PN_TRACE": "1",
+                        "PN_WRITE_COUNT": "1",
+                        "PN_STOCK_BYTES": str(cap),
+                    },
                     capture_output=True,
                     text=True,
                     timeout=15,
@@ -198,7 +206,7 @@ class ResourceUpgrade(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 return result.stderr
 
-            keys("1test;[6.4.0.74]11")
+            keys("1test;[6.4.0.74]11", cap=20 << 20)
             record = docs / "boot/test"
             disk = record / "disk.pnvd.tns"
             old = record / "rollback.pnvd.tns"
@@ -223,31 +231,67 @@ class ResourceUpgrade(unittest.TestCase):
             self.assertIn("written=0", keys("m511"))
             self.assertEqual(disk.read_bytes(), before)
             target.write_bytes(good)
-            # A replacement header with an unchanged payload CRC is still the wrong build.
+            # A payload checksum mismatch must stop before touching the disk.
             guest_file = rt / "guest.pnrt.tns"
             accepted = guest_file.read_bytes()
             wrong = bytearray(accepted)
-            wrong[struct.unpack_from("<I", wrong, 28)[0] + 60] ^= 1
+            wrong[struct.unpack_from("<I", wrong, 28)[0] + 36] ^= 1
             guest_file.write_bytes(wrong)
             self.assertIn("written=0", keys("m511"))
             self.assertEqual(disk.read_bytes(), before)
             guest_file.write_bytes(accepted)
-            # Power loss after old -> rollback retains the old launchable disk.
-            keys("m511", "rollback", 91)
-            self.assertTrue(old.exists() and partial.exists() and not disk.exists())
-            keys("!")
+            redo = record / "update.pnvd.tns"
+            moving = record / "updating.pnvd.tns"
+            redo.write_bytes(b"foreign")
+            keys("m511")
+            self.assertEqual(redo.read_bytes(), b"foreign")
+            redo.unlink()
+            no_space = keys("m511", cap=4096)
+            self.assertIn("Not enough space", no_space)
+            self.assertIn("written=0", no_space)
+            self.assertFalse(redo.exists())
             self.assertEqual(disk.read_bytes(), before)
-            self.assertFalse(old.exists() or partial.exists())
-            # Power loss after publish retains the new archives and version.
-            keys("m511", "publish", 92)
-            self.assertTrue(old.exists() and disk.exists() and not partial.exists())
+
+            # Even with only 64 KiB of host space, a pre-commit cut leaves
+            # the original archives, identity and user edits reachable.
+            keys("m511", "before-commit", 95)
+            self.assertTrue(redo.exists() and disk.exists() and not moving.exists())
+            self.assertLess(redo.stat().st_size, 65536)
+            keys("!")
+            self.assertEqual(identity(disk), (CX, instance))
+            self.assertEqual(read_rel(disk, "phoe-os.tco2")[2], archives[0][0])
+            self.assertEqual([read_rel(disk, *path) for path in paths], saved)
+
+            # After commit the launcher must finish the pending transaction,
+            # even across a second reset in the middle of replay.
+            keys("m511", "ready", 93)
+            self.assertTrue(redo.exists() and moving.exists() and not disk.exists())
+            closed = redo.read_bytes()
+            redo.write_bytes(closed[:-1])
+            keys("!")
+            self.assertFalse(disk.exists())
+            self.assertEqual(identity(moving), (CX, instance))
+            redo.write_bytes(closed)
+            keys("!", "mid-update", 96)
+            self.assertTrue(redo.exists() and moving.exists() and not disk.exists())
+            # Simulate a torn master after both new journal copies reached disk.
+            with moving.open("r+b") as stream:
+                stream.seek(11 * PAGE)
+                stream.write(bytes(PAGE))
+            keys("!")
+            self.assertEqual(identity(disk), (CX + 1, instance))
+            self.assertFalse(redo.exists() or moving.exists())
+            keys("m61", "updated", 94)
+            self.assertTrue(redo.exists() and disk.exists() and not moving.exists())
             keys("!")
             for index, buttons in ((1, "m61"), (0, "m511"), (1, "m511")):
                 trace = keys(buttons)
                 self.assertEqual("Older OS" in trace, index == 0)
                 written = int(trace.split("written=")[-1])
-                self.assertGreaterEqual(written, disk.stat().st_size)
-                self.assertLessEqual(written, disk.stat().st_size + 12 * PAGE)
+                payload_size = sum(map(len, archives[index]))
+                self.assertGreaterEqual(written, payload_size)
+                self.assertLess(written, payload_size + 128 * 1024)
+                self.assertFalse(redo.exists() or moving.exists())
                 self.assertEqual(identity(disk), (CX + index, instance))
                 self.assertEqual(state.read_bytes(), original_state)
                 self.assertFalse(old.exists() or partial.exists())
@@ -256,6 +300,42 @@ class ResourceUpgrade(unittest.TestCase):
                     ("phoe-os.tco2", "phoe-embed.zip"), archives[index], strict=True
                 ):
                     self.assertEqual(read_rel(disk, name)[2], expected)
+
+            # Occupy all but the last eight pages in both 16 MiB allocation
+            # banks. The replacement must split across free and reclaimed
+            # extents. Nothing allocated can change before commit.
+            with disk.open("r+b") as f:
+                for base in (12, 15):
+                    f.seek(base * PAGE + 8)
+                    f.write(b"\xaa" * 2040)
+                    f.seek((base + 1) * PAGE + 8)
+                    f.write(b"\xaa" * 6)
+                    f.seek((base + 2) * PAGE)
+                    metadata = list(struct.unpack("<512I", f.read(PAGE)))
+                    metadata[6:8] = [8, 8192 - 8]
+                    metadata[15] = (sum(metadata) + metadata[0] - metadata[15]) & 0xFFFFFFFF
+                    f.seek((base + 2) * PAGE)
+                    f.write(struct.pack("<512I", *metadata))
+            self.assertIn("Not enough space", keys("m511"))
+            keys("m511", "ready", 93, cap=3 << 20)
+            self.assertGreater(redo.stat().st_size, 1 << 20)
+            self.assertLess(redo.stat().st_size, 3 << 20)
+            self.assertEqual(read_rel(moving, "phoe-os.tco2")[2], archives[1][0])
+            keys("!")
+            self.assertEqual(identity(disk), (CX, instance))
+            self.assertEqual(read_rel(disk, "phoe-embed.zip")[2], archives[0][1])
+            self.assertEqual([read_rel(disk, *path) for path in paths], saved)
+            # Interrupt preparation, then grow before retrying. A stale
+            # small-disk log must never replay on a larger disk.
+            keys("m511", "before-commit", 95, cap=3 << 20)
+            keys("m411", "expanding", 97, cap=17 << 20)
+            keys("!")
+            self.assertEqual(disk.stat().st_size, (32 << 20) + PAGE * 11)
+            self.assertEqual(identity(disk), (CX, instance))
+            keys("m511")
+            self.assertEqual(identity(disk), (CX + 1, instance))
+            self.assertEqual(read_rel(disk, "phoe-os.tco2")[2], archives[1][0])
+            self.assertEqual([read_rel(disk, *path) for path in paths], saved)
 
     def test_debug_edition_switch_renames_the_system_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

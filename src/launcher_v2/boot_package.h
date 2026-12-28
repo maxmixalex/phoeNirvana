@@ -9,7 +9,7 @@ struct pn_os_info {
 };
 /* PNRT has a separate directory for residents and guests. This cache
  * exists only during OS discovery. No physical offsets survive the menu. */
-#define PN_RUNTIME_SLOTS 12u
+#define PN_RUNTIME_SLOTS 32u
 struct pn_runtime_profile {
     uint32_t family;
     uint8_t identity[32];

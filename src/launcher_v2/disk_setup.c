@@ -111,7 +111,7 @@ static int same(const char* a, const char* b) {
     return !*a && !*b;
 }
 struct pn_record {
-    uint32_t os_id, id, slot;
+    uint32_t os_id, id, slot, max_mib;
 };
 #include "boot_disk39.inc"
 
@@ -211,7 +211,7 @@ struct browser {
         struct pn_os_catalog catalog;
         struct instance records[MAX_RECORDS];
     };
-    unsigned count, systems;
+    unsigned count, systems, known;
     enum pn_catalog_issue issue;
 };
 /* Keep Settings available, including About, even with a broken installation.
@@ -325,7 +325,9 @@ static int discover(struct browser* b, int disks) {
                     !r.id || r.slot >= PN_DISK_COUNT)
                     continue;
                 unsigned os = find_os(b, r.os_id);
-                if (os == b->systems)
+                while (os < b->known && b->images[os].info.os_id != r.os_id)
+                    os++;
+                if (os >= b->known)
                     continue;
                 if (b->count >= MAX_RECORDS)
                     return 0;
@@ -339,7 +341,7 @@ static int discover(struct browser* b, int disks) {
                 d->os = os;
                 put(d->name, name);
                 put(d->label, name);
-                put(d->label + length(name), " [");
+                put(d->label + length(name), os < b->systems ? " [" : " [! ");
                 put(d->label + length(d->label), b->images[os].info.label);
                 put(d->label + length(d->label), "]");
             } else {
@@ -401,7 +403,7 @@ static int confirm(struct browser* b, const char* title, const char* body) {
 static int choose_size(struct browser* b, int slot) {
     unsigned n = 0;
     char sizes[PN_DISK_COUNT][8];
-    const char* items[PN_DISK_COUNT];
+    const char* items[PN_DISK_COUNT + 1];
     for (int k = slot + 1; k < (int)PN_DISK_COUNT; k++) {
         put(sizes[n], "00 MiB");
         digits(sizes[n], k);
@@ -410,9 +412,26 @@ static int choose_size(struct browser* b, int slot) {
     }
     if (!n)
         return alert(b, "Resize", "Disk is already 80 MiB.");
-    int rc = b->ui->menu(b->ui, slot < 0 ? "Virtual Disk Size" : "Resize Virtual Disk",
-                         slot < 0 ? "Choose a size" : "Choose a larger size", items, n);
-    return rc > 0 ? slot + 1 + rc : rc;
+    if (slot >= 0) {
+        int rc = b->ui->menu(b->ui, "Resize Virtual Disk", "Choose a larger size", items, n);
+        return rc > 0 ? slot + 1 + rc : rc;
+    }
+    struct pn_disk_progress* ui = b->ui;
+    ui->auto_limit_mib = 0;
+    items[n] = "Auto-grow on boot...";
+    for (;;) {
+        int rc = ui->menu(ui, "Virtual Disk Size", "Choose a size", items, n + 1);
+        if (rc <= (int)n)
+            return rc;
+        rc = ui->menu(ui, "Auto-grow Limit (start at 16 MiB)", "+16 MiB if under 2 MiB free",
+                      items + 1, n - 1);
+        if (rc < 0)
+            return rc;
+        if (rc > 0) {
+            ui->auto_limit_mib = capacity(rc);
+            return 1;
+        }
+    }
 }
 static int choose_os(struct browser* b, const char* title, int except) {
     unsigned n = 0, map[MAX_OS];
@@ -716,8 +735,16 @@ static int last_boot(struct browser* b) {
     return alert(b, "Last Boot Diags", "No boot record in memory.");
 }
 static int properties(struct browser* b, const struct instance* d) {
-    char size[7] = "00 MiB", id[9], path[128], root[128];
+    char size[24] = "00 MiB", id[9], path[128], root[128];
     digits(size, d->disk.slot);
+    if (d->disk.max_mib) {
+        if (capacity(d->disk.slot) >= d->disk.max_mib)
+            put(size + 6, " (auto done)");
+        else {
+            put(size + 6, " (auto to 00)");
+            digits(size + 16, (int)(d->disk.max_mib / 16) - 1);
+        }
+    }
     hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
         return alert(b, "Properties", "Invalid record path.");
@@ -803,6 +830,56 @@ static int pending(struct browser* b, const struct instance* d) {
     pn_free(w);
     return rc != 0;
 }
+static int expansion_full(struct browser* b, unsigned from, unsigned to) {
+    /* Budget the log, two file metadata sectors and additional REL index
+     * pages. A direct jump by several steps also grows the host index. */
+    unsigned extra = disk_bytes(to) - disk_bytes(from);
+    unsigned overhead = (BD_HEAD + 16u + BD_SEC - 1) / BD_SEC + 2;
+    for (unsigned off = 0; off < extra; off += BD_GROUP * BD_SEC)
+        ++overhead;
+    return pnnest_disk_space31(b->host, extra + overhead * BD_SEC);
+}
+/* The old disk can only be offered when still live. Never hand an interrupted
+ * expansion to the resident driver, even if the user wants to boot anyway. */
+static int expand_disk(struct browser* b, unsigned slot) {
+    struct pn_disk_progress* ui = b->ui;
+    if (pn_resize(slot, ui))
+        return 1;
+    char moving[128];
+    if (!bd_sibling(ui->live, moving, "expanding.pnvd.tns") || !absent(moving) || absent(ui->live))
+        return stop(ui, "Reopen launcher to finish expansion.");
+    return 0;
+}
+static int auto_grow(struct browser* b, struct instance* d) {
+    unsigned slot = d->disk.slot;
+    if (capacity(slot) >= d->disk.max_mib)
+        return 1;
+    unsigned free_sectors, limit;
+    struct pn_disk_progress* ui = b->ui;
+    if (!pn_disk_free(ui->live, ui->cx, &free_sectors, &limit) || limit != d->disk.max_mib)
+        return alert(b, "Auto-grow", "Cannot read disk free space.");
+    if (free_sectors >= 2 * 512)
+        return 1;
+    const char* reason;
+    if (expansion_full(b, slot, slot + 1))
+        reason = "Not enough space on the handheld.";
+    else if (pending(b, d))
+        reason = "Nest transfers are pending.";
+    else {
+        int rc = expand_disk(b, slot + 1);
+        if (rc > 0)
+            d->disk.slot++;
+        if (rc)
+            return rc;
+        reason = "Could not expand this disk.";
+    }
+    char question[80];
+    put(question, reason);
+    char* next = question + length(question);
+    put(next, "\nContinue at 00 MiB?");
+    digits(next + 13, slot);
+    return confirm(b, "Auto-grow", question);
+}
 static int busy(struct pn_disk_progress* ui, const char* title, const char* detail) {
     ui->mode = PN_MENU_BUSY;
     int rc = ui->menu(ui, title, detail, 0, 0);
@@ -866,7 +943,13 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
     items[5] = "Reinstall Operating System...";
     items[6] = "Properties";
     items[7] = "Delete...";
-    int action = ui->menu(ui, "Boot Options", d->name, items, 8);
+    int action;
+    if (d->os >= b->systems) {
+        action = ui->menu(ui, "OS Package Missing", d->name, items + 4, 1);
+        if (action > 0)
+            action = 5;
+    } else
+        action = ui->menu(ui, "Boot Options", d->name, items, 8);
     if (action <= 0)
         return action;
     if (action == 1)
@@ -905,8 +988,8 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
             return rc;
         os = rc - 1;
     }
-    if (pnnest_disk_space31(b->host, disk_bytes(slot)))
-        return alert(b, "Storage", "Not enough space for a staged disk.");
+    if (action == 4 && expansion_full(b, d->disk.slot, slot))
+        return alert(b, "Storage", "Not enough space for expansion.");
     if (pending(b, d))
         return alert(b, "Nest", "Complete pending transfers first.");
     if (action == 4) {
@@ -915,7 +998,10 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
         int rc = confirm(b, "Resize Virtual Disk", msg);
         if (rc <= 0)
             return rc;
-        if (!pn_resize(slot, ui))
+        rc = expand_disk(b, slot);
+        if (rc < 0)
+            return rc;
+        if (!rc)
             return alert(b, "Resize", "Expansion failed. Check disk state.");
     } else {
         char msg[112];
@@ -939,7 +1025,11 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
         put(ui->payload, b->images[os].file);
         if (action == 5 && busy(ui, "Preparing OS Update", to) < 0)
             return -1;
-        rc = pn_upgrade(ui, b->images[os].info.os_id);
+        rc = pn_upgrade(ui, b->images[os].info.os_id, b->host);
+        if (rc == -2)
+            return alert(b, "Storage", "Not enough space for update data.");
+        if (rc == -3)
+            return stop(ui, "Reopen launcher to finish update.");
         if (rc < 0)
             return alert(b, "Operating System", "Cannot load target OS. Disk unchanged.");
         if (!rc)
@@ -961,6 +1051,18 @@ static int manager(struct browser* b) {
         b->issue = PN_CATALOG_OS_DIR;
         b->systems = 0;
     }
+    /* Keep supported but absent source versions out of the OS picker.
+     * On small hosts an owner can park the old PNOS on a PC before
+     * transferring its replacement. No second registry or disk scan. */
+    b->known = b->systems;
+    for (unsigned i = 0; i < b->catalog.count && b->known < MAX_OS; ++i) {
+        uint32_t id = b->catalog.ids[i];
+        if (find_os(b, id) != b->systems)
+            continue;
+        struct pn_os_info* info = &b->images[b->known++].info;
+        info->os_id = id;
+        put(info->label, b->catalog.profiles[i].label);
+    }
     if (b->systems)
         (void)pn_mkdir(b->boot, 0700);
     (void)load_note(ui->prefs, &b->note);
@@ -977,7 +1079,7 @@ static int manager(struct browser* b) {
             items[i] = b->records[i].label;
             if (b->records[i].disk.id == selected) {
                 ui->cursor = i;
-                if (first)
+                if (first && b->records[i].os < b->systems)
                     ui->countdown = b->note.delay;
             }
         }
@@ -1006,7 +1108,7 @@ static int manager(struct browser* b) {
             if (!b->systems && b->issue != PN_CATALOG_OK) {
                 const char* hint =
                     b->issue == PN_CATALOG_MISMATCH
-                        ? "Use launcher.tns and guest.pnrt.tns\nfrom the same update."
+                        ? "Check guest.pnrt.tns format and\nstandard or debug edition."
                         : detail;
                 if (rc != PN_MENU_OPTIONS && alert(b, "Boot Manager", hint) < 0)
                     return -1;
@@ -1019,13 +1121,18 @@ static int manager(struct browser* b) {
         if (k > b->count || !resolve(b, b->records + k))
             return -1;
         selected = ui->instance_id;
-        if (rc == PN_MENU_OPTIONS) {
+        if (rc == PN_MENU_OPTIONS || b->records[k].os >= b->systems) {
             rc = record_menu(b, k, &selected);
             if (rc < 0)
                 return -1;
             if (rc != 2)
                 continue;
         }
+        rc = auto_grow(b, b->records + k);
+        if (rc < 0)
+            return -1;
+        if (!rc)
+            continue;
         ui->remember = selected != b->note.last;
         ui->force_menu = 1;
         return b->records[k].disk.slot;

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Factory for the 2048-byte REL layout. Only the file list and its content
  * come from PNOS. All sectors, volume geometry and references are built here.
- * Always stage to a sibling. The source disk is opened read-only.
+ * The launcher stages only changed sectors when replacing system files.
  */
 enum { BD_SEC = 2048, BD_HDR = 11, BD_LIMIT = 16, BD_GROUP = 496, BD_META = 128 };
 enum { BD_DIR, BD_OUTER, BD_EMBED, BD_LOG, BD_FILE };
@@ -17,6 +17,7 @@ struct bd_inode {
 struct bd_job {
     struct pn_disk_progress* ui;
     PN_FILE *input, *output, *source;
+    struct bd_update* edit;
     struct pn_os_info os;
     struct bd_spec file[BD_LIMIT];
     struct bd_inode node[BD_LIMIT];
@@ -41,7 +42,7 @@ static unsigned bd_crc(const uint8_t* p, unsigned n) {
     return pncp_crc32_extend(0, p, n);
 }
 static int bd_slot(const uint8_t* h, int cx) {
-    const uint8_t (*ids)[32] = pn_disk_id;
+    const uint8_t(*ids)[32] = pn_disk_id;
 #ifdef PN_UNIFIED
     if (cx)
         ids = pn_cx_disk_id;
@@ -64,6 +65,8 @@ static int bd_record(const uint8_t* p, struct pn_record* r) {
         return 0;
     r->os_id = bd_u32(q + 8);
     r->id = bd_u32(q + 12);
+    unsigned limit = bd_u32(q + 20);
+    r->max_mib = limit <= capacity(PN_DISK_COUNT - 1) && !(limit % 16) ? limit : 0;
     return r->os_id && r->id;
 }
 static void bd_stamp(uint8_t* p, unsigned os, unsigned id) {
@@ -118,6 +121,8 @@ static int bd_discard(const char* name, int cx, unsigned id, int complete) {
         return missing;
     return temp.id == id && !pn_unlink(name);
 }
+#include "boot_update.inc"
+static int bd_expand_recover(const char* path, int cx, struct pn_record* r);
 static int pn_record_read(const char* path, int cx, struct pn_record* r) {
     int missing;
     if (bd_inspect(path, cx, r, 1, &missing))
@@ -125,6 +130,14 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
     if (!missing)
         return 0;
     char old[128], tmp[128];
+    if (!bd_sibling(path, tmp, "updating.pnvd.tns"))
+        return 0;
+    if (!absent(tmp))
+        return bd_recover_edit(path, tmp, cx, r);
+    if (!bd_sibling(path, tmp, "expanding.pnvd.tns"))
+        return 0;
+    if (!absent(tmp))
+        return bd_expand_recover(path, cx, r);
     if (!bd_sibling(path, old, "rollback.pnvd.tns") || !bd_inspect(old, cx, r, 1, &missing) ||
         !absent(path) || pn_rename(old, path))
         return 0;
@@ -187,6 +200,8 @@ static int bd_manifest(struct bd_job* j) {
 }
 static int bd_emit(void* owner, const uint8_t* data, uint32_t sectors) {
     struct bd_job* j = owner;
+    if (j->edit)
+        return bd_put_archive(j, data, sectors);
     unsigned n = sectors * BD_SEC;
     if (pn_fwrite(data, 1, n, j->output) != n || pn_ferror(j->output))
         return 0;
@@ -336,6 +351,7 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
     bd_set(m + 92, 0x11ef9);
     bd_set(m + 96, j->maps);
 
+    bd_set(m + BD_META + 20, j->ui->auto_limit_mib);
     bd_stamp(m, j->os.os_id, j->instance);
     if (!bd_emit(j, p, 12))
         return 0;
@@ -393,6 +409,10 @@ static int bd_format(struct bd_job* j, int slot) {
     return 1;
 }
 static int bd_copy_to(struct bd_job* j, unsigned end) {
+    if (j->edit) {
+        j->edit->next = end;
+        return end <= j->sectors + BD_HDR;
+    }
     unsigned at = j->progress / BD_SEC;
     if (at == end)
         return 1;
@@ -408,10 +428,8 @@ static int bd_copy_to(struct bd_job* j, unsigned end) {
     }
     return 1;
 }
-/* Replace system resources on the staged volume, using its newest REL
- * snapshot. Preserve all user inode numbers, documents, modified libraries,
- * extension folders and log. A failed operation never publishes this copy.
- * The selector for each map segment may reference either bank. */
+/* Replace only the two system archives. Preserve user inode numbers, logs
+ * and document/library contents. Read each IMAP from the selected bank. */
 struct bd_install {
     struct bd_job* j;
     uint8_t *meta, *maps, *index, *inode, *indirect, *entries;
@@ -420,10 +438,7 @@ struct bd_install {
     unsigned rename_lba, rename_at;
 };
 static int bd_write(struct bd_job* j, unsigned lba, unsigned n, const uint8_t* p) {
-    unsigned bytes = n * BD_SEC;
-    return lba < j->sectors && n <= j->sectors - lba &&
-           !pn_fseek(j->output, (lba + BD_HDR) * BD_SEC, 0) &&
-           pn_fwrite(p, 1, bytes, j->output) == bytes && !pn_ferror(j->output);
+    return lba && lba < j->sectors && n <= j->sectors - lba && bd_log_extent(j, lba + BD_HDR, n, p);
 }
 static int bd_fetch(struct bd_job* j, unsigned lba, uint8_t* p) {
     return lba && lba < j->sectors && bd_read(j, BD_HDR + lba, 1, p);
@@ -441,26 +456,33 @@ static int bd_mark(struct bd_install* u, unsigned lba, int claim) {
     }
     uint8_t* b = u->maps + z * BD_SEC + 8 + (x >> 2);
     unsigned shift = (x & 3) * 2, was = (*b >> shift) & 3;
-    if (was != (claim ? 0u : 2u))
+    if (was != (claim ? 0u : 2u) || !(claim ? u->free : u->used))
         return 0;
     if (claim) {
         *b |= (uint8_t)(2u << shift);
         u->used++;
         u->free--;
     } else {
-        *b &= (uint8_t)~(3u << shift);
+        u->j->edit->released[lba >> 3] |= (uint8_t)(1u << (lba & 7));
+        *b &= (uint8_t) ~(3u << shift);
         u->used--;
         u->free++;
     }
     return 1;
 }
 static unsigned bd_claim(struct bd_install* u) {
-    while (u->next < u->j->sectors) {
-        unsigned n = u->next++;
-        if (bd_mark(u, n, 1))
-            return n;
+    struct bd_update* e = u->j->edit;
+    for (;;) {
+        while (u->next < u->j->sectors) {
+            unsigned n = u->next++;
+            if ((unsigned)bd_was_used(e, n) == e->spill && bd_mark(u, n, 1))
+                return n;
+        }
+        if (e->spill)
+            return 0;
+        e->spill = 1;
+        u->next = 1;
     }
-    return 0;
 }
 static unsigned bd_entry(struct bd_install* u, unsigned id) {
     if (id >= u->capacity || id * 4 >= bd_u32(u->index + 8))
@@ -480,7 +502,10 @@ static int bd_named(const uint8_t* q, const char* name) {
 }
 static int bd_load_maps(struct bd_install* u) {
     struct bd_job* j = u->j;
-    uint8_t* p = j->temp;
+    /* Keep the replacement journal/master until the space check has
+     * succeeded. The 13th scratch sector is no longer in use. */
+    uint8_t* scratch = j->temp + (BD_HDR + 1) * BD_SEC;
+    uint8_t* p = scratch;
     if (!bd_read(j, BD_HDR, 1, p) || bd_u32(p + 96) != j->maps)
         return 0;
     /* The archive extension belongs to the guest edition, not the host.
@@ -513,12 +538,20 @@ static int bd_load_maps(struct bd_install* u) {
     u->next = 1;
     if (u->free > j->sectors || u->used != j->sectors - u->free || u->gen > 0xfffffffb)
         return 0;
+    /* Before placing bytes in unused sectors, reconcile the selected
+     * bitmaps with the free-space counter covered by the META checksum. */
+    unsigned unused = 0;
     for (unsigned k = 0; k < j->maps; k++) {
         unsigned b = (bd_u32(u->meta + 64) >> (k * 2)) & 3;
         uint8_t* map = u->maps + k * BD_SEC;
         if (b > 1 || !bd_fetch(j, u->map_at[b] + k, map) || bd_u32(map) != 0x50414d49u)
             return 0;
+        for (unsigned i = 0; i < 8160 && k * 8160 + i < j->sectors; i++)
+            if (!(map[8 + (i >> 2)] & (3u << (2 * (i & 3)))))
+                unused++;
     }
+    if (unused != u->free)
+        return 0;
     if (!bd_fetch(j, u->index_at, u->index) || bd_u32(u->index) != 0x444f4e49u ||
         bd_u32(u->index + 4) != 1 || bd_u32(u->index + 12))
         return 0;
@@ -574,7 +607,7 @@ static int bd_load_maps(struct bd_install* u) {
                 if (!bd_named(q, prior))
                     continue;
                 u->rename_lba = root;
-                u->rename_at = (unsigned)(q - j->temp);
+                u->rename_at = (unsigned)(q - scratch);
             } else if ((q[1] | (unsigned)q[2] << 8) != spec->key || !bd_named(q, spec->name))
                 continue;
             if (u->ids[i])
@@ -610,10 +643,8 @@ static int bd_free_resource(struct bd_install* u, unsigned i) {
     }
     return 1;
 }
-/* Claim in ascending sector order. Copy only the gaps from the live
- * disk and fill each new extent directly from PNOS. The host never
- * needs sparse files, a second copy of either archive, or a seek past
- * EOF. All edits occur on the sibling until both streams have closed. */
+/* Claim free sectors in ascending order, then spill into released sectors
+ * via the redo stream. Never copy the gaps between file extents. */
 static int bd_install_resource(struct bd_install* u, unsigned i) {
     struct bd_job* j = u->j;
     const struct bd_spec* spec = j->file + i;
@@ -676,15 +707,22 @@ static int bd_rebuild(struct bd_install* u) {
     struct bd_job* j = u->j;
     if (!bd_load_maps(u))
         return 0;
+    /* Worst case: every excess payload page is its own record. Account for
+     * two map banks, both journal slots, the index and an edition rename. */
+    unsigned need = j->edit->total;
+    unsigned pages = BD_HDR + 2 * (j->maps + 1) + 4 + u->capacity / (BD_SEC / 4);
+    if (need > u->free)
+        pages += need - u->free;
     for (unsigned i = 0; i < 2; i++)
         if (!bd_free_resource(u, i))
             return 0;
-    if (u->free < j->node[0].blocks + j->node[0].groups + j->node[1].blocks + j->node[1].groups)
+    if (u->free < need || !bd_redo_start(j, pages) ||
+        !bd_log_extent(j, 1, BD_HDR, j->temp + BD_SEC))
         return 0;
     for (unsigned i = 0; i < 2; i++)
         if (!bd_install_resource(u, i))
             return 0;
-    if (!bd_copy_to(j, BD_HDR + j->sectors))
+    if (j->edit->total != j->edit->done)
         return 0;
     if (u->rename_lba) {
         if (!bd_fetch(j, u->rename_lba, j->temp))
@@ -788,108 +826,114 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
             bd_set(q + 64, bd_crc(q, BD_SEC));
         }
     }
-    if (!bd_emit(j, p, 12))
-        return 0;
-    return upgrade ? bd_upgrade_maps(j) : bd_copy_to(j, BD_HDR + j->sectors);
+    if (upgrade)
+        return bd_upgrade_maps(j) && bd_redo_end(j);
+    return bd_emit(j, p, 12) && bd_copy_to(j, BD_HDR + j->sectors);
 }
-enum bd_op { BD_NEW, BD_COPY, BD_GROW, BD_UPDATE };
+enum bd_op { BD_NEW, BD_COPY, BD_UPDATE };
 static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum bd_op op,
-                  unsigned target) {
-    int swap = op == BD_GROW || op == BD_UPDATE;
+                  unsigned target, const struct pnnest_handoff* host) {
+    int update = op == BD_UPDATE;
     struct pn_record r = {0};
     if (op != BD_NEW) {
         if (!pn_record_read(ui->live, ui->cx, &r))
             return 0;
-        if (op == BD_GROW) {
-            if (slot <= (int)r.slot)
-                return 0;
-        } else
-            slot = (int)r.slot;
+        slot = (int)r.slot;
     }
     char tmp[128], old[128];
-    if (slot < 0 || slot >= (int)PN_DISK_COUNT || (!swap && (!ui->instance_id || !absent(dst))) ||
-        !bd_sibling(dst, tmp, "partial.pnvd.tns") || !bd_sibling(dst, old, "rollback.pnvd.tns"))
+    if (slot < 0 || slot >= (int)PN_DISK_COUNT || !bd_sibling(dst, tmp, "partial.pnvd.tns") ||
+        !bd_sibling(dst, old, "rollback.pnvd.tns"))
         return 0;
-    if (swap ? (!bd_discard(tmp, ui->cx, r.id, 0) || !bd_discard(old, ui->cx, r.id, 1))
-             : (!absent(tmp) || !absent(old)))
+    if (update) {
+        if (!bd_discard(tmp, ui->cx, r.id, 0) || !bd_discard(old, ui->cx, r.id, 1) ||
+            !bd_sibling(dst, tmp, "update.pnvd.tns") ||
+            !bd_sibling(dst, old, "updating.pnvd.tns") || !absent(old))
+            return 0;
+    } else if (!ui->instance_id || !absent(dst) || !absent(tmp) || !absent(old))
         return 0;
-    struct bd_job* j = pn_malloc(sizeof(*j));
+    unsigned bytes = sizeof(struct bd_job) + (update ? sizeof(struct bd_update) : 0);
+    struct bd_job* j = pn_malloc(bytes);
     if (!j)
         return 0;
-    memset(j, 0, sizeof(*j));
+    memset(j, 0, bytes);
     j->ui = ui;
     j->instance = ui->instance_id;
     j->maps = (unsigned)slot + 2;
     j->index = 3 + 2 * j->maps;
     j->sectors = capacity(slot) * 512;
+    if (update) {
+        j->edit = (struct bd_update*)(j + 1);
+        j->edit->host = host;
+        j->edit->record = &r;
+        j->edit->file = tmp;
 #ifdef PN_UNIFIED
-    /* Validate a new OS before opening the staged disk. The check
-     * reuses the same 64 KiB buffer as formatting and archive I/O. */
-    if (op == BD_UPDATE && r.os_id != target && pn_check_boot(ui, ui->payload, j->temp)) {
-        pn_free(j);
-        return -1;
-    }
+        if (r.os_id != target && pn_check_boot(ui, ui->payload, j->temp)) {
+            pn_free(j);
+            return -1;
+        }
 #endif
-    int ok = (op != BD_NEW && op != BD_UPDATE) || bd_manifest(j);
-    if (op == BD_UPDATE && j->os.os_id != target)
+    }
+    int ok = op == BD_COPY || bd_manifest(j);
+    if (update && j->os.os_id != target)
         ok = 0;
     if (ok && op != BD_NEW) {
-        j->input = pn_fopen(ui->live, "rb");
+        j->input = pn_fopen(ui->live, update ? "r+b" : "rb");
         ok = j->input != 0;
     }
     if (ok) {
         ui->buffer = j->temp;
         ui->size = sizeof(j->temp);
-        ui->growing = op == BD_GROW ? 1 : op == BD_COPY ? 2 : op == BD_UPDATE ? 3 : 0;
+        ui->growing = op == BD_COPY ? 2 : update ? 3 : 0;
         ui->mib = capacity(slot);
+        if (update) {
+            j->edit->total =
+                j->node[0].blocks + j->node[0].groups + j->node[1].blocks + j->node[1].groups;
+            ui->mib = (j->edit->total + 511u) >> 9;
+        }
         ui->draw(ui, 0, 0);
-        j->output = pn_fopen(tmp, "wb");
-        ok = j->output != 0;
-        if (ok && op == BD_NEW)
-            ok = bd_format(j, slot);
-        else if (ok && op == BD_GROW) {
-            struct pn_copy_io io = {bd_read, bd_emit, j};
-            ok = pn_grow(&io, j->temp, FAMILY(ui, disk_id)[r.slot], FAMILY(ui, disk_id)[slot]);
-        } else if (ok)
-            ok = bd_duplicate(j, &r, op == BD_UPDATE);
+        if (!update) {
+            j->output = pn_fopen(tmp, "wb");
+            ok = j->output != 0;
+        }
+        if (ok)
+            ok = op == BD_NEW ? bd_format(j, slot) : bd_duplicate(j, &r, update);
         if (j->output && pn_fclose(j->output))
             ok = 0;
-        ui->draw(ui, 3, 0);
-        ui->buffer = 0;
-        ui->size = 0;
     }
     if (j->source && pn_fclose(j->source))
         ok = 0;
     if (j->input && pn_fclose(j->input))
         ok = 0;
-    if (j->progress != disk_bytes(slot))
+    if (!update && j->progress != disk_bytes(slot))
         ok = 0;
-    int opened = j->output != 0;
-    pn_free(j);
-    if (ok && swap && pn_rename(dst, old))
-        ok = 0;
-    if (ok) {
-        if (absent(dst) && !pn_rename(tmp, dst)) {
-            if (swap)
-                pn_unlink(old);
-            return 1;
-        }
-        if (swap)
-            pn_rename(old, dst);
-    }
-    if (opened)
+    int result = 0;
+    if (ok && update)
+        result = bd_publish_edit(dst, tmp, old, &r, 1, j->temp);
+    else if (ok && absent(dst) && !pn_rename(tmp, dst))
+        result = 1;
+    if (!result && j->output)
         pn_unlink(tmp);
-    return 0;
+    if (ui->buffer == j->temp) {
+        if (result == 1 && update)
+            ui->draw(ui, 1, (ui->mib << 20) + BD_HDR * BD_SEC);
+        ui->draw(ui, 3, 0);
+        ui->buffer = 0;
+        ui->size = 0;
+        ui->mib = capacity(slot);
+    }
+    if (update && j->edit->no_space)
+        result = -2;
+    pn_free(j);
+    return result;
 }
 static int pn_create(const char* dst, int slot, struct pn_disk_progress* ui) {
-    return bd_run(dst, slot, ui, BD_NEW, 0);
+    return bd_run(dst, slot, ui, BD_NEW, 0, 0);
 }
 static int pn_clone(const char* dst, struct pn_disk_progress* ui) {
-    return bd_run(dst, 0, ui, BD_COPY, 0);
+    return bd_run(dst, 0, ui, BD_COPY, 0, 0);
 }
-static int pn_resize(int slot, struct pn_disk_progress* ui) {
-    return bd_run(ui->live, slot, ui, BD_GROW, 0);
-}
-static int pn_upgrade(struct pn_disk_progress* ui, unsigned target) {
-    return bd_run(ui->live, 0, ui, BD_UPDATE, target);
+#include "disk_expand.inc"
+static int pn_upgrade(struct pn_disk_progress* ui, unsigned target,
+                      const struct pnnest_handoff* host) {
+    return bd_run(ui->live, 0, ui, BD_UPDATE, target, host);
 }

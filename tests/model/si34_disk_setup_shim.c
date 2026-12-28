@@ -57,24 +57,37 @@ int pn_unlink(const char* p) {
 int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
     if (!r || !bytes)
         abort();
-    return !strcmp(fault, "full") ? PNNEST_NO_SPACE : 0;
+    const char* cap = getenv("PN_STOCK_BYTES");
+    return !strcmp(fault, "full") || (cap && bytes > strtoul(cap, NULL, 10)) ? PNNEST_NO_SPACE : 0;
 }
-/* Count the actual staged writes and stop the host process at either
- * atomic rename. Neither test hook is part of the handheld build. */
+/* Exercise the actual transaction with process cuts at file boundaries. */
 static uint32_t bytes_written;
 uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
     uint32_t n = host_write(p, a, b, f);
     bytes_written += n * a;
+    const char* cut = getenv("PN_CUT");
+    if (cut && !strcmp(cut, "mid-update") && strstr(active, "/updating.pnvd.tns")) {
+        fflush(f);
+        _Exit(96);
+    }
     return n;
 }
 int pn_rename(const char* src, const char* dst) {
-    int rc = host_rename(src, dst);
     const char* cut = getenv("PN_CUT");
+    if (cut && !strcmp(cut, "before-commit") && strstr(dst, "/updating.pnvd.tns"))
+        _Exit(95);
+    int rc = host_rename(src, dst);
     if (!rc && cut) {
         if (!strcmp(cut, "rollback") && strstr(dst, "/rollback.pnvd.tns"))
             _Exit(91);
         if (!strcmp(cut, "publish") && strstr(src, "/partial.pnvd.tns"))
             _Exit(92);
+        if (!strcmp(cut, "ready") && strstr(dst, "/updating.pnvd.tns"))
+            _Exit(93);
+        if (!strcmp(cut, "updated") && strstr(src, "/updating.pnvd.tns"))
+            _Exit(94);
+        if (!strcmp(cut, "expanding") && strstr(dst, "/expanding.pnvd.tns"))
+            _Exit(97);
     }
     return rc;
 }

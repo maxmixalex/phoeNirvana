@@ -31,6 +31,7 @@ def check(
     fragmented: bool = False,
     create: bool = False,
     nand_read_id: int | None = None,
+    resume: bool = False,
 ) -> None:
     if create:
         if missing or mib not in (None, 16):
@@ -81,6 +82,27 @@ def check(
     ]
     if nand_read_id is not None:
         cmd.extend(["--nand-read-id", hex(nand_read_id)])
+    if resume:
+        # Do not depend on auto-boot. A missing OS or record drops the
+        # same key into the creation wizard and cannot reach the guest.
+        cmd.extend(
+            [
+                "--frame-dir",
+                out,
+                "--frame-at-us",
+                "980000",
+                "--key-at-us",
+                "1150000",
+                "0",
+                "1",
+                "1",
+                "--key-at-us",
+                "1240000",
+                "0",
+                "1",
+                "0",
+            ]
+        )
     if missing:
         cmd.extend(["--key-at-us", "580000", "6", "7", "1", "--key-at-us", "660000", "6", "7", "0"])
     if create:

@@ -7,7 +7,15 @@ from zlib import crc32
 import unicorn as uc
 from cx_guest.boot import BASE
 from cx_guest.splash import lookup
-from guest_about import IDENTITY, MODEL_CALL, PANEL_POINTER, PNUI, PRODUCT_CALL, UI
+from guest_about import (
+    IDENTITY,
+    MODEL_CALL,
+    PANEL_POINTER,
+    PNUI,
+    PRODUCT_CALL,
+    UI,
+    saving_notice_offset,
+)
 from unicorn import arm_const as arm
 
 
@@ -36,6 +44,7 @@ def _record(product: int, signature: int) -> bytes:
 
 def check_identity(image: bytes, cx: bool, out: Path) -> None:
     """Use real UI formatting and the paired PNPI validator. Stub native widgets."""
+    saving_notice_offset(image, 119)
     syms = lookup(out / ("about-noncas.elf" if cx else "about-cas.elf"))
     u = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
     u.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
@@ -56,7 +65,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         return int.from_bytes(u.mem_read(address, 4), "little")
 
     def text(address: int) -> str:
-        return bytes(u.mem_read(address, 640)).decode("utf-16-le", "replace").split("\0")[0]
+        return bytes(u.mem_read(address, 656)).decode("utf-16-le", "replace").split("\0")[0]
 
     # Exercise the callback selected by the actual registration literal.
     # Only the original serial producer is simulated here.
@@ -130,9 +139,10 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         assert u.reg_read(arm.UC_ARM_REG_PC) == stop and u.reg_read(arm.UC_ARM_REG_SP) == 0x1800F000
         return int(u.reg_read(arm.UC_ARM_REG_R0))
 
-    # Poison the old profile labels. A valid menu must not consult any of them.
+    # Poison stale host labels. Offset 20 now carries the selected PNOS edition.
     page = PNUI[cx]
-    for field in (16, 18, 20, 22):
+    edition = "Non-CAS" if cx else "CAS"  # 6.4 reference images in check_guest_parity
+    for field in (16, 18, 22):
         u.mem_write(page + int.from_bytes(u.mem_read(page + field, 2), "little"), b"!\0\0\0")
     put(get(page + 8), 4)
     put(get(page + 12), 80 << 9)
@@ -178,10 +188,10 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         call(get(PANEL_POINTER[cx]))
         values = ("TI-Nspire™ " + name, release, "64 MiB" if cx else "32 MiB", "80 MiB", "已启用")
         assert all(v in panels[-1] for v in values) and "!" not in panels[-1]
-        assert "6.4.0.74" in panels[-1]
+        assert panels[-1].splitlines()[2].endswith("6.4.0.74 " + edition)
         version = 0x072B0384
         call(get(PANEL_POINTER[cx]))
-        assert "7.4.3.900" in panels[-1]
+        assert panels[-1].splitlines()[2].endswith("7.4.3.900 " + edition)
         version = 0x0628004A
     if cx:
         put(IDENTITY[cx] - 4, revision)

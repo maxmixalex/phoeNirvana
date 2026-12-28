@@ -111,8 +111,10 @@ def derive(
     # needed when assembling an actual 64 MiB guest.
     from cx_guest.diagnostics import bind_stage_tags
     from cx_guest.display import DISPLAY, LIMIT, link_display
+    from guest_about import about_imports
 
     operations = json.loads((maps / "cx.json").read_text())
+    about_imports(work, True, operations["pointers"], operations["jumps"])
     if welcome is not None:
         if len(welcome) != 0x5000:
             raise ValueError("unexpected Welcome size")
