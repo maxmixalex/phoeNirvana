@@ -10,7 +10,7 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
         bytes < 128u || (uintptr_t)out != PNCP_OUTPUT_BASE)
         return PNCP_ARGUMENT;
     Byte hash[32];
-    /* The launcher authenticated this individual binding before detach.
+    /* The launcher checked the selected descriptor CRC before detach.
      * Check its fixed format and the moved header before consuming lengths. */
     uint32_t saved=rd32(header+104), zero=0;
     uint32_t crc=pncp_crc32_extend(0,header,104);

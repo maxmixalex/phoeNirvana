@@ -1,10 +1,10 @@
-# phoeNirvana W57 on CM and CX
+# phoeNirvana W58 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Keep `boot/` and back up your documents on the original OS. From W54 through W56.1, replace `launcher.tns` and `runtime/guest.pnrt.tns` together. Later guest additions in the same series need only the guest runtime and new PNOS. Keep standard and debug files separate. From earlier versions, copy the launcher and both runtime files from the full package.
+Keep `boot/` and back up your documents on the original OS. From W54 through W57, replace `launcher.tns` and `runtime/guest.pnrt.tns` together. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -14,7 +14,7 @@ Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.
 
 1. Charge the handheld. Budget about 12 MiB for the program and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
-3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Select a fixed size or **Auto-grow on boot...** and a maximum. Creation starts immediately.
+3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
 
 Press the upper or lower edge of the touchpad to move. Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
@@ -35,8 +35,7 @@ Replace `main` with your record name. **Nest moves files.** Keep copies of impor
 
 Select a record and press **[Menu]**. Each record owns a folder. Its disk is `phoe/boot/main/disk.pnvd.tns`. To back up, return to the original OS and copy all of `phoe/`. Keep W38 separate. This version cannot import old disks.
 
-- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Only cloning requires another full disk. Expansion needs the added capacity and some working space.
-- **Auto-grow on boot...** starts at 16 MiB. With less than 2 MiB free inside the disk, booting this record adds 16 MiB until it reaches the maximum. Expand manually before a large transfer. The guest cannot expand a mounted volume.
+- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Only cloning requires another full disk. Expansion needs the added capacity and some working space. W57 auto-grow disks keep their current size. Growth is manual.
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 

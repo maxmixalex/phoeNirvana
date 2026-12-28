@@ -14,7 +14,6 @@ from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
-from runtime_sign import Signer
 from vbf_regions import install_regions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +21,7 @@ OS = struct.Struct("<8s8I32s52xI")
 ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
 HOST_TAG = b"PNHOST02"
-GUEST_TAG = b"PNGUES04"
+GUEST_TAG = b"PNGUES05"
 # Physical offsets of the common prefix and compressed suffix, and the
 # compressed suffix length. Profiles and PNCZ headers retain their positions.
 SPANS = struct.Struct("<III")
@@ -78,7 +77,8 @@ def bundle(
     tag: bytes,
     rows: list[tuple[int, bytes, int]],
     profiles: list[bytes] | None = None,
-    signer: Signer | None = None,
+    *,
+    debug_allow_cas: bool = False,
 ) -> bytes:
     """Index residents by memory family, and guest overlays by (OS, family)."""
     size = INDEX_BYTES if tag == HOST_TAG else GUEST_BYTES
@@ -121,16 +121,10 @@ def bundle(
             start = BLOCK.size if packed else 0
             spans = SPANS.pack(intern(prefix), intern(suffix[start : start + packed]), packed)
             body = body[:128] + spans + suffix[:start] + suffix[start + packed :]
-            # Unsigned fixtures only work with the native test shim. The real
-            # launcher always requires its series key and a verified header.
-            message = (
-                tag
-                + (signer.marker if signer else bytes(8))
-                + struct.pack("<I", key)
-                + profile
-                + body[:128]
-            )
-            data.extend(signer.sign(message) if signer else bytes(64))
+            # Bind the small descriptor to the chosen stream. The packed data
+            # already has its own checksum, so do not scan that stream twice.
+            checksum = crc32(struct.pack("<I", key) + profile + body[: 128 + SPANS.size])
+            data.extend(struct.pack("<I", checksum))
             data.extend(profile)
         if not key or family not in (1, 2) or (key, family) in seen:
             raise ValueError("invalid or duplicate runtime binding")
@@ -140,7 +134,19 @@ def bundle(
             raise ValueError("runtime outside launcher bounds")
         index.extend(ENTRY.pack(key, offset, logical, split_at))
         data.extend(body)
-    return bytes(index.ljust(size - 8, b"\0") + (signer.marker if signer else bytes(8)) + data)
+    if tag == HOST_TAG:
+        return bytes(index.ljust(size, b"\0") + data)
+    index = index.ljust(size - 8, b"\0") + struct.pack("<I", int(debug_allow_cas))
+    return bytes(index + struct.pack("<I", crc32(index)) + data)
+
+
+def catalog_mode(data: bytes) -> int:
+    if len(data) < GUEST_BYTES or data[:8] != GUEST_TAG:
+        raise ValueError("guest catalog format mismatch")
+    mode, checksum = struct.unpack_from("<II", data, GUEST_BYTES - 8)
+    if mode not in (0, 1) or crc32(data[: GUEST_BYTES - 4]) != checksum:
+        raise ValueError("invalid guest directory")
+    return int(mode)
 
 
 def resolve_runtime(
@@ -154,13 +160,14 @@ def resolve_runtime(
             raise ValueError("invalid runtime directory")
         return list(ENTRY.iter_unpack(data[8 : size - 8]))
 
+    catalog_mode(guest)
     residents = slots(host, HOST_TAG)
     pairs = []
     for product, pos, length, split_at in slots(guest, GUEST_TAG):
         if not (
             product == key
             and key
-            and GUEST_BYTES + 64 + PROFILE.size <= pos < 16 << 20
+            and GUEST_BYTES + 4 + PROFILE.size <= pos < 16 << 20
             and 128 < length < 8 << 20
             and pos + 128 + SPANS.size <= len(guest)
             and 0 < split_at < length - 128
@@ -171,6 +178,12 @@ def resolve_runtime(
             continue
         if build != identity or not label[0] or label[-1]:
             continue
+        (expected,) = struct.unpack_from("<I", guest, pos - PROFILE.size - 4)
+        if (
+            crc32(struct.pack("<I", key) + guest[pos - PROFILE.size : pos + 128 + SPANS.size])
+            != expected
+        ):
+            raise ValueError("damaged guest descriptor")
         candidates = [entry for entry in residents if entry[0] == model]
         if len(candidates) != 1:
             continue
@@ -259,7 +272,7 @@ def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
     return bytes(body)
 
 
-def publish(out: Path, bindings: list[Binding], signer: Signer | None = None) -> None:
+def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False) -> None:
     """Write independent host and guest catalogs and the desktop resource editor."""
     residents: dict[int, bytes] = {}
     catalog: dict[int, list[str]] = {}
@@ -286,9 +299,7 @@ def publish(out: Path, bindings: list[Binding], signer: Signer | None = None) ->
         profiles.append(PROFILE.pack(family, identity, label))
         guests.append((key, header + prefix + suffix, len(prefix)))
     host_bytes = bundle(HOST_TAG, [(k, v, 0) for k, v in sorted(residents.items())])
-    guest_bytes = bundle(GUEST_TAG, guests, profiles, signer)
-    if signer:
-        signer.save(out)
+    guest_bytes = bundle(GUEST_TAG, guests, profiles, debug_allow_cas=debug_allow_cas)
     template = (ROOT / "tools/pnos/pnos.html").read_text(encoding="utf-8")
     (out / "phoeNirvana.html").write_text(
         template.replace("/* release catalog */{}", json.dumps(catalog)),
@@ -309,7 +320,7 @@ def prepare(
 ) -> None:
     from boot_layers import SharedLayers, recover
     from cm_guest import derive as link_cm
-    from guest_about import bind_guest_ui
+    from guest_about import bind_edition
     from guest_link import derive as link_cx
     from guest_link import load_symbols
     from guest_parity import install_shared
@@ -379,7 +390,7 @@ def prepare(
         name = "6.4.0.74" + ("" if cx else "-cas")
         symbols = load_symbols(inputs / "relocations", name, key, identity)
         link_return(target, out, name, symbols, bool(cx))
-        bind_guest_ui(target, bool(cx), key)
+        bind_edition(target, bool(cx), key)
         header, tail = runtime(main, bytes(target), bool(cx), shared=common)
         prefix, host, suffix = split(tail)
         section = install_manifest(
@@ -437,7 +448,7 @@ def prepare(
             extra = data[128 + n : 128 + n + inverse] if family == 1 else b""
             linked = bytearray(image)
             link_return(linked, out, stem, symbols, family == 1)
-            bind_guest_ui(linked, family == 1, key)
+            bind_edition(linked, family == 1, key)
             header, tail = runtime(body, bytes(linked), family == 1, inverse=extra, shared=common)
             prefix, host, suffix = split(tail)
             bindings.append(Binding(family, version, path, header, prefix, host, suffix))
@@ -445,7 +456,7 @@ def prepare(
                 f"{stem} family {family} staging {128 + len(body) + len(extra) + len(tail)}",
                 flush=True,
             )
-    publish(out, bindings, Signer(inputs, debug_allow_cas))
+    publish(out, bindings, debug_allow_cas=debug_allow_cas)
 
 
 def link(inputs: Path, out: Path, *, debug_allow_cas: bool = False) -> None:
@@ -483,10 +494,14 @@ if __name__ == "__main__":
     )
     if args.guests_for:
         base = args.guests_for
-        for name in ("cm/runtime_key.h", "files/runtime/host.pnrt.tns"):
-            if (args.output / name).read_bytes() != (base / name).read_bytes():
-                raise ValueError(f"Requires full release, changed {name}")
-        (args.output / "files/runtime/host.pnrt.tns").unlink()
+        prior = base / "files/runtime/guest.pnrt.tns"
+        with prior.open("rb") as stream:
+            if catalog_mode(stream.read(GUEST_BYTES)) != int(args.debug_allow_cas):
+                raise ValueError("standard and debug catalogs cannot be mixed")
+        host = Path("files/runtime/host.pnrt.tns")
+        if (args.output / host).read_bytes() != (base / host).read_bytes():
+            raise ValueError("host runtime changed, rebuild the installation")
+        (args.output / host).unlink()
         for path in (args.output / "files/os").glob("*.pnos.tns"):
             old = base / "files/os" / path.name
             if old.exists() and path.read_bytes() == old.read_bytes():

@@ -14,7 +14,6 @@ from guest_about import (
     PNUI,
     PRODUCT_CALL,
     UI,
-    saving_notice_offset,
 )
 from unicorn import arm_const as arm
 
@@ -44,7 +43,6 @@ def _record(product: int, signature: int) -> bytes:
 
 def check_identity(image: bytes, cx: bool, out: Path) -> None:
     """Use real UI formatting and the paired PNPI validator. Stub native widgets."""
-    saving_notice_offset(image, 119)
     syms = lookup(out / ("about-noncas.elf" if cx else "about-cas.elf"))
     u = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
     u.ctl_set_cpu_model(arm.UC_CPU_ARM_926)

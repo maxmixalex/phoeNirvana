@@ -1,16 +1,18 @@
-# phoeNirvana W57 · 使用说明
+# phoeNirvana W58 · 使用说明
 
 ## 从旧版更新
 
-回原厂，先备份文档。W54 到 W56.1 只需把更新包中的两个文件覆盖到原来的位置，保留整个 `boot/`、`os/` 和 `runtime/host.pnrt.tns`。
+回原厂，先备份文档。W54 到 W57（含 W56.1）只需把更新包中的两个文件覆盖到原来的位置，保留整个 `boot/`、`os/` 和 `runtime/host.pnrt.tns`。
 
 - `launcher.tns`
 - `runtime/guest.pnrt.tns`
 
-这次更换了客体目录格式。以后同一系列只增加客体时，更新 `guest.pnrt.tns`，把新增的 PNOS 放进 `os/` 即可。标准和调试文件不能混用。升级后若只看到创建选项，检查原目录、文件和版本，不要删盘。
+这两份文件需要一起更新一次。此后在宿主接口和文件格式不变的情况下，只增加客体时，更新 `guest.pnrt.tns`，把新增的 PNOS 放进 `os/` 即可。标准和调试文件不能混用。升级后若只看到创建选项，检查原目录、文件和版本，不要删盘。
 
 更早版本请使用完整包，复制启动器和两个运行文件。用 W39 至 W53 的 6.4 CAS 文件时，另换上 `os/6.4.0.74-cas.pnos.tns`。6.4 非 CAS 文件可沿用。无需重建虚拟盘。
 在一代 CX 非 CAS 上试 CAS，选调试更新包。按 [Scratchpad] 打开 **About phoeNirvana**，显示 **Debug SHA** 即为调试版。再到 **Operating Systems** 查看列表。
+
+启动器只检查文件格式、兼容性和传输错误。请自行选择 OS 和运行文件的来源。
 
 ## 选系统
 
@@ -25,7 +27,7 @@
 
 1. 确认原厂 Ndless 可用，电量充足。一个系统加程序约需 12 MiB，另留磁盘容量和原厂工作空间。
 2. 在电脑解压。只选需要的系统放进 `phoe/os/`。把 `phoe/` 传到原厂“我的文档”，保留目录结构。断开 USB，打开 `launcher.tns`。
-3. 在 **Boot Manager** 按 [Enter] 选 **Create New Boot Record...**，输入名称（如 `main`），按 [Enter]。依次选系统、容量（16 / 32 / 48 / 64 / 80 MiB）。选定后开始建盘。也可选 **Auto-grow on boot...**，再选上限。
+3. 在 **Boot Manager** 按 [Enter] 选 **Create New Boot Record...**，输入名称（如 `main`），按 [Enter]。依次选系统、容量（16 / 32 / 48 / 64 / 80 MiB）。选定后开始建盘。
 4. 建好后回到列表，按 [Enter] 启动选中的新记录，按提示选择语言和字号。想返回原厂，在客体主页按 **[5] → [9]**，确认返回。[5] → [8] 是恢复默认设置。
 
 按下触摸板上、下缘移动选项。[Tab] 下一项，[Shift]+[Tab] 上一项，[Enter] 确认，[Esc] 返回，[On] 退出启动器。客体主页按 [5] → [A] 可查当前客体版本和 CAS 版别。下次打开会选中上次启动的记录，默认 5 秒后启动。按键可打断倒计时，[Scratchpad] → **Auto Boot Delay...** 可修改或关闭倒计时。
@@ -47,8 +49,7 @@
 在列表选中记录，按 **[Menu]**。每条记录独占一个目录，虚拟盘是 `phoe/boot/main/disk.pnvd.tns`。备份时先返回原厂，复制整个 `phoe/`。本版不导入 W38 旧盘，请把旧版单独保留。
 
 - **Clone...** 复制磁盘和 Ndless，新的 Nest 目录为空。克隆要留出整盘空间。
-- **Resize Virtual Disk...** 只能扩容，只需新增容量和少量工作空间。
-- **Auto-grow on boot...** 从 16 MiB 开始。盘内剩余少于 2 MiB 时，下次启动这条记录会增加 16 MiB，直到达到上限。运行中不会扩容。遇到大文件，传输前请先手动扩容。原有定长盘保持不变。
+- **Resize Virtual Disk...** 只能扩容，需留出新增容量和少量工作空间。盘不会自行变大。W57 设过自动扩容的盘保留当前大小。
 - **Reinstall Operating System...** 用同版本系统包重装资源。**Upgrade Operating System...** 可选其他兼容版本，包括降级。
 - **Delete...** 先确认记录名，再确认要永久删除的目录。两次都选 [Yes] 会连同磁盘、文档、Ndless 和 Nest 中的文件一起删除。按 [Esc] 或 [N] 可在确认时取消。出现 **Deleting Boot Record** 后请等它回到列表。
 

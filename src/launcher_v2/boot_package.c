@@ -22,42 +22,23 @@ struct part {
 struct index {
     char magic[8];
     struct part parts[PN_RUNTIME_SLOTS];
-    uint32_t pad[2];
+    uint32_t mode, crc;
 };
 enum { HOST_SLOTS = 12, HOST_BYTES = 16 + HOST_SLOTS * sizeof(struct part) };
 _Static_assert(sizeof(struct index) == 528, "Runtime directory");
-#define GUEST_TAG "PNGUES04"
+#define GUEST_TAG "PNGUES05"
 _Static_assert(sizeof(struct pn_runtime_profile) == 64, "Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
     struct os os;
     char guest[128], host[128];
     struct part g, h;
+    uint32_t checksum;
 };
-#ifdef PN_PAIRED_DECODE
-#include "runtime_key.h"
-#include "../../vendor/monocypher/monocypher-ed25519.h"
-/* Only the chosen binding needs a signature check. Locations of shared
- * spans may change without invalidating previously signed bindings. */
-static int authentic(void* file, const struct plan* source, const uint8_t* header) {
-    struct {
-        uint8_t tag[8], marker[8];
-        uint32_t id;
-        struct pn_runtime_profile profile;
-        uint8_t header[128];
-    } message;
-    _Static_assert(sizeof(message) == 212, "PNRT binding");
-    uint8_t signature[64];
-    if (pn_fseek(file, source->g.off - 128, 0) || pn_fread(signature, 1, 64, file) != 64)
-        return 0;
-    memcpy(message.tag, GUEST_TAG, 8);
-    memcpy(message.marker, pn_runtime_marker, 8);
-    message.id = source->g.id;
-    message.profile = source->profile;
-    memcpy(message.header, header, 128);
-    return crypto_ed25519_check(signature, pn_runtime_key, (const uint8_t*)&message,
-                                sizeof(message)) == 0;
-}
+#if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
+#define CATALOG_MODE 1u
+#else
+#define CATALOG_MODE 0u
 #endif
 static int same8(const char* a, const char* b) {
     for (unsigned i = 0; i < 8; i++)
@@ -140,29 +121,30 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     if (!f)
         return 0;
     int ok = pn_fread(&index, 1, sizeof(index), f) == sizeof(index);
-    if (ok && (!same8(index.magic, GUEST_TAG)
-#ifdef PN_PAIRED_DECODE
-               || !same8((const char*)index.pad, (const char*)pn_runtime_marker)
-#endif
-                   )) {
+    if (ok && (!same8(index.magic, GUEST_TAG) || index.mode != CATALOG_MODE)) {
         if (catalog)
             catalog->issue = PN_CATALOG_MISMATCH;
         ok = 0;
     }
+    if (ok && index.crc != pncp_crc32_extend(0, &index, sizeof(index) - 4))
+        ok = 0;
     unsigned count = 0;
     int unreadable = 0;
     for (unsigned i = 0; ok && i < PN_RUNTIME_SLOTS; i++) {
         const struct part* g = &index.parts[i];
+        struct {
+            uint32_t checksum;
+            struct pn_runtime_profile profile;
+        } row;
         if (!valid(g) || (!catalog && g->id != p->os.id) || g->n <= 128 || !g->prefix ||
-            g->prefix >= g->n - 128 || g->off < sizeof(index) + 128)
+            g->prefix >= g->n - 128 || g->off < sizeof(index) + sizeof(row))
             continue;
-        struct pn_runtime_profile row;
         if (pn_fseek(f, g->off - sizeof(row), 0) ||
             pn_fread(&row, 1, sizeof(row), f) != sizeof(row)) {
             unreadable = 1;
             continue;
         }
-        const struct pn_runtime_profile* profile = &row;
+        const struct pn_runtime_profile* profile = &row.profile;
         if (!compatible(ui, profile->family, g->id) || !profile->label[0] || profile->label[27])
             continue;
         if (catalog) {
@@ -173,6 +155,7 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
                 continue;
             p->profile = *profile;
             p->g = *g;
+            p->checksum = row.checksum;
         }
         count++;
     }
@@ -294,10 +277,11 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
     uint8_t* header = s.map(s.owner, 0, &n);
     if (!header || n < 128)
         goto end;
-#ifdef PN_PAIRED_DECODE
-    if (!authentic(file, source, header))
+    uint32_t crc = pncp_crc32_extend(0, &g.id, sizeof(g.id));
+    crc = pncp_crc32_extend(crc, &source->profile, sizeof(source->profile));
+    crc = pncp_crc32_extend(crc, header, 128);
+    if (pncp_crc32_extend(crc, &spans, sizeof(spans)) != source->checksum)
         goto end;
-#endif
     uint32_t expected;
     memcpy(&expected, header + 36, sizeof(expected));
     unsigned local = g.off + 128 + sizeof(spans), tail = g.n - 128 - g.prefix;

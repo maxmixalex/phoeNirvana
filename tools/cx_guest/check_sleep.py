@@ -55,6 +55,10 @@ def replay(args: argparse.Namespace) -> None:
         "--watch-pc-limit",
         "4",
     ]
+    if args.saving_pc:
+        # Observe entry after the save and return from native notice dismissal.
+        for pc in (args.saving_pc, args.saving_pc + 80):
+            cmd.extend(("--watch-pc", hex(pc)))
     for ms in (1400, 2900, wake - 200, wake + 1500):
         cmd.extend(("--frame-at-us", str(ms * 1000)))
     for ms, key in (
@@ -90,7 +94,7 @@ def result_row(out: Path, index: int) -> bytes:
     return frame[len(header) + 29 * 960 : len(header) + 58 * 960]
 
 
-def check(out: Path) -> dict[str, float | bool]:
+def check(out: Path, saving_pc: int | None = None) -> dict[str, float | bool]:
     report = json.loads((out / "report.json").read_bytes())
     if (
         report["stop_reason"] != "guest-time-limit"
@@ -133,12 +137,27 @@ def check(out: Path) -> dict[str, float | bool]:
     result = result_row(out, 1)
     if result == result_row(out, 0) or result != result_row(out, 3):
         raise ValueError("Scratchpad did not change, or its first result changed across standby")
-    return {
+    timing: dict[str, float | bool] = {
         "lcd_power_off_ms": round((lamp - start) / 1e6, 2),
         "lcd_disable_ms": round((off_time - start) / 1e6, 2),
         "lcd_wake_ms": round((on_time - end) / 1e6, 2),
         "sram_standby_wfi_observed": deep,
     }
+    if saving_pc:
+        hits = {
+            ev["pc"]: ev.get("guest_ns")
+            for ev in events
+            if ev["kind"] == "pc-watch" and off["step"] < ev["step"] < wake["step"]
+        }
+        enter, dismissed = hits.get(saving_pc), hits.get(saving_pc + 80)
+        if enter is None or dismissed is None or not start <= enter <= dismissed <= lamp:
+            raise ValueError("expected timed Saving events before power-off, check PC and model")
+        timing.update(
+            to_notice_helper_ms=round((enter - start) / 1e6, 2),
+            notice_helper_ms=round((dismissed - enter) / 1e6, 2),
+            after_dismiss_to_power_off_ms=round((lamp - dismissed) / 1e6, 2),
+        )
+    return timing
 
 
 def main() -> None:
@@ -155,11 +174,16 @@ def main() -> None:
     cli.add_argument(
         "--max-off-ms", type=int, help="optional regression limit from On to PL111 power off"
     )
+    cli.add_argument(
+        "--saving-pc",
+        type=lambda value: int(value, 0),
+        help="native notice helper PC for this guest, requires timed pc-watch events",
+    )
     args = cli.parse_args()
     if args.wait_ms < 1500:
         cli.error("wait at least 1500 ms between On presses")
     replay(args)
-    timing = check(args.out)
+    timing = check(args.out, args.saving_pc)
     print(json.dumps(timing))
     if args.require_deep and not timing["sram_standby_wfi_observed"]:
         cli.error("SRAM standby WFI was not observed")

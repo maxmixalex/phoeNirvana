@@ -213,35 +213,3 @@ def about_imports(out: Path, cx: bool, pointers: list[int], branches: list[int])
                     pointers.append(literal - BASE)
             else:
                 raise ValueError(f"unexpected About import {symbol.name} at {pc:#x}")
-
-
-def saving_notice_offset(image: bytes | bytearray, threshold: int) -> int:
-    """Find only the native hold-and-dismiss helper, never a filesystem timeout."""
-    # Both clock calls read the same monotonically increasing millisecond value.
-    # After saving and handling errors, the sole caller supplies the time
-    # at which it first showed the notice. Resolve this on the desktop.
-    start = struct.pack("<5I", 0xE92D4070, 0xE59F604C, 0xE24DD008, 0xE1A05001, 0xE1A04000)
-    pc = image.find(start, 0, 0x114F9000 - BASE)
-    if pc < 0 or pc & 3 or image.find(start, pc + 4, 0x114F9000 - BASE) != -1:
-        raise ValueError("missing or ambiguous Saving notice")
-    code = struct.unpack_from("<23I", image, pc)
-    if (
-        code[5] >> 24 != 0xEB
-        or code[9] != code[5] - 4
-        or code[6:9] != (0xE0650000, 0xE1500006, 0x8A000003)
-        or code[10:13] != (0xE0651000, 0xE1510006, 0x9AFFFFFB)
-        or code[19] >> 24 != 0xEB
-        or code[20:] != (0xE28DD008, 0xE8BD8070, threshold)
-        or struct.unpack_from("<I", image, pc + 0xF8)[0] != branch(pc + 0xF8, pc, True)
-    ):
-        raise ValueError("unexpected Saving notice timer")
-    return pc + 88
-
-
-def bind_guest_ui(image: bytearray, cx: bool, os_id: int) -> None:
-    """Bind the selected guest's About label and shorten the Saving notice."""
-    hold = saving_notice_offset(image, 999)
-    bind_edition(image, cx, os_id)
-    # Native code polls while elapsed <= threshold, in 10 ms steps. Keep
-    # the notice for 120 ms total. A longer save already meets this minimum.
-    struct.pack_into("<I", image, hold, 119)

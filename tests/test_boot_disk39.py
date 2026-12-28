@@ -359,7 +359,9 @@ class ResourceUpgrade(unittest.TestCase):
                 guests.append((key, bytes(header) + b"GS", 1))
                 profiles.append(PROFILE.pack(1, digest(body), b"6.4.0.74 " + edition))
             (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(1, host, 0)]))
-            (rt / "guest.pnrt.tns").write_bytes(bundle(GUEST_TAG, guests, profiles))
+            (rt / "guest.pnrt.tns").write_bytes(
+                bundle(GUEST_TAG, guests, profiles, debug_allow_cas=True)
+            )
 
             def menu(sequence: str) -> None:
                 subprocess.check_output([exe, root, "cx", sequence], timeout=15)

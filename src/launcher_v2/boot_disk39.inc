@@ -65,8 +65,6 @@ static int bd_record(const uint8_t* p, struct pn_record* r) {
         return 0;
     r->os_id = bd_u32(q + 8);
     r->id = bd_u32(q + 12);
-    unsigned limit = bd_u32(q + 20);
-    r->max_mib = limit <= capacity(PN_DISK_COUNT - 1) && !(limit % 16) ? limit : 0;
     return r->os_id && r->id;
 }
 static void bd_stamp(uint8_t* p, unsigned os, unsigned id) {
@@ -351,7 +349,7 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
     bd_set(m + 92, 0x11ef9);
     bd_set(m + 96, j->maps);
 
-    bd_set(m + BD_META + 20, j->ui->auto_limit_mib);
+    bd_set(m + BD_META + 20, 0);
     bd_stamp(m, j->os.os_id, j->instance);
     if (!bd_emit(j, p, 12))
         return 0;

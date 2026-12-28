@@ -189,39 +189,3 @@ static int pn_resize(int slot, struct pn_disk_progress* ui) {
     struct pn_record r;
     return pn_record_read(ui->live, ui->cx, &r) && bd_expand(ui->live, ui->cx, &r, slot, ui);
 }
-/* Constant work at boot, independent of disk size. Both REL snapshots must
- * have coherent geometry. The newer META is the one the guest will mount.
- * The optional limit in the MAST extension is zero on fixed-size media. */
-static int pn_disk_free(const char* path, int cx, unsigned* free_sectors, unsigned* max_mib) {
-    PN_FILE* f = pn_fopen(path, "rb");
-    if (!f)
-        return 0;
-    uint8_t* page = pn_malloc(BD_SEC);
-    int slot = page && read_all(f, page, BD_SEC) ? bd_slot(page, cx) : -1;
-    struct pn_record r = {.slot = (unsigned)slot};
-    int ok = slot >= 0 && !pn_fseek(f, BD_HDR * BD_SEC, 0) && read_all(f, page, BD_SEC) &&
-             bd_record(page, &r);
-    if (ok) {
-        unsigned maps = slot + 2, n = capacity(slot) * 512;
-        unsigned a = bd_u32(page + 80), b = bd_u32(page + 84);
-        ok = bd_u32(page + 96) == maps && a > maps && a < n && b == a + maps + 1 && b < n;
-        unsigned gen = 0, avail = 0;
-        for (unsigned i = 0; i < 2 && ok; ++i) {
-            ok = !pn_fseek(f, (BD_HDR + (i ? b : a)) * BD_SEC, 0) && read_all(f, page, BD_SEC) &&
-                 bd_u32(page) == 0x4154454du && bd_u32(page + 60) == bd_sum(page, 60) &&
-                 bd_u32(page + 16) == a - maps && bd_u32(page + 20) == a + 1 &&
-                 bd_u32(page + 24) <= n && bd_u32(page + 28) == n - bd_u32(page + 24);
-            if (ok && (!i || bd_u32(page + 4) > gen)) {
-                gen = bd_u32(page + 4);
-                avail = bd_u32(page + 24);
-            }
-        }
-        if (ok) {
-            *free_sectors = avail;
-            *max_mib = r.max_mib;
-        }
-    }
-    if (page)
-        pn_free(page);
-    return !pn_fclose(f) && ok;
-}

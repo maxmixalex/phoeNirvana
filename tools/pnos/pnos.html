@@ -85,10 +85,10 @@ async function findRelease(id,identity){
  if(builtin)return releases[id];
  const size=528,f=$("runtime").files[0];check(f&&f.size>size&&f.size<32e6,"请先选择 guest.pnrt.tns。");
  const dir=new Uint8Array(await f.slice(0,size).arrayBuffer());
- check(dec.decode(dir.subarray(0,8))==="PNGUES04");
+ check(dec.decode(dir.subarray(0,8))==="PNGUES05"&&get(dir,size-8)<=1&&crc(dir.subarray(0,size-4))===get(dir,size-4));
  for(let i=8;i+16<=size-8;i+=16){
   if(get(dir,i)!==id)continue;
-  const pos=get(dir,i+4);check(pos>=size+128&&pos+128<=f.size);
+  const pos=get(dir,i+4);check(pos>=size+68&&pos+140<=f.size);
   const row=new Uint8Array(await f.slice(pos-64,pos).arrayBuffer());
   const version=dec.decode(row.subarray(36,64)).split(" ")[0];
   if(!/^\d+\.\d+\.\d+\.\d+$/.test(version))continue;

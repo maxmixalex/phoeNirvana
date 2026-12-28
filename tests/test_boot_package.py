@@ -39,16 +39,9 @@ else:
 
 
 class Package(unittest.TestCase):
-    def test_signed_guest_extension_without_relink(self) -> None:
-        from runtime_sign import Signer, create
-
+    def test_guest_extension_without_relink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            create(work / "runtime.seed")
-            signer = Signer(work, False)
-            (work / "cm").mkdir()
-            signer.save(work)
-            (work / "runtime_key.h").write_bytes((work / "cm/runtime_key.h").read_bytes())
             exe = compile_manager(work, real=True)
             docs = work / "documents"
             rt = docs / "runtime"
@@ -75,7 +68,7 @@ class Package(unittest.TestCase):
                 struct.pack_into("<I", header, 36, crc32(body + b"pre" + host + b"end"))
                 profiles.append(profile)
                 rows.append((key, bytes(header) + b"preend", 3))
-                guests.write_bytes(bundle(GUEST_TAG, rows, profiles, signer))
+                guests.write_bytes(bundle(GUEST_TAG, rows, profiles))
                 (folder / f"{i}.pnos.tns").write_bytes(
                     pnos(key, body, b"", digest(body), manifest, 0)
                 )
@@ -86,13 +79,13 @@ class Package(unittest.TestCase):
                     0,
                 )
             self.assertEqual(original, (exe.read_bytes(), hosts.read_bytes()))
-            # The second binding now exists. A damaged header or signature must
+            # The second binding now exists. A damaged header, span or checksum must
             # not commit an update to the older record.
             disk = docs / "boot/disk0/disk.pnvd.tns"
             before = disk.read_bytes()
             payload = guests.read_bytes()
             at = ENTRY.unpack_from(payload, 8 + ENTRY.size)[1]
-            for offset in (at + 60, at - 128):
+            for offset in (at + 60, at + 128, at - PROFILE.size - 4):
                 bad = bytearray(payload)
                 bad[offset] ^= 1
                 guests.write_bytes(bad)
@@ -105,9 +98,7 @@ class Package(unittest.TestCase):
                 )
                 self.assertIn("Cannot load target OS", result.stderr)
                 self.assertEqual(before, disk.read_bytes())
-            signer.save(work)
-            (work / "runtime.seed").unlink()
-            self.assertEqual(bundle(GUEST_TAG, rows, profiles, Signer(work, False)), payload)
+            self.assertEqual(bundle(GUEST_TAG, rows, profiles), payload)
 
     def test_storage_builders_agree(self) -> None:
         for writable, flags in [(False, 10), (True, 0x55E)]:
@@ -193,7 +184,11 @@ class Package(unittest.TestCase):
                 self.assertIn("written=0", result.stderr)
                 return result.stderr
 
-            guest_file.write_bytes(b"PNGUES02" + active[8:])
+            damaged = bytearray(active)
+            damaged[12] ^= 1
+            guest_file.write_bytes(damaged)
+            self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
+            guest_file.write_bytes(b"PNGUES04" + active[8:])
             self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
             self.assertIn("standard or debug edition.", trace_issue("1x"))
             guest_file.write_bytes(active[:32])
@@ -227,6 +222,15 @@ class Package(unittest.TestCase):
                 return "Place a supported PNOS" not in result.stderr
 
             # A CM guest runtime is incompatible even in a debug build.
+            guest_file.write_bytes(
+                bundle(
+                    GUEST_TAG,
+                    [(CM, bytes(header) + prefix + suffix, len(prefix))],
+                    profiles,
+                    debug_allow_cas=True,
+                )
+            )
+            self.assertIn("standard or debug edition.", trace_issue("1x"))
             self.assertFalse(offered(debug))
             # Synthetic CX binding for the same product. Only debug opts in.
             profiles[0] = PROFILE.pack(1, digest(body), b"6.4.0.74 CAS")
@@ -234,6 +238,14 @@ class Package(unittest.TestCase):
                 bundle(GUEST_TAG, [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
             )
             self.assertFalse(offered(run))
+            guest_file.write_bytes(
+                bundle(
+                    GUEST_TAG,
+                    [(CM, bytes(header) + prefix + suffix, len(prefix))],
+                    profiles,
+                    debug_allow_cas=True,
+                )
+            )
             self.assertTrue(offered(debug))
 
     def test_shared_code_keeps_each_guests_literal_edits(self) -> None:

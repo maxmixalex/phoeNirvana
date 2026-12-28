@@ -211,7 +211,6 @@ def build(
         '.hidden pn_sram_blob\npn_sram_blob:\n.incbin "sram.bin"\n.section .note.GNU-stack,"",%progbits\n'
     )
     (out / "disk_family.h").write_bytes((cm / "disk_family.h").read_bytes())
-    (out / "runtime_key.h").write_bytes((cm / "runtime_key.h").read_bytes())
     compiler = [
         *flags,
         "-fpie",
@@ -338,8 +337,6 @@ def build(
     objects = [
         obj(source, common_flags, "boot-")
         for source in [
-            PROJECT / "vendor/monocypher/monocypher.c",
-            PROJECT / "vendor/monocypher/monocypher-ed25519.c",
             CM / "src/start.S",
             APP / "pn_nest_setup_capacity31.c",
             SRC / "nest/pn_nest_handoff.c",

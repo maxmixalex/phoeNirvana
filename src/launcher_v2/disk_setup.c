@@ -111,7 +111,7 @@ static int same(const char* a, const char* b) {
     return !*a && !*b;
 }
 struct pn_record {
-    uint32_t os_id, id, slot, max_mib;
+    uint32_t os_id, id, slot;
 };
 #include "boot_disk39.inc"
 
@@ -403,7 +403,7 @@ static int confirm(struct browser* b, const char* title, const char* body) {
 static int choose_size(struct browser* b, int slot) {
     unsigned n = 0;
     char sizes[PN_DISK_COUNT][8];
-    const char* items[PN_DISK_COUNT + 1];
+    const char* items[PN_DISK_COUNT];
     for (int k = slot + 1; k < (int)PN_DISK_COUNT; k++) {
         put(sizes[n], "00 MiB");
         digits(sizes[n], k);
@@ -417,21 +417,7 @@ static int choose_size(struct browser* b, int slot) {
         return rc > 0 ? slot + 1 + rc : rc;
     }
     struct pn_disk_progress* ui = b->ui;
-    ui->auto_limit_mib = 0;
-    items[n] = "Auto-grow on boot...";
-    for (;;) {
-        int rc = ui->menu(ui, "Virtual Disk Size", "Choose a size", items, n + 1);
-        if (rc <= (int)n)
-            return rc;
-        rc = ui->menu(ui, "Auto-grow Limit (start at 16 MiB)", "+16 MiB if under 2 MiB free",
-                      items + 1, n - 1);
-        if (rc < 0)
-            return rc;
-        if (rc > 0) {
-            ui->auto_limit_mib = capacity(rc);
-            return 1;
-        }
-    }
+    return ui->menu(ui, "Virtual Disk Size", "Choose a size", items, n);
 }
 static int choose_os(struct browser* b, const char* title, int except) {
     unsigned n = 0, map[MAX_OS];
@@ -737,14 +723,6 @@ static int last_boot(struct browser* b) {
 static int properties(struct browser* b, const struct instance* d) {
     char size[24] = "00 MiB", id[9], path[128], root[128];
     digits(size, d->disk.slot);
-    if (d->disk.max_mib) {
-        if (capacity(d->disk.slot) >= d->disk.max_mib)
-            put(size + 6, " (auto done)");
-        else {
-            put(size + 6, " (auto to 00)");
-            digits(size + 16, (int)(d->disk.max_mib / 16) - 1);
-        }
-    }
     hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
         return alert(b, "Properties", "Invalid record path.");
@@ -849,36 +827,6 @@ static int expand_disk(struct browser* b, unsigned slot) {
     if (!bd_sibling(ui->live, moving, "expanding.pnvd.tns") || !absent(moving) || absent(ui->live))
         return stop(ui, "Reopen launcher to finish expansion.");
     return 0;
-}
-static int auto_grow(struct browser* b, struct instance* d) {
-    unsigned slot = d->disk.slot;
-    if (capacity(slot) >= d->disk.max_mib)
-        return 1;
-    unsigned free_sectors, limit;
-    struct pn_disk_progress* ui = b->ui;
-    if (!pn_disk_free(ui->live, ui->cx, &free_sectors, &limit) || limit != d->disk.max_mib)
-        return alert(b, "Auto-grow", "Cannot read disk free space.");
-    if (free_sectors >= 2 * 512)
-        return 1;
-    const char* reason;
-    if (expansion_full(b, slot, slot + 1))
-        reason = "Not enough space on the handheld.";
-    else if (pending(b, d))
-        reason = "Nest transfers are pending.";
-    else {
-        int rc = expand_disk(b, slot + 1);
-        if (rc > 0)
-            d->disk.slot++;
-        if (rc)
-            return rc;
-        reason = "Could not expand this disk.";
-    }
-    char question[80];
-    put(question, reason);
-    char* next = question + length(question);
-    put(next, "\nContinue at 00 MiB?");
-    digits(next + 13, slot);
-    return confirm(b, "Auto-grow", question);
 }
 static int busy(struct pn_disk_progress* ui, const char* title, const char* detail) {
     ui->mode = PN_MENU_BUSY;
@@ -1128,11 +1076,6 @@ static int manager(struct browser* b) {
             if (rc != 2)
                 continue;
         }
-        rc = auto_grow(b, b->records + k);
-        if (rc < 0)
-            return -1;
-        if (!rc)
-            continue;
         ui->remember = selected != b->note.last;
         ui->force_menu = 1;
         return b->records[k].disk.slot;
