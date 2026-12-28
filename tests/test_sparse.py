@@ -54,6 +54,7 @@ class Sparse(unittest.TestCase):
                 def play(keys: str, base: Path = base, family: str = family, **env: str) -> int:
                     result = subprocess.run(
                         [exe, base, family, keys],
+                        check=False,
                         env={**os.environ, **env},
                         text=True,
                         capture_output=True,
