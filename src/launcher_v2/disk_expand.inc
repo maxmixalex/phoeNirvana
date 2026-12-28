@@ -144,7 +144,7 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
         ok = 0;
         goto out;
     }
-    const uint8_t(*ids)[32] = pn_disk_id;
+    const uint8_t (*ids)[32] = pn_disk_id;
 #ifdef PN_UNIFIED
     if (cx)
         ids = pn_cx_disk_id;
