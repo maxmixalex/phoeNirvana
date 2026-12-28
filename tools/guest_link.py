@@ -6,8 +6,6 @@ from pathlib import Path
 
 from cx_guest.board_flags import END, START, product_reads, read_field
 from cx_guest.boot import BASE, branch
-from cx_guest.diagnostics import bind_stage_tags
-from cx_guest.display import DISPLAY, LIMIT, link_display
 
 _DISPLAY = 0x11490000
 _SURFACE = 0x114FE000
@@ -109,6 +107,11 @@ def derive(
     welcome: bytes | None = None,
 ) -> bytes:
     """Link a guest on the 64 MiB layout. No runtime scan or per-device tables."""
+    # Reading exports needs only the OS map. Private device builders are
+    # needed when assembling an actual 64 MiB guest.
+    from cx_guest.diagnostics import bind_stage_tags
+    from cx_guest.display import DISPLAY, LIMIT, link_display
+
     operations = json.loads((maps / "cx.json").read_text())
     if welcome is not None:
         if len(welcome) != 0x5000:
