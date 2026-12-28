@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = {
@@ -24,11 +25,11 @@ KEYS = {
     'shift':(7,8),'ctrl':(7,9),',':(7,10),'home':(0,9),
 }
 
-def compile_plan(plan):
+def compile_plan(plan: dict[str, Any]) -> list[tuple[int, int, int, int]]:
     seconds=plan['seconds']
     if type(seconds) is not int or not 1 <= seconds <= 3600:
         raise ValueError('seconds must be an integer from 1 to 3600')
-    events=[]
+    events: list[tuple[int, int, int, int]] = []
     for event in plan.get('events',[]):
         t=round(event['at']*1000000)
         duration=round(event.get('hold',0.09)*1000000)
@@ -71,7 +72,7 @@ def compile_plan(plan):
     if held: raise ValueError('held keys at end')
     return events
 
-def main():
+def main() -> None:
     ap=argparse.ArgumentParser(description=__doc__)
     for name in ('config','previous','plan','output'):ap.add_argument('--'+name,type=Path,required=True)
     ap.add_argument('--dry-run',action='store_true')
