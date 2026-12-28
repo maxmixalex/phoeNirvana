@@ -1,8 +1,10 @@
-# phoeNirvana W54 on CM and CX
+# phoeNirvana W56 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
-On the original OS, keep `boot/` and replace `launcher.tns` and both files under `runtime/` together. Also replace the 6.4 CAS PNOS if installed. W53's 6.4 non-CAS PNOS still works.
+Keep `boot/` and back up your documents on the original OS. From W54 or W55, replace `launcher.tns` and `runtime/guest.pnrt.tns` together. From earlier versions, copy the launcher and both runtime files from the full package.
+
+Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
 Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.0.1180. The catalog offers 6.2.0.333, 6.3.0.119 and 6.4.0.74. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
 
@@ -11,7 +13,7 @@ Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.
 1. Charge the handheld. Budget about 12 MiB for the program and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS and a size (16, 32, 48, 64 or 80 MiB). Confirming the size starts disk creation.
-4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the 6.4 Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
+4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
 
 Press the upper or lower edge of the touchpad to move. Use [Tab] for next, [Shift]+[Tab] for previous, [Enter] to select, [Esc] to go back and [On] to exit the launcher. The last record launched boots after five seconds by default. A key press stops the countdown. Change or disable it under [Scratchpad] → **Auto Boot Delay...**.
 
@@ -32,7 +34,7 @@ Replace `main` with your record name. **Nest moves files.** Keep copies of impor
 Select a record and press **[Menu]**. Each record owns a folder. Its disk is `phoe/boot/main/disk.pnvd.tns`. To back up, return to the original OS and copy all of `phoe/`. Keep W38 separate. This version cannot import old disks.
 
 - **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Both require room for the entire new disk.
-- **Reinstall Operating System...** refreshes resources from the same version and needs temporary room for another disk of the same size. **Upgrade Operating System...** selects another supported version, including an older one. The package provides one version per host.
+- **Reinstall Operating System...** refreshes resources from the same version and needs temporary room for another disk of the same size. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
 The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
@@ -47,7 +49,7 @@ To roll back, restore the launcher and both runtime files from one working relea
 
 **If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 
-**After an unexpected restart**, open the launcher on the original OS. Press **[Scratchpad] → [4] → [Enter]** during the countdown and photograph Last Boot. Press [On] to exit. Another boot may overwrite the record. If the launcher shows an error instead, photograph that screen.
+**After an unexpected restart**, open the launcher on the original OS. Press **[Scratchpad] → [4] → [Enter]** during the countdown and photograph Last Boot Diags. Press [On] to exit. Another boot may overwrite the record. If the launcher shows an error instead, photograph that screen.
 
 ## Recovery and removal
 

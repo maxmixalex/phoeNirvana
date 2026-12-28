@@ -22,7 +22,10 @@ OS = struct.Struct("<8s8I32s52xI")
 ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
 HOST_TAG = b"PNHOST02"
-GUEST_TAG = b"PNGUES02"
+GUEST_TAG = b"PNGUES03"
+# Physical offsets of the common prefix and compressed suffix, and the
+# compressed suffix length. Profiles and PNCZ headers retain their positions.
+SPANS = struct.Struct("<III")
 RUNTIME_SLOTS = 12
 INDEX_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
 
@@ -85,7 +88,16 @@ def bundle(
     data = bytearray()
     index = bytearray(tag)
     seen = set()
+    shared: dict[bytes, int] = {}
+
+    def intern(blob: bytes) -> int:
+        if blob not in shared:
+            shared[blob] = INDEX_BYTES + len(data)
+            data.extend(blob)
+        return shared[blob]
+
     for slot, (key, body, split_at) in enumerate(rows):
+        logical = len(body)
         if profiles is None:
             family = key
             if split_at:
@@ -95,14 +107,24 @@ def bundle(
             family, _, label = PROFILE.unpack(profile)
             if not label[0] or label[-1] or not 0 < split_at < len(body) - 128:
                 raise ValueError("invalid guest runtime")
+            prefix = body[128 : 128 + split_at]
+            suffix = body[128 + split_at :]
+            # Only complete LZMA blocks have a shareable middle. The 12-byte
+            # block header includes the per-guest edit length and stays local.
+            packed = BLOCK.unpack_from(suffix)[1] if len(suffix) >= BLOCK.size else 0
+            if packed > len(suffix) - BLOCK.size:
+                packed = 0
+            start = BLOCK.size if packed else 0
+            spans = SPANS.pack(intern(prefix), intern(suffix[start : start + packed]), packed)
+            body = body[:128] + spans + suffix[:start] + suffix[start + packed :]
             data.extend(profile)
         if not key or family not in (1, 2) or (key, family) in seen:
             raise ValueError("invalid or duplicate runtime binding")
         seen.add((key, family))
         offset = INDEX_BYTES + len(data)
-        if not 0 < len(body) < 8 << 20 or offset >= 16 << 20:
+        if not 0 < logical < 8 << 20 or offset >= 16 << 20:
             raise ValueError("runtime outside launcher bounds")
-        index.extend(ENTRY.pack(key, offset, len(body), split_at))
+        index.extend(ENTRY.pack(key, offset, logical, split_at))
         data.extend(body)
     return bytes(index.ljust(INDEX_BYTES, b"\0") + data)
 
@@ -125,7 +147,7 @@ def resolve_runtime(
             and key
             and INDEX_BYTES + PROFILE.size <= pos < 16 << 20
             and 128 < length < 8 << 20
-            and pos + length <= len(guest)
+            and pos + 128 + SPANS.size <= len(guest)
             and 0 < split_at < length - 128
         ):
             continue
@@ -144,7 +166,26 @@ def resolve_runtime(
             and 0 < size < 8 << 20
             and start + size <= len(host)
         ):
-            pairs.append((host[start : start + size], guest[pos : pos + length], split_at))
+            a, b, packed = SPANS.unpack_from(guest, pos + 128)
+            local = pos + 128 + SPANS.size
+            own = length - 128 - split_at - packed
+            lead = BLOCK.size if packed else 0
+            if (
+                own < lead
+                or local + own > len(guest)
+                or min(a, b) < INDEX_BYTES
+                or a + split_at > len(guest)
+                or b + packed > len(guest)
+            ):
+                raise ValueError("invalid shared guest span")
+            body = (
+                guest[pos : pos + 128]
+                + guest[a : a + split_at]
+                + guest[local : local + lead]
+                + guest[b : b + packed]
+                + guest[local + lead : local + own]
+            )
+            pairs.append((host[start : start + size], body, split_at))
     if len(pairs) != 1:
         raise ValueError(f"no unique binding for OS {key:#x} and host family {family}")
     return pairs[0]
@@ -154,6 +195,10 @@ def cm_sram(cm: Path) -> None:
     commands = json.loads((cm / "sram.json").read_bytes())
     for args in commands:
         cmd = [s.replace("@CM@", str(cm)).replace("@SRC@", str(ROOT)) for s in args]
+        # Keep the CM SRAM stack intact. Only the cold Nest path needs the
+        # smaller instruction encoding; the common decoder stays in ARM mode.
+        if cmd[-1].endswith("/pn_nest_handoff.c.o"):
+            cmd = ["-mthumb" if arg == "-marm" else arg for arg in cmd]
         if cmd[-1].endswith(".o"):
             Path(cmd[-1]).parent.mkdir(exist_ok=True, parents=True)
         subprocess.run(cmd, check=True, cwd=cm)
@@ -185,6 +230,10 @@ def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
         body.extend(recover(first, os_file[offset : offset + OS.unpack_from(os_file)[3]]))
     elif expand(first, body) != len(first):
         raise ValueError("unexpected OS trailer")
+    gap = struct.unpack_from("<I", guest, 24)[0]
+    if gap > 32 << 20:
+        raise ValueError("invalid guest padding")
+    body.extend(bytes(gap))
     for part in (
         guest[128 : 128 + split],
         host,
@@ -299,11 +348,14 @@ def prepare(
     *,
     debug_allow_cas: bool = False,
 ) -> None:
-    from boot_layers import recover
+    from boot_layers import SharedLayers, recover
     from cm_guest import derive as link_cm
     from guest_link import derive as link_cx
     from guest_link import load_symbols
     from guest_parity import install_shared
+    from return_link import link_return
+
+    common = SharedLayers()
 
     cm = out / "cm"
     cm.mkdir(parents=True, exist_ok=True)
@@ -364,13 +416,15 @@ def prepare(
 
         install_host_power(target, bool(cx), out, inputs)
         templates[1 if cx else 2] = bytes(target)
-        header, tail = runtime(main, bytes(target), bool(cx))
+        name = "6.4.0.74" + ("" if cx else "-cas")
+        symbols = load_symbols(inputs / "relocations", name, key, identity)
+        link_return(target, out, name, symbols, bool(cx))
+        header, tail = runtime(main, bytes(target), bool(cx), shared=common)
         prefix, host, suffix = split(tail)
         section = install_manifest(
             (source / "resources.zip").read_bytes(), bool(cx), python_libraries=True
         )
         version = "6.4.0.74"
-        name = version + ("" if cx else "-cas")
         path = files / "os" / (name + ".pnos.tns")
         path.write_bytes(pnos(key, main, undo, identity, section, 3 if cx else 1))
         bindings.append(Binding(1 if cx else 2, version, path, header, prefix, host, suffix))
@@ -420,7 +474,9 @@ def prepare(
                     symbols=symbols,
                 )
             extra = data[128 + n : 128 + n + inverse] if family == 1 else b""
-            header, tail = runtime(body, image, family == 1, inverse=extra)
+            linked = bytearray(image)
+            link_return(linked, out, stem, symbols, family == 1)
+            header, tail = runtime(body, bytes(linked), family == 1, inverse=extra, shared=common)
             prefix, host, suffix = split(tail)
             bindings.append(Binding(family, version, path, header, prefix, host, suffix))
             print(

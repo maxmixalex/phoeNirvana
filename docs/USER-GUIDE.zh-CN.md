@@ -1,10 +1,12 @@
-# phoeNirvana W54 · 使用说明
-
-本版供开发验证。W53 的实机结果只适用于当时的版本。请留好原来的安装包和文档备份。
+# phoeNirvana W56 · 使用说明
 
 ## 从旧版更新
 
-在原厂系统下备份 `boot/`。覆盖同一版本的 `launcher.tns`、`runtime/host.pnrt.tns` 和 `runtime/guest.pnrt.tns`。用 6.4 CAS 的还要替换 `os/6.4.0.74-cas.pnos.tns`，旧版的系统包不会被识别。原来的 6.4 非 CAS 包可保留。不要重建磁盘。
+回到原厂系统，保留 `boot/`。更新包只覆盖 `launcher.tns` 和 `runtime/guest.pnrt.tns`。请同时更换这两个文件。
+
+- 从 W54 或 W55 更新可保留 `runtime/host.pnrt.tns`。更早的安装请从完整包复制两个运行文件和启动器。
+- 用 W39 至 W53 的 6.4 CAS 文件时，另换上 `os/6.4.0.74-cas.pnos.tns`。6.4 非 CAS 文件可沿用。无需重建虚拟盘。
+- 在一代 CX 非 CAS 上试 CAS，选调试更新包。按 [Scratchpad] 打开 **About phoeNirvana**，显示 **Debug SHA** 即为调试版。再到 **Operating Systems** 查看列表。
 
 ## 选系统
 
@@ -41,7 +43,7 @@
 在列表选中记录，按 **[Menu]**。每条记录独占一个目录，虚拟盘是 `phoe/boot/main/disk.pnvd.tns`。备份时先返回原厂，复制整个 `phoe/`。本版不导入 W38 旧盘，请把旧版单独保留。
 
 - **Clone...** 复制磁盘和 Ndless，新的 Nest 目录为空。**Resize Virtual Disk...** 只能扩容。两者都需额外容纳目标盘。
-- **Reinstall Operating System...** 用同版本系统包重装资源，需临时容纳一份同容量磁盘。**Upgrade Operating System...** 可选其他兼容版本，包括降级。随包每台机器只有一个可用版本。
+- **Reinstall Operating System...** 用同版本系统包重装资源，需临时容纳一份同容量磁盘。**Upgrade Operating System...** 可选其他兼容版本，包括降级。
 - **Delete...** 先确认记录名，再确认要永久删除的目录。两次都选 [Yes] 会连同磁盘、文档、Ndless 和 Nest 中的文件一起删除。按 [Esc] 或 [N] 可在确认时取消。出现 **Deleting Boot Record** 后请等它回到列表。
 
 电脑上的 `phoeNirvana.html` 可选。打开后先选 `phoe/os/` 中对应的 `.pnos.tns`，再选示例和 Python 库。需补回缺失资源时提供同版同类型的原厂更新包。把生成的文件放到 `phoe/os/`。同版只显示资源较多的一份，改用精简版前先移走完整版。已有盘不会自动重装。
@@ -58,7 +60,7 @@
 
 **如果无法唤醒**，先确认没有在写盘或传文件。一直没有反应再按背面 Reset，未保存的修改会丢失。意外重启后也按下一步读取记录。
 
-**读取 Last Boot**　回到原厂，打开启动器，倒计时内按 **[Scratchpad] → [4] → [Enter]**。拍下整页，按 [On] 退出。别先启动另一条记录，否则这次的信息会被覆盖。若启动时停在错误画面，拍下原画面即可。
+**读取 Last Boot Diags**　回到原厂，打开启动器，倒计时内按 **[Scratchpad] → [4] → [Enter]**。拍下整页，按 [On] 退出。别先启动另一条记录，否则这次的信息会被覆盖。若启动时停在错误画面，拍下原画面即可。
 
 ## 遇到问题或卸载
 

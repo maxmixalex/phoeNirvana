@@ -20,7 +20,9 @@
 __attribute__((used, section(".rodata.variant")))
 const uint32_t PNRET(outer_enabled) = PNRET_OUTER_RETURN;
 
+#ifndef PN_RETURN_LINK
 struct PNRET(inner_receipt) PNRET(inner_receipt);
+#endif
 static uint32_t word(uint32_t a) {
     return *(volatile uint32_t*)(uintptr_t)a;
 }
@@ -72,6 +74,9 @@ static int32_t unlock(struct PNRET(inner_receipt) * r, uint32_t i) {
     }
     return 0;
 }
+#ifdef __thumb__
+__attribute__((target("arm")))
+#endif
 static int context(struct PNRET(inner_receipt) * r) {
     uint32_t cpsr;
     __asm__ volatile("mrs %0,cpsr" : "=r"(cpsr));
@@ -398,6 +403,7 @@ int32_t PNRET(inner_detach)(struct PNRET(inner_receipt) * r) {
     return 0;
 }
 
+#ifndef PN_RETURN_LINK
 __attribute__((noinline, noreturn)) void PNRET(inner_complete)(void) {
     /* Diagnostic stop marker. This is not a reboot and cannot return to UI. */
     __asm__ volatile("mrs r0,cpsr\norr r0,r0,#0xc0\nmsr cpsr_c,r0" ::: "r0", "memory");
@@ -420,3 +426,4 @@ __attribute__((section(".text.entry"), noreturn)) void PNRET(inner_probe)(void) 
     PNRET(inner_complete)();
 #endif
 }
+#endif

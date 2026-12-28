@@ -83,7 +83,7 @@ def recover(body: bytes, inverse: bytes) -> bytes:
     return bytes(clean)
 
 
-def edits(source: bytes, target: bytes) -> bytes:
+def edits(source: bytes, target: bytes, *, base: int = 0) -> bytes:
     """Coalesce nearby changes without storing whole pages of guest code."""
     records = bytearray()
     start = end = 0
@@ -91,17 +91,38 @@ def edits(source: bytes, target: bytes) -> bytes:
         if old == new:
             continue
         if i - end > 8 and start != end:
-            records.extend(record(start, target[start:end]))
+            records.extend(record(base + start, target[start:end]))
             start = end
         if start == end:
             start = i
         end = i + 1
     if start != end:
-        records.extend(record(start, target[start:end]))
+        records.extend(record(base + start, target[start:end]))
     return bytes(records)
 
 
-def runtime(body: bytes, image: bytes, cx: bool, *, inverse: bytes = b"") -> tuple[bytes, bytes]:
+class SharedLayers:
+    """Use one compressed code block per memory range, plus literal differences."""
+
+    def __init__(self) -> None:
+        self.blocks: dict[tuple[int, int], tuple[bytes, bytes]] = {}
+
+    def encode(self, start: int, raw: bytes) -> tuple[bytes, bytes]:
+        key = (start, len(raw))
+        if key not in self.blocks:
+            self.blocks[key] = raw, compress(raw)
+        template, packed = self.blocks[key]
+        return packed, edits(template, raw, base=start)
+
+
+def runtime(
+    body: bytes,
+    image: bytes,
+    cx: bool,
+    *,
+    inverse: bytes = b"",
+    shared: SharedLayers | None = None,
+) -> tuple[bytes, bytes]:
     result = bytearray()
     expand(body, result)
     # Use the lossless font records already present in PNOS on the large
@@ -117,9 +138,20 @@ def runtime(body: bytes, image: bytes, cx: bool, *, inverse: bytes = b"") -> tup
     # The resident is a distinct stream. Decode directly into its final
     # range between the guest extension and the remaining guest services.
     lo, hi = (0x1540000, 0x1540000 + 1537024) if cx else (0x1543000, 0x16C2000)
-    prefix = stream(image[len(result) : lo], b"")
+    # Align the first code block independently of the length of the native
+    # image. The gap is zero-initialized by SRAM, never read from NAND.
+    first = 0x14FE000 if cx else 0x14F9000
+    gap = first - len(result)
+    if gap < 0 or any(image[len(result) : first]):
+        raise ValueError("guest extension overlaps stock image or nonzero data")
+    result.extend(bytes(gap))
+    blocks = shared or SharedLayers()
+    p, delta = blocks.encode(first, image[first:lo])
+    s, tail_edits = blocks.encode(hi, image[hi:])
+    changes += delta + tail_edits
+    prefix = BLOCK.pack(lo - first, len(p), 0) + p
     host = stream(image[lo:hi], b"")
-    suffix = stream(image[hi:], changes)
+    suffix = BLOCK.pack(len(image) - hi, len(s), len(changes)) + s + changes
     tail = prefix + host + suffix
     for section in (prefix, host, suffix):
         if expand(section, result) != len(section):
@@ -136,7 +168,7 @@ def runtime(body: bytes, image: bytes, cx: bool, *, inverse: bytes = b"") -> tup
         len(payload),
         len(image),
         BASE,
-        0,
+        gap,
         8 << 20,
         zlib.crc32(image),
         zlib.crc32(payload),

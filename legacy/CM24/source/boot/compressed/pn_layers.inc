@@ -33,6 +33,14 @@ int pncp_decode(const void *source, uint32_t bytes, void *destination, uint32_t 
     STAGE(PN_STAGE_LZMA,left,total);
     static const Byte props[5] = {0x5d,0,0,0x80,0};
     for (unsigned part=0; part<4; ++part) {
+        /* The first shared code block follows the variable-size OS and
+         * its zero-initialized gap. No staging allocation for these bytes. */
+        if (part == 1) {
+            uint32_t gap = rd32(header+24);
+            if (gap > total-done) return PNCP_BOUNDS;
+            memset(out+done, 0, gap);
+            done += gap;
+        }
         if (left<12) return PNCP_BOUNDS;
         uint32_t raw=rd32(src), packed=rd32(src+4), edits=rd32(src+8);
         src+=12; left-=12;

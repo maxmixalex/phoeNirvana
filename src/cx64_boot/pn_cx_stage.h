@@ -12,5 +12,5 @@ unsigned pn_cx_selected_os(void);
  * (trace and suspend) to the same PNOS key as the launcher. */
 #define PN_STAGE_BUILD_TAG0 0x1d064074
 #endif
-#define PN_STAGE_BUILD_TAG1 0x43580037
+#define PN_STAGE_BUILD_TAG1 0x43580038
 #endif

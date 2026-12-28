@@ -7,7 +7,7 @@ struct pn_os_info {
     uint32_t os_id, resource_bytes, resource_mask, disk_offset, disk_bytes;
     char label[28];
 };
-/* PNRT 02 has a separate directory for residents and guests. This cache
+/* PNRT has a separate directory for residents and guests. This cache
  * exists only during OS discovery. No physical offsets survive the menu. */
 #define PN_RUNTIME_SLOTS 12u
 struct pn_runtime_profile {

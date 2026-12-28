@@ -668,9 +668,9 @@ static int last_boot(struct browser* b) {
     unsigned int w[14];
     int status = pn_last_boot_words(w);
     if (status == -1)
-        return alert(b, "Last Boot", "Diagnostic memory is unavailable.");
+        return alert(b, "Last Boot Diags", "Diagnostic memory is unavailable.");
     if (status == -2)
-        return alert(b, "Last Boot", "Incomplete boot record.");
+        return alert(b, "Last Boot Diags", "Incomplete boot record.");
     if (status == 1) {
         /* Keep the reader's D/T/A/B order. Their meanings vary by stage. */
         static const uint8_t indexes[][2] = {{11, 12}, {4, 5}, {8, 9}, {10, 13}, {2, 3}};
@@ -694,10 +694,10 @@ static int last_boot(struct browser* b) {
             hex_word(pair + 9, w[indexes[i][1]]);
             rows[2 * i + 3] = pair;
         }
-        return information(b, "Last Boot", "Only the stage number is decimal.", rows, 12);
+        return information(b, "Last Boot Diags", "Only the stage number is decimal.", rows, 12);
     }
 #endif
-    return alert(b, "Last Boot", "No boot record in memory.");
+    return alert(b, "Last Boot Diags", "No boot record in memory.");
 }
 static int properties(struct browser* b, const struct instance* d) {
     char size[7] = "00 MiB", id[9], path[128], root[128];
@@ -733,7 +733,7 @@ static int global_settings(struct browser* b) {
     const char* options[4];
     options[1] = "Operating Systems";
     options[2] = "About phoeNirvana";
-    options[3] = "Last Boot";
+    options[3] = "Last Boot Diags";
     struct pn_disk_progress* ui = b->ui;
     for (;;) {
         char delay[36] = "Auto Boot Delay...     ";

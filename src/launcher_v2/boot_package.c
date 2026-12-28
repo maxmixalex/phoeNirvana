@@ -108,7 +108,7 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
        !resident(&index,PN_BOARD_MODEL(ui->product),&p->h))return 0;
     void* f=pn_fopen(p->guest,"rb");
     if(!f)return 0;
-    int ok=pn_fread(&index,1,sizeof(index),f)==sizeof(index)&&same8(index.magic,"PNGUES02");
+    int ok=pn_fread(&index,1,sizeof(index),f)==sizeof(index)&&same8(index.magic,"PNGUES03");
     unsigned count=0;
     for(unsigned i=0;ok && i<PN_RUNTIME_SLOTS;i++){
         const struct part* g=&index.parts[i];
@@ -187,9 +187,8 @@ struct sink {
     uint8_t* (*map)(void*,unsigned,unsigned*);
     unsigned size,done,crc;
 };
-static int append(struct sink* s,const char* name,unsigned off,unsigned bytes){
-    void* f=pn_fopen(name,"rb");
-    if(!f)return 0;
+static int copy_span(struct sink* s,void* f,unsigned off,unsigned bytes){
+    if(!bytes)return 1;
     int ok=!pn_fseek(f,off,0);
     while(ok && bytes){
         unsigned n=bytes<65536?bytes:65536;
@@ -202,25 +201,47 @@ static int append(struct sink* s,const char* name,unsigned off,unsigned bytes){
         bytes-=n;
         if(s->ui)pn_image_progress(s->ui,s->done,s->size);
     }
+    return ok;
+}
+static int append(struct sink* s,const char* name,unsigned off,unsigned bytes){
+    void* f=pn_fopen(name,"rb");
+    if(!f)return 0;
+    int ok=copy_span(s,f,off,bytes);
     return !pn_fclose(f)&&ok;
 }
+/* Shared compressed code is read straight into its final staging position.
+ * Only the selected guest's block header and literal fixups are private. */
+struct spans { uint32_t prefix,suffix,packed; };
 static int read_parts(const char* path,const struct plan* source,struct sink s){
     const struct part g=source->g,h=source->h;
-    if(!append(&s,source->guest,g.off,128))return -51;
+    void* file=pn_fopen(source->guest,"rb");
+    if(!file)return -51;
+    int rc=-51;
+    struct spans spans;
+    if(!copy_span(&s,file,g.off,128)||pn_fread(&spans,1,sizeof(spans),file)!=sizeof(spans))goto end;
     unsigned n=128;
     uint8_t* header=s.map(s.owner,0,&n);
-    if(!header||n<128)return -51;
+    if(!header||n<128)goto end;
 #ifdef PN_PAIRED_DECODE
-    if(!released(g.id,&source->profile,header))return -51;
+    if(!released(g.id,&source->profile,header))goto end;
 #endif
     uint32_t expected;
     memcpy(&expected,header+36,sizeof(expected));
+    unsigned local=g.off+128+sizeof(spans),tail=g.n-128-g.prefix;
+    unsigned lead=spans.packed?12:0;
+    if(spans.prefix<sizeof(struct index)||spans.prefix>=16u<<20||
+       spans.suffix<sizeof(struct index)||spans.suffix>=16u<<20||
+       tail<lead||spans.packed>tail-lead)goto end;
     if(!append(&s,path,128,source->os.body+(source->profile.family==1u?source->os.inverse:0u))||
-       !append(&s,source->guest,g.off+128,g.prefix)||
+       !copy_span(&s,file,spans.prefix,g.prefix)||
        !append(&s,source->host,h.off,h.n)||
-       !append(&s,source->guest,g.off+128+g.prefix,g.n-128-g.prefix)||
-       s.done!=s.size||s.crc!=expected)return -51;
-    return 0;
+       !copy_span(&s,file,local,lead)||
+       !copy_span(&s,file,spans.suffix,spans.packed)||
+       !copy_span(&s,file,local+lead,tail-lead-spans.packed)||
+       s.done!=s.size||s.crc!=expected)goto end;
+    rc=0;
+end:
+    return pn_fclose(file)?-51:rc;
 }
 int pn_read_boot_scatter(struct pn_disk_progress* ui,void* owner,
                          uint8_t* (*map)(void*,unsigned,unsigned*),unsigned size){

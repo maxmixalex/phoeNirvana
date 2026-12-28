@@ -131,6 +131,34 @@ class Package(unittest.TestCase):
             self.assertFalse(offered(run))
             self.assertTrue(offered(debug))
 
+    def test_shared_code_keeps_each_guests_literal_edits(self) -> None:
+        from boot_package import SPANS
+
+        header = b"PNCZ".ljust(128, b"\0")
+        prefix = stream(bytes(range(256)), b"")
+        data = bytes(range(256)) * 3
+        hosts = bundle(HOST_TAG, [(1, b"resident", 0)])
+        rows = []
+        profiles = []
+        for i in (0, 1):
+            suffix = stream(data, record(0, b"x" * (1 + i)))
+            rows.append((CM + i, header + prefix + suffix, len(prefix)))
+            profiles.append(PROFILE.pack(1, digest(data), b"test"))
+        guest = bundle(GUEST_TAG, rows, profiles)
+        spans = []
+        for i, (key, body, cut) in enumerate(rows):
+            _, pos, _, _ = ENTRY.unpack_from(guest, 8 + i * ENTRY.size)
+            spans.append(SPANS.unpack_from(guest, pos + 128))
+            self.assertEqual(
+                resolve_runtime(hosts, guest, key, digest(data), 1), (b"resident", body, cut)
+            )
+        self.assertEqual(spans[0], spans[1])
+        self.assertGreater(spans[0][2], 0)
+        damaged = bytearray(guest)
+        struct.pack_into("<I", damaged, pos + 128 + 8, 0xFFFFFFFF)
+        with self.assertRaises(ValueError):
+            resolve_runtime(hosts, damaged, key, digest(data), 1)
+
     def test_same_guest_on_two_host_families(self) -> None:
         """Synthetic bindings exercise the selector, not a physical CX CAS release."""
         with tempfile.TemporaryDirectory() as tmp:
