@@ -2,6 +2,8 @@
 
 This is a development build. Back up your records and keep the previous release.
 
+**Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
+
 Keep `boot/` and back up your documents on the original OS. From W54 or W55, replace `launcher.tns` and `runtime/guest.pnrt.tns` together. From earlier versions, copy the launcher and both runtime files from the full package.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.

@@ -2,6 +2,8 @@
 
 ## 从旧版更新
 
+**更新后只剩 Create New Boot Record**　先保留 `boot/`。在 [Scratchpad] → About phoeNirvana 查看当前启动器的 SHA。若仍是旧版，退出启动器，只替换原目录里的 `launcher.tns`。确认 `runtime/` 里同时有 `host.pnrt.tns` 和配套的 `guest.pnrt.tns`。启动器会自动找回与已识别系统匹配的记录，无需重新建盘。
+
 回到原厂系统，保留 `boot/`。更新包只覆盖 `launcher.tns` 和 `runtime/guest.pnrt.tns`。请同时更换这两个文件。
 
 - 从 W54 或 W55 更新可保留 `runtime/host.pnrt.tns`。更早的安装请从完整包复制两个运行文件和启动器。

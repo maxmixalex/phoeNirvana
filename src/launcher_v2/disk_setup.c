@@ -212,7 +212,23 @@ struct browser {
         struct instance records[MAX_RECORDS];
     };
     unsigned count, systems;
+    enum pn_catalog_issue issue;
 };
+/* Keep Settings available, including About, even with a broken installation.
+ * The catalog shares memory with records, so retain the reason separately. */
+static const char* issue_text(const struct browser* b) {
+    if (b->issue == PN_CATALOG_HOST)
+        return "Check runtime/host.pnrt.tns";
+    if (b->issue == PN_CATALOG_GUEST)
+        return "Check runtime/guest.pnrt.tns";
+    if (b->issue == PN_CATALOG_MISMATCH)
+        return "Launcher and runtime do not match.";
+    if (b->issue == PN_CATALOG_OS_DIR)
+        return "Cannot read the os/ folder.";
+    if (b->issue == PN_CATALOG_PATH)
+        return "Move launcher.tns to a shorter path.";
+    return "No supported OS in os/.";
+}
 static int join(char* out, unsigned limit, const char* dir, const char* child) {
     unsigned n = length(dir);
     if (!n || n + length(child) + 2 > limit)
@@ -771,7 +787,7 @@ static int global_settings(struct browser* b) {
             for (unsigned i = 0; i < b->systems; ++i)
                 systems[i] = b->images[i].info.label;
             ui->mode = PN_MENU_SYSTEMS;
-            rc = ui->menu(ui, options[1], "No supported OS in os/.", systems, b->systems);
+            rc = ui->menu(ui, options[1], issue_text(b), systems, b->systems);
             ui->mode = PN_MENU_LIST;
             if (rc < 0)
                 return -1;
@@ -939,15 +955,20 @@ static int manager(struct browser* b) {
     ui->remember = 0;
     ui->mode = PN_MENU_LIST;
     ui->edit_name = 0;
-    if (!pn_catalog_read(&b->catalog, b->os, ui) || !discover(b, 0))
+    int available = pn_catalog_read(&b->catalog, b->os, ui);
+    b->issue = b->catalog.issue;
+    if (available && !discover(b, 0)) {
+        b->issue = PN_CATALOG_OS_DIR;
         b->systems = 0;
-    (void)pn_mkdir(b->boot, 0700);
+    }
+    if (b->systems)
+        (void)pn_mkdir(b->boot, 0700);
     (void)load_note(ui->prefs, &b->note);
     uint32_t selected = b->note.last;
     int first = !ui->force_menu;
     for (;;) {
         b->count = 0;
-        if (!discover(b, 1))
+        if (b->systems && !discover(b, 1))
             return stop(ui, "Cannot read the boot folder.");
         const char* items[MAX_RECORDS + 1];
         ui->cursor = 0;
@@ -963,7 +984,8 @@ static int manager(struct browser* b) {
         items[b->count] = "Create New Boot Record...";
         first = 0;
         ui->mode = PN_MENU_BOOT;
-        int rc = ui->menu(ui, "Boot Manager", "", items, b->count + 1);
+        const char* detail = b->systems ? "" : issue_text(b);
+        int rc = ui->menu(ui, "Boot Manager", detail, items, b->count + 1);
         ui->mode = PN_MENU_LIST;
         ui->countdown = 0;
         unsigned k = ui->cursor;
@@ -981,6 +1003,14 @@ static int manager(struct browser* b) {
             k = rc - 1;
         }
         if (k == b->count) {
+            if (!b->systems && b->issue != PN_CATALOG_OK) {
+                const char* hint = b->issue == PN_CATALOG_MISMATCH
+                                       ? "Use launcher.tns and guest.pnrt.tns\nfrom the same update."
+                                       : detail;
+                if (rc != PN_MENU_OPTIONS && alert(b, "Boot Manager", hint) < 0)
+                    return -1;
+                continue;
+            }
             if (rc != PN_MENU_OPTIONS && new_record(b, 0, &selected) < 0)
                 return -1;
             continue;

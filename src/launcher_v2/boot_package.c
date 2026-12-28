@@ -104,29 +104,45 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
     memcpy(p->host+n-2,"runtime/host.pnrt.tns",sizeof("runtime/host.pnrt.tns"));
     memcpy(p->guest+n-2,"runtime/guest.pnrt.tns",sizeof("runtime/guest.pnrt.tns"));
     struct index index;
+    if(catalog)catalog->issue=PN_CATALOG_HOST;
     if(!read_at(p->host,0,&index,sizeof(index))||!same8(index.magic,"PNHOST02")||
        !resident(&index,PN_BOARD_MODEL(ui->product),&p->h))return 0;
+    if(catalog)catalog->issue=PN_CATALOG_GUEST;
     void* f=pn_fopen(p->guest,"rb");
     if(!f)return 0;
-    int ok=pn_fread(&index,1,sizeof(index),f)==sizeof(index)&&same8(index.magic,"PNGUES03");
+    int ok=pn_fread(&index,1,sizeof(index),f)==sizeof(index);
+    if(ok&&!same8(index.magic,"PNGUES03")){
+        if(catalog)catalog->issue=PN_CATALOG_MISMATCH;
+        ok=0;
+    }
     unsigned count=0;
+    int unreadable=0, mismatch=0;
     for(unsigned i=0;ok && i<PN_RUNTIME_SLOTS;i++){
         const struct part* g=&index.parts[i];
         if(!valid(g)||(!catalog && g->id!=p->os.id)||g->n<=128||
            !g->prefix||g->prefix>=g->n-128||g->off<sizeof(index)+sizeof(p->profile))continue;
-        struct pn_runtime_profile profile;
-        if(pn_fseek(f,g->off-sizeof(profile),0)||
-           pn_fread(&profile,1,sizeof(profile),f)!=sizeof(profile)||
-           !compatible(ui,profile.family,g->id)||!profile.label[0]||profile.label[27])continue;
+        struct { struct pn_runtime_profile profile; uint8_t header[128]; } row;
+        /* At discovery read the adjacent header in the same request. Other
+         * paths already read it into the staging buffer before handoff. */
+        unsigned bytes=catalog?sizeof(row):sizeof(row.profile);
+        if(pn_fseek(f,g->off-sizeof(row.profile),0)||pn_fread(&row,1,bytes,f)!=bytes){
+            unreadable=1;
+            continue;
+        }
+        const struct pn_runtime_profile* profile=&row.profile;
+        if(!compatible(ui,profile->family,g->id)||!profile->label[0]||profile->label[27])continue;
 #ifdef PN_PAIRED_DECODE
-        if(!released(g->id,&profile,0))continue;
+        if(!released(g->id,profile,catalog?row.header:0)){
+            mismatch=1;
+            continue;
+        }
 #endif
         if(catalog){
-            catalog->profiles[count]=profile;
+            catalog->profiles[count]=*profile;
             catalog->ids[count]=g->id;
         }else{
-            if(!matches(&profile,&p->os))continue;
-            p->profile=profile;
+            if(!matches(profile,&p->os))continue;
+            p->profile=*profile;
             p->g=*g;
         }
         count++;
@@ -134,6 +150,7 @@ static int profiles(const char* path,unsigned n,const struct pn_disk_progress* u
     if(pn_fclose(f)||!ok)return 0;
     if(!catalog)return count==1;
     catalog->count=count;
+    catalog->issue=mismatch?PN_CATALOG_MISMATCH:unreadable?PN_CATALOG_GUEST:PN_CATALOG_OK;
     return count!=0;
 }
 int pn_catalog_read(struct pn_os_catalog* catalog,const char* dir,const struct pn_disk_progress* ui){
@@ -141,6 +158,7 @@ int pn_catalog_read(struct pn_os_catalog* catalog,const char* dir,const struct p
     unsigned n=0;
     while(dir[n])n++;
     catalog->count=0;
+    catalog->issue=PN_CATALOG_PATH;
     return profiles(dir,n,ui,&plan,catalog);
 }
 static void describe(const struct os* o,const struct pn_runtime_profile* p,struct pn_os_info* info){

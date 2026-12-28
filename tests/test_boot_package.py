@@ -102,6 +102,41 @@ class Package(unittest.TestCase):
             src = folder / "arbitrary.pnos.tns"
             src.write_bytes(pnos(CM, body, b"ignored", digest(body), manifest, 0))
             self.assertEqual(int(subprocess.check_output([run, root, "ok", "1one;111"])), 0)
+            # A partial update must identify the broken pair and leave an
+            # existing disk and the last selection alone. Restoring the pair
+            # should make the same record bootable without re-registering it.
+            disk = root / "documents/boot/one/disk.pnvd.tns"
+            state = root / "documents/boot/state.pnbr.tns"
+            initial = disk.read_bytes(), state.read_bytes()
+            guest_file = rt / "guest.pnrt.tns"
+            active = guest_file.read_bytes()
+
+            def trace_issue(keys: str = "g200x") -> str:
+                result = subprocess.run(
+                    [run, root, "ok", keys],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env={**system.environ, "PN_TRACE": "1", "PN_WRITE_COUNT": "1"},
+                )
+                self.assertEqual(int(result.stdout), -1)
+                self.assertIn("written=0", result.stderr)
+                return result.stderr
+
+            guest_file.write_bytes(b"PNGUES02" + active[8:])
+            self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
+            self.assertIn("from the same update.", trace_issue("1x"))
+            guest_file.write_bytes(active[:32])
+            self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
+            guest_file.unlink()
+            self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
+            guest_file.write_bytes(active)
+            host_file = rt / "host.pnrt.tns"
+            missing = host_file.rename(rt / "missing")
+            self.assertIn("Check runtime/host.pnrt.tns", trace_issue())
+            missing.rename(host_file)
+            self.assertEqual((disk.read_bytes(), state.read_bytes()), initial)
+            self.assertEqual(int(subprocess.check_output([run, root, "ok", "!"])), 0)
             self.assertEqual(int(subprocess.check_output([run, root, "cx", "!"])), -1)
             src.write_bytes(pnos(CM, body, b"", digest(b"other"), manifest, 0))
             self.assertEqual(int(subprocess.check_output([run, root, "ok", "!"])), -1)

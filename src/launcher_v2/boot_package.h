@@ -15,10 +15,19 @@ struct pn_runtime_profile {
     uint8_t identity[32];
     char label[28];
 };
+enum pn_catalog_issue {
+    PN_CATALOG_OK,
+    PN_CATALOG_PATH,
+    PN_CATALOG_HOST,
+    PN_CATALOG_GUEST,
+    PN_CATALOG_MISMATCH,
+    PN_CATALOG_OS_DIR
+};
 struct pn_os_catalog {
     struct pn_runtime_profile profiles[PN_RUNTIME_SLOTS];
     uint32_t ids[PN_RUNTIME_SLOTS];
     unsigned count;
+    enum pn_catalog_issue issue;
 };
 int pn_catalog_read(struct pn_os_catalog*, const char* dir, const struct pn_disk_progress*);
 int pn_catalog_probe(const struct pn_os_catalog*, const char* path, struct pn_os_info* info);

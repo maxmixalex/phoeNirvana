@@ -576,6 +576,10 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
         legend(s, 76, "[Esc]", "Back");
         legend(s, 185, "[On]", "Exit");
     } else if (mode == PN_MENU_BOOT) {
+        if (count == 1 && *detail) {
+            center(s, detail, 119, INK, BOLD);
+            center(s, "Boot records are hidden.", 141, INK, CELL);
+        }
         boot_caption(s, delay);
         legend(s, 6, "[Enter]", "Boot");
         legend(s, 94, "[Menu]", "Options");
