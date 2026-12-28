@@ -42,7 +42,7 @@ static int report(int rc, const char* text) {
     msg[n++] = '(';
     unsigned v = (unsigned)(rc < 0 ? -rc : rc);
     for (unsigned nibbles = 4; nibbles > 0; nibbles--)
-        msg[n++] = (uint8_t)"0123456789ABCDEF"[(v >> (4 * (nibbles - 1))) & 15u];
+        msg[n++] = (uint8_t) "0123456789ABCDEF"[(v >> (4 * (nibbles - 1))) & 15u];
     msg[n++] = ')';
     msg[n] = 0;
     unsigned old = interrupts(0);
@@ -337,6 +337,7 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
     if (!rc) {
         struct cx_transfer* t = (void*)descriptor.data;
         memset(t, 0, sizeof(*t));
+        t->os_id = ui->os_id;
         rc = reserve_input(t, bytes, ui->live);
         if (!rc) {
             pn_image_begin(ui, t->part[0].data, t->part[0].size);

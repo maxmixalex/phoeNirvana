@@ -10,8 +10,7 @@ import unicorn as un
 from boot_layers import apply
 from unicorn import arm_const as arm
 
-from cx_guest.check_prefetch import stage_tags
-from cx_guest.diagnostics import install
+from cx_guest.diagnostics import install, stage_tags
 from cx_guest.mount_progress import COUNTS
 from cx_guest.splash import lookup
 

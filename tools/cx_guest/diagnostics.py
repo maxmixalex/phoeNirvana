@@ -1,5 +1,6 @@
-"""Install first-generation CX startup services in the Non-CAS runtime layer."""
+"""Install first-generation CX startup services and bind guest diagnostics."""
 
+import re
 import struct
 import subprocess
 from pathlib import Path
@@ -9,6 +10,8 @@ from cx_guest.boot import BASE, BUILD, ROOT, branch
 from cx_guest.channels import bind_channels
 from cx_guest.display import install_display
 from cx_guest.mount_progress import install_gateway
+from cx_guest.power import END as POWER_END
+from cx_guest.power import START as POWER_START
 from cx_guest.power import install_power
 from cx_guest.splash import LIMIT, lookup
 from cx_guest.usb_power import install_usb_power
@@ -51,6 +54,23 @@ RETURN_HOOKS = {
     0x116D07CC: (0xEBFFFE0B, "pn_cx_return_gate", False),
     0x116D1DF4: (0xE10F0000, "pn_cx_return_failed", False),
 }
+
+
+def stage_tags() -> tuple[int, int]:
+    """Use the same journal tags as the linked guest and launcher reader."""
+    tags = (ROOT / "src/cx64_boot/pn_cx_stage.h").read_text()
+    words = dict(re.findall(r"PN_STAGE_BUILD_TAG([01])\s+(0x\w+)", tags))
+    return int(words["0"], 16), int(words["1"], 16)
+
+
+def bind_stage_tags(image: bytearray, os_id: int) -> None:
+    """Bind both compiled tag comparisons without changing the retained ABI."""
+    reference, build = stage_tags()
+    pair = struct.pack("<II", reference, build)
+    for start, end in ((POWER_START, POWER_END), (TRACE, LIMIT)):
+        if image.count(pair, start - BASE, end - BASE) != 1:
+            raise ValueError(f"unexpected CX stage tag literals in {start:#x}")
+        struct.pack_into("<I", image, image.index(pair, start - BASE, end - BASE), os_id)
 
 
 def install(image: bytearray, out: Path, font: Path) -> None:

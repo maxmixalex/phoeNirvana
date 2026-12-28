@@ -6,6 +6,8 @@ from pathlib import Path
 
 from cx_guest.board_flags import END, START, product_reads, read_field
 from cx_guest.boot import BASE, branch
+from cx_guest.diagnostics import bind_stage_tags
+from cx_guest.display import DISPLAY, LIMIT, link_display
 
 _DISPLAY = 0x11490000
 _SURFACE = 0x114FE000
@@ -100,6 +102,8 @@ def derive(
     maps: Path,
     stem: str,
     *,
+    work: Path,
+    os_id: int,
     symbols: dict[int, int],
     debug_allow_cas: bool,
     welcome: bytes | None = None,
@@ -168,13 +172,20 @@ def derive(
             value = BASE + len(out)
         _put(out, loc, value)
 
-    for i in operations["surfaces"]:
+    # The display is linked from source for every guest. Discard stale
+    # literal offsets in older private maps, even when the object changes size.
+    def legacy_sites(group: str) -> list[int]:
+        return [i for i in operations[group] if not DISPLAY <= BASE + i < LIMIT]
+
+    for i in legacy_sites("surfaces"):
         _put(out, move(BASE + i), _word(template, BASE + i) + surface_shift)
-    for i in operations["pointers"]:
+    for i in legacy_sites("pointers"):
         _put(out, move(BASE + i), move(_word(template, BASE + i)))
-    for i in operations["jumps"]:
+    for i in legacy_sites("jumps"):
         w = _word(template, BASE + i)
         _put(out, BASE + i, _redirect(w, BASE + i, move(_dest(w, BASE + i))))
+    link_display(out, work, move)
+    bind_stage_tags(out, os_id)
     bind_board(
         out,
         raw,

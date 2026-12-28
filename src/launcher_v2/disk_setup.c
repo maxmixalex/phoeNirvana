@@ -364,6 +364,7 @@ static int resolve(struct browser* b, const struct instance* d) {
     put(ui->payload, b->images[d->os].file);
     put(ui->disk_name, d->name);
     ui->instance_id = d->disk.id;
+    ui->os_id = b->images[d->os].info.os_id;
     return 1;
 }
 static int alert(struct browser* b, const char* title, const char* desc) {
@@ -409,7 +410,11 @@ static int choose_os(struct browser* b, const char* title, int except) {
         return alert(b, title,
                      except < 0 ? "Place a supported PNOS in os/."
                                 : "No other supported version in os/.");
-    int rc = b->ui->menu(b->ui, title, "Select a system", items, n);
+    struct pn_disk_progress* ui = b->ui;
+    unsigned previous = ui->mode;
+    ui->mode = PN_MENU_PICK_SYSTEM;
+    int rc = ui->menu(ui, title, "", items, n);
+    ui->mode = previous;
     return rc > 0 ? (int)map[rc - 1] + 1 : rc;
 }
 static int edit_name(struct browser* b, const char* title, char* stem, char dir[128]) {

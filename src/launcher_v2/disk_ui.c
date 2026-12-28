@@ -495,11 +495,13 @@ static int edit(struct pnla_state* a, const volatile uint16_t* keys, const char*
 struct layout {
     unsigned rows, top, line, start, shown;
 };
+static int system_list(unsigned mode) {
+    return mode == PN_MENU_SYSTEMS || mode == PN_MENU_PICK_SYSTEM;
+}
 static struct layout list_layout(unsigned count, unsigned mode, unsigned cursor,
                                  const char* detail) {
     /* Lists without a prompt start on the same row as the boot records. */
-    int compact =
-        mode == PN_MENU_BOOT || mode == PN_MENU_SYSTEMS || (mode == PN_MENU_LIST && !*detail);
+    int compact = mode == PN_MENU_BOOT || system_list(mode) || (mode == PN_MENU_LIST && !*detail);
     unsigned rows = compact ? 7 : count > 6 ? 8 : 6;
     unsigned top = !compact && count <= 6 ? 94u : 76u;
     unsigned line = rows == 8 ? 13 : 15;
@@ -524,7 +526,7 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
         char* number = n + (k < 9);
         *number = '[';
         text(s, number, x, y + 2, highlight ? GOLD : BLUE, CELL);
-        x += mode == PN_MENU_SYSTEMS || k >= 9 ? 35 : 28;
+        x += system_list(mode) || k >= 9 ? 35 : 28;
     }
     const char* item = items[k];
     char short_name[40];
@@ -579,7 +581,8 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
         legend(s, 94, "[Menu]", "Options");
         legend(s, 194, "[Scratchpad]", "Setup");
     } else {
-        center(s, count > 6 ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE, CELL);
+        center(s, count > 6 && *detail ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE,
+               CELL);
         legend(s, 28, "[Enter]", "Select");
         legend(s, 142, "[Esc]", "Back");
         legend(s, 233, "[On]", "Exit");

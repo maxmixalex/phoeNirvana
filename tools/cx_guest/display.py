@@ -2,6 +2,7 @@
 
 import struct
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from cx_guest.board_io import CLOSE, OPEN
@@ -55,20 +56,39 @@ def display(work: Path, out: Path) -> list[str]:
     return args
 
 
-def compile_display(out: Path, *, plate: bool) -> Path:
+def _identity(pc: int) -> int:
+    return pc
+
+
+def compile_display(out: Path, *, plate: bool, move: Callable[[int], int] = _identity) -> Path:
+    # Reference addresses are symbol IDs. Resolve all native imports before
+    # linking, including constants that GCC could fold into instructions.
+    shift = move(0x114CC000) - 0x114CC000
+    imports = {
+        "pn_surface_shift": shift,
+        "pn_display_cursor": move(0x10009D1C),
+        "pn_display_task": move(0x11362B48) - 4,
+        "pn_display_panel": move(0x11363000) + 0x3D0,
+        "pn_display_timer": move(0x10006DE4),
+        "pn_display_request": move(0x10006DB8),
+        "pn_display_copy": move(0x10424BE8),
+        "pn_display_spi": move(0x10010838),
+        "pn_ssp_open": move(OPEN),
+        "pn_ssp_close": move(CLOSE),
+    }
     source = ROOT / "src/boot_display"
     elf = out.resolve() / "pn_cx_guest_display.elf"
     binary = elf.with_suffix(".bin")
     subprocess.run(
         [
             *BUILD,
+            f"-DPN_CX_SURFACE_SHIFT={shift:#x}",
+            *(f"-Wl,--defsym={key}={value:#x}" for key, value in imports.items()),
             *(
                 [
                     "-DPN_CX_BOOT_PLATE",
                     "-Wl,--undefined=pn_cx_ldf",
                     "-Wl,--undefined=pn_cx_display_timer",
-                    f"-Wl,--defsym=pn_ssp_open={OPEN:#x}",
-                    f"-Wl,--defsym=pn_ssp_close={CLOSE:#x}",
                     f"-Wl,--defsym=pnna_tick={SPLASH + 4:#x}",
                 ]
                 if plate
@@ -117,11 +137,17 @@ def install_display(image: bytearray, out: Path, font: Path) -> None:
             raise ValueError(f"unexpected paired display binding at {address:#x}")
     splash = build_splash(out, font, 0x116E8A80).read_bytes()
     image[SPLASH - BASE : 0x116CA400 - BASE] = splash.ljust(0x1400, b"\0")
-    binary = compile_display(out, plate=True)
+    link_display(image, out)
+
+
+def link_display(image: bytearray, out: Path, move: Callable[[int], int] = _identity) -> None:
+    """Link the display object and connect its entries to the selected guest."""
+    binary = compile_display(out, plate=True, move=move)
     symbols = lookup(binary.with_suffix(".elf"))
     handler = symbols["pn_cx_ldf"]
-    struct.pack_into("<I", image, 0x10006D38 - BASE, 0xE3A0C005)
-    struct.pack_into("<I", image, 0x10006D78 - BASE, symbols["pn_cx_display_timer"])
+    struct.pack_into("<I", image, move(0x10006D38) - BASE, 0xE3A0C005)
+    struct.pack_into("<I", image, move(0x10006D78) - BASE, symbols["pn_cx_display_timer"])
     struct.pack_into("<I", image, NDLESS_PROBE - BASE, symbols["pn_cx_lcd_bind"])
     image[DISPLAY - BASE : LIMIT - BASE] = binary.read_bytes().ljust(LIMIT - DISPLAY, b"\0")
-    struct.pack_into("<I", image, LDF_COPY - BASE, branch(LDF_COPY, handler, True))
+    site = move(LDF_COPY)
+    struct.pack_into("<I", image, site - BASE, branch(site, handler, True))

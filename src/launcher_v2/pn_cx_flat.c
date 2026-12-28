@@ -26,6 +26,10 @@ _Static_assert(DISK_COUNT_AT <= CX_LENGTH - 4 && GATE_COUNT_AT <= CX_LENGTH - 4,
 
 static struct cx_transfer transfer;
 
+uint32_t pn_cx_selected_os(void) {
+    return transfer.os_id;
+}
+
 /* The old host is gone, so all SDRAM except the live display and unread
  * input can now be reused. Move colliding blocks out of the destination
  * before gathering. A 64 MiB host has 256 aligned slots. At most 128 slots
@@ -103,12 +107,12 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
     if (!cx_input(bytes) || source < CX_RAM || source > CX_TOP - sizeof(transfer) ||
         (source & 4095u) || model != 1 || !n || n > PN_BOOT_CONTEXT_DRAM - PN_FINAL_TRAMPOLINE)
         pn_watchdog_reset_original();
+    memcpy(&transfer, (const void*)source, sizeof(transfer));
     /* The CX slot is first probed here, under physical addressing. It is
      * optional and has no bearing on the success or failure of launch. */
     if (pn_stage_begin())
         pn_stage_note(PN_STAGE_SRAM_BSS_READY, bytes, source);
     uint32_t control = pn_compressed_icache_enable();
-    memcpy(&transfer, (const void*)source, sizeof(transfer));
     if ((transfer.trailing && transfer.trailing != PNND_RESOURCE_BYTES) ||
         transfer.resource > transfer.trailing || !cx_input(bytes + transfer.trailing))
         pn_watchdog_reset_original();

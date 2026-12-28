@@ -414,6 +414,8 @@ def prepare(
                     inputs / "relocations",
                     stem,
                     debug_allow_cas=debug_allow_cas,
+                    work=out,
+                    os_id=key,
                     welcome=cx_welcome(out, stem, symbols),
                     symbols=symbols,
                 )

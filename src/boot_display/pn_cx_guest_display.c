@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * First-generation CX display owner for the non-CAS 6.4 guest.
+ * First-generation CX display owner for CX II guests.
  * Keep the model's inherited PL111 timing, scanout and power state. The
  * guest display supervisor owns the RGB565 row buffer and VCOMP sequence.
  */
@@ -163,7 +163,14 @@ void pn_cx_lcd_control(const uint32_t* device, uint32_t* request) {
  * startup transfers. Later black application frames belong to the OS. */
 #define STAGE (*(volatile uint32_t*)0x116ca3c8u)
 #define FRAME (*(volatile uint32_t*)0x116ca3ccu)
-#define DISPLAY ((const volatile uint32_t*)0x11362b44u)
+/* Bind the service and its self pointer to one linker symbol. A compiled
+ * address can otherwise survive as arithmetic on an unrelated constant. */
+extern const volatile uint32_t pn_display_task[];
+extern volatile uint32_t pn_display_panel[];
+extern void pn_display_timer(uint32_t id);
+extern void pn_display_request(void);
+extern void pn_display_copy(void*, const void*, uint32_t);
+extern void pn_display_spi(void);
 #define FRAME_BYTES (WIDTH * HEIGHT * 2u)
 extern void pnna_tick(void);
 
@@ -171,7 +178,6 @@ extern void pnna_tick(void);
  * at startup. LCDUPBASE is the programmed address, not a scan position.
  * A fresh LNBU after publication makes the previous page writable. */
 #define PAIR ((volatile uint32_t*)PN_CX_FLIP)
-#define PANEL ((volatile uint32_t*)0x113633d0u)
 #define NEXT_BASE 4u
 
 /* The paired guest originally asks for one VCOMP every ten OS ticks.
@@ -184,7 +190,7 @@ void pn_cx_display_timer(uint32_t id) {
         --burst;
     else if ((skip ^= 1u))
         return;
-    ((void (*)(uint32_t))0x10006de4u)(id);
+    pn_display_timer(id);
 }
 
 static void drain_writes(void) {
@@ -195,19 +201,21 @@ static __attribute__((noinline)) int present_ui(struct pncx_scanout* out, const 
                                                 void* arg) {
     uint32_t back = PAIR[0], front = out->base;
     if (!back || (front != PN_CX_FRONT_BASE && front != back) ||
-        arg != (const void*)(DISPLAY + 1) || (uintptr_t)src != DISPLAY[2] ||
+        arg != (const void*)(pn_display_task + 1) || (uintptr_t)src != pn_display_task[2] ||
         STAGE != PNBA_STAGE_END || !pn_cx_lcd_probe() || LCD[4] != front ||
-        PANEL[0] != (uintptr_t)LCD || PANEL[1] != front || PANEL[2] != front)
+        pn_display_panel[0] != (uintptr_t)LCD || pn_display_panel[1] != front ||
+        pn_display_panel[2] != front)
         return pncx_present_ui(out, src, pn_cx_cached(front));
 
     if (PAIR[1] && !(LCD[8] & NEXT_BASE)) {
         /* A second notification arrived before the previous base latched.
          * Request another native VCOMP without polling or holding off IRQ. */
-        ((void (*)(void))0x10006db8u)();
+        pn_display_request();
         return 1;
     }
-    if (!burst && (out->control & 0x100u) && !((uintptr_t)src & 3u) && DISPLAY[4] == FRAME_BYTES &&
-        (uintptr_t)src >= 0x10000000u && (uintptr_t)src <= 0x14000000u - FRAME_BYTES) {
+    if (!burst && (out->control & 0x100u) && !((uintptr_t)src & 3u) &&
+        pn_display_task[4] == FRAME_BYTES && (uintptr_t)src >= 0x10000000u &&
+        (uintptr_t)src <= 0x14000000u - FRAME_BYTES) {
         if (!pn_cx_different(out->pixels, src, out->stride))
             return 1;
         burst = 5;
@@ -224,7 +232,7 @@ static __attribute__((noinline)) int present_ui(struct pncx_scanout* out, const 
     }
     /* pncx_present_ui drained the WT pixel stores. Keep the guest's
      * CPU and DMA descriptors paired for direct writers and PM restore. */
-    PANEL[1] = PANEL[2] = next;
+    pn_display_panel[1] = pn_display_panel[2] = next;
     LCD[4] = next;
     LCD[5] = next;
     drain_writes();
@@ -316,8 +324,8 @@ ENTRY("bind") int pn_cx_lcd_bind(void) {
         volatile uint32_t* branch = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0xa6cu);
         volatile uint32_t* send = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ad80u);
         volatile uint32_t* mirror = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ae48u);
-        if (*branch != 0x1a000006u || *mirror || *send != 0x10010838u || !DISPLAY[2] ||
-            DISPLAY[4] != FRAME_BYTES)
+        if (*branch != 0x1a000006u || *mirror || *send != (uintptr_t)pn_display_spi ||
+            !pn_display_task[2] || pn_display_task[4] != FRAME_BYTES)
             return 0;
         *mirror = (uintptr_t)&LCD[4];
         *send = (uintptr_t)panel_write;
@@ -330,9 +338,9 @@ static int boot_pair(uint32_t front, const void* back) {
     return STAGE && STAGE < PNBA_STAGE_END && FRAME == front && LCD[4] == front &&
            (front == PN_CX_FRONT_BASE || front >= 0x11700000u) &&
            front <= 0x14000000u - FRAME_BYTES && !(front & 7u) &&
-           DISPLAY[0] == (uint32_t)(uintptr_t)(DISPLAY + 1) && DISPLAY[2] == src &&
-           DISPLAY[4] == FRAME_BYTES && !(src & 3u) && src >= 0x10000000u &&
-           src <= 0x14000000u - FRAME_BYTES &&
+           pn_display_task[0] == (uint32_t)(uintptr_t)(pn_display_task + 1) &&
+           pn_display_task[2] == src && pn_display_task[4] == FRAME_BYTES && !(src & 3u) &&
+           src >= 0x10000000u && src <= 0x14000000u - FRAME_BYTES &&
            (src + FRAME_BYTES <= front || front + FRAME_BYTES <= src) && pn_cx_lcd_probe();
 }
 
@@ -352,7 +360,7 @@ void pn_cx_ldf(void* dst, const void* src, uint32_t n) {
         return;
     }
     pnba_unlock(old);
-    ((void (*)(void*, const void*, uint32_t))(uintptr_t)0x10424be8u)(dst, src, n);
+    pn_display_copy(dst, src, n);
 }
 
 static uint32_t parked;
@@ -361,7 +369,7 @@ static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, c
     if (STAGE == PNBA_STAGE_END && !parked)
         return 0;
     volatile uint32_t* cursor = LCD + 0xc10 / 4;
-    if (arg == (const void*)(DISPLAY + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
+    if (arg == (const void*)(pn_display_task + 1) && boot_pair(out->base, src) && pnba_blank(src)) {
         if (STAGE >= PNBA_STAGE_DOCUMENTS && (LCD[0xc00 / 4] & 1u))
             pnba_park_clock(cursor, out->stride, &parked);
         /* A blank transfer keeps the plate alive even when no filesystem
@@ -369,7 +377,7 @@ static __attribute__((noinline)) int keep_boot(const struct pncx_scanout* out, c
         pnna_tick();
         return 1;
     }
-    if (STAGE && arg == (const void*)(DISPLAY + 1)) {
+    if (STAGE && arg == (const void*)(pn_display_task + 1)) {
         STAGE = PNBA_STAGE_END;
         pnba_release_clock(cursor, out->stride, parked);
         parked = 0;
@@ -413,14 +421,14 @@ void pn_cx_lcd_cursor(const uint32_t* device, uint32_t* request) {
     if (op == 1004 && cursor && !parked && STAGE >= PNBA_STAGE_DOCUMENTS &&
         STAGE < PNBA_STAGE_END) {
         uint32_t old = pnba_lock();
-        if (boot_pair(lcd[4], (const void*)(uintptr_t)DISPLAY[2]))
+        if (boot_pair(lcd[4], (const void*)(uintptr_t)pn_display_task[2]))
             pnba_park_clock(lcd + 0xc10 / 4, pncx_stride(lcd), &parked);
         pnba_unlock(old);
     }
 #endif
     if (!cursor || (op != 1001 && op != 1002 && op != 1005)) {
-        typedef void (*Native)(const uint32_t*, uint32_t*);
-        ((Native)(uintptr_t)0x10009d1cu)(device, request);
+        extern void pn_display_cursor(const uint32_t*, uint32_t*);
+        pn_display_cursor(device, request);
         if ((op != 1 && op != 101) || request[2] || !cursor)
             return;
     }

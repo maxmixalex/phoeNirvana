@@ -186,6 +186,7 @@ def build(
             CM / "src/compressed_sram.S",
             APP / "pn_cx_flat.c",
             "-DPN_CX_RETAINED",
+            "-DPN_CX_SRAM",
             CM / "src/stage_record.c",
             SRC / "cx64_boot/decoder.c",
             SRC / "boot_display/pn_boot_animation.c",

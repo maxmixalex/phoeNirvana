@@ -2,26 +2,37 @@
 
 import struct
 import sys
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import unicorn as un
 from boot_layers import apply
-from guest_memory import FLIP
-from guest_memory import FRONT as FIRST
+from guest_memory import FLIP, FRONT
 from unicorn import arm_const as arm
 
 from cx_guest.boot import BASE
-from cx_guest.display import DISPLAY, LDF_COPY, NDLESS_PROBE, install_display
+from cx_guest.diagnostics import stage_tags
+from cx_guest.display import DISPLAY, LIMIT, NDLESS_PROBE, install_display
 
 LCD, TIMER = 0xC0000000, 0x900D0024
-STAGE, TICK, TASK = 0x116CA3C8, 0x116C9000, 0x11362B44
-FRONT, UI, LDF = 0x12200010, 0x12300010, 0x12400010
+STAGE, TICK = 0x116CA3C8, 0x116C9000
+UI, LDF = 0x12300010, 0x12400010
 STACK, DONE = 0x1280FF00, 0x12800000
 FRAME_BYTES = 320 * 240 * 2
 
 
-def verify(image: bytes, columns: bool) -> None:
+def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
+    # Use the supervisor literal in the shipped guest, not the driver's own
+    # idea of that address. A template-only test missed 6.2's different BSS.
+    task = struct.unpack_from("<I", image, 0x6D08)[0]
+    shift = 0x300000 if len(image) == 0x1800000 else 0
+    front = FRONT + shift
+    copy_args = struct.pack("<II", 0xE5941004, 0xE3A02B96)
+    site = image.index(copy_args, 0x2EB00, 0x2ED00) + 8
+    ldf_copy = BASE + site
+    call = struct.unpack_from("<I", image, site)[0]
+    assert call >> 24 == 0xEB and DISPLAY <= ldf_copy + 8 + 4 * (call & 0xFFFFFF) < LIMIT
     cpu = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
     cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
     cpu.mem_map(BASE, 0x1800000)
@@ -29,7 +40,7 @@ def verify(image: bytes, columns: bool) -> None:
     for address in (LCD, TIMER & ~4095, 0x90030000):
         cpu.mem_map(address, 4096)
     cpu.mem_map(DONE, 0x10000)
-    for address in (FRONT, UI, LDF):
+    for address in (UI, LDF):
         cpu.mem_map(address & ~4095, 0x26000)
 
     def word(address: int) -> int:
@@ -44,15 +55,15 @@ def verify(image: bytes, columns: bool) -> None:
         cpu.reg_write(arm.UC_ARM_REG_LR, DONE)
         for n, value in enumerate(args):
             cpu.reg_write(arm.UC_ARM_REG_R0 + n, value)
-        end = pc + 4 if pc == LDF_COPY else DONE
+        end = pc + 4 if pc == ldf_copy else DONE
         cpu.emu_start(pc, end, count=3000000)
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == end
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 0xFF == 0x13
 
     def transfer() -> None:
-        put(STACK, 0, TASK + 4)
-        run(DISPLAY + 0x300, 0, UI, FRONT, FRAME_BYTES)
+        put(STACK, 0, task + 4)
+        run(DISPLAY + 0x300, 0, UI, front, FRAME_BYTES)
         assert cpu.reg_read(arm.UC_ARM_REG_R0) == 0
 
     device, descriptor, cursor, command, tile = (DONE + i * 0x100 for i in range(1, 6))
@@ -63,7 +74,7 @@ def verify(image: bytes, columns: bool) -> None:
         assert word(command + 8) == 0
 
     def frame() -> bytes:
-        src = bytes(cpu.mem_read(FRONT, FRAME_BYTES))
+        src = bytes(cpu.mem_read(front, FRAME_BYTES))
         if not columns:
             return src
         return b"".join(
@@ -76,13 +87,13 @@ def verify(image: bytes, columns: bool) -> None:
         319 if columns else 239,
         (239 if columns else 319) << 16,
         0,
-        FRONT,
-        FRONT,
-        0x392D,
+        front,
+        front,
+        0x92D if columns else 0x392D,
     )
     put(TIMER, 65535)
     put(0x116E8A80, 0x52424E50, 5)
-    put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
+    put(task, task + 4, 0, UI, 0, FRAME_BYTES)
     # The live panel supplies a DMA-visible frame. Only the paired resource
     # on column hardware may receive the first-generation send callback.
     put(0x11500D04, 0x1A000006)
@@ -98,7 +109,7 @@ def verify(image: bytes, columns: bool) -> None:
     send = word(0x1151B018)
     if columns:
         assert DISPLAY <= send < DISPLAY + 0x1B00
-        assert word(word(0x1151B0E0)) == FRONT
+        assert word(word(0x1151B0E0)) == front
         selector, ssp, gate, bus = 0x90000094, 0x90040000, 0x900A0004, 0x900B0018
         for address in (selector, ssp, gate, bus):
             cpu.mem_map(address & ~4095, 4096)
@@ -143,9 +154,9 @@ def verify(image: bytes, columns: bool) -> None:
         cpu.hook_del(hook)
         # The W compatibility exit changes axes before restoring PL111.
         # Its square frame must not reappear in the native layout.
-        square, n = 0x114CC000, 320 * 320 * 2
+        square, n = front, 320 * 320 * 2
         put(bus, 0x101)
-        put(0x114FFF30, square | 0xFFA)
+        put(0x114FFF30 + shift, square | 0xFFA)
         cpu.mem_write(square, bytes([0x53]) * n)
         tail = word(square + n)
         run(send, 0xB0, tile, 2)
@@ -156,20 +167,36 @@ def verify(image: bytes, columns: bool) -> None:
     else:
         assert send == 0x10010838
     put(STAGE, 0, 0)
+    if os_id is not None:
+        # Exercise the packaged observer at the reported first transfer and
+        # across a 32-call boundary. Extra LCD ticks must not advance PNST.
+        slot = 0x90030F00
+        calls = 0x1153B088
+        cpu.mem_map(0x90060000, 4096)
+        put(0x90060004, 0x173CAC71)
+        put(slot, 0x54534E50, 0x400001, 1, 1, os_id, stage_tags()[1], 63)
+        crc = zlib.crc32(cpu.mem_read(slot, 56))
+        put(slot + 56, crc, (crc ^ 0xFFFFFFFF) | 1)
+        for completed, expected, seq in ((27, 27, 2), (31, 27, 2), (32, 32, 3), (32, 32, 3)):
+            put(calls, completed)
+            run(TICK)
+            assert word(slot + 12) == seq and word(slot + 16) == os_id
+            assert word(slot + 24) == 65 and word(slot + 48) == expected
+            assert word(slot + 56) == zlib.crc32(cpu.mem_read(slot, 56))
     run(TICK)
-    assert word(STAGE) == 14 and word(STAGE + 4) == FRONT
+    assert word(STAGE) == 14 and word(STAGE + 4) == front
     initial = frame()
     # Preserve the logo, moving bar and actual paired caption glyphs.
     for y, end in ((45, 115), (120, 127), (134, 147)):
         assert any(initial[y * 640 : end * 640])
     cpu.mem_write(LDF, b"\x1f\x00" * (FRAME_BYTES // 2))
-    run(LDF_COPY, UI, LDF, FRAME_BYTES)
+    run(ldf_copy, UI, LDF, FRAME_BYTES)
     plate = frame()
     assert plate[:640] == b"\x1f\x00" * 320 and not any(cpu.mem_read(UI, FRAME_BYTES))
     assert all(
         not original or original == value for original, value in zip(initial, plate, strict=True)
     )
-    run(LDF_COPY, UI, LDF, FRAME_BYTES)
+    run(ldf_copy, UI, LDF, FRAME_BYTES)
     assert frame() == plate
     center = (160 << 16 | 120) if columns else (120 << 16 | 160)
     park = (153 << 16 | 164) if columns else (164 << 16 | 153)
@@ -203,7 +230,7 @@ def verify(image: bytes, columns: bool) -> None:
         assert word(STAGE) == stage
         last = frame()
         assert last[134 * 640 : 147 * 640] != animated[134 * 640 : 147 * 640]
-        run(LDF_COPY, UI, LDF, FRAME_BYTES)
+        run(ldf_copy, UI, LDF, FRAME_BYTES)
         transfer()
         assert word(LCD + 0xC10) == park and word(STAGE) == stage
         assert all(not a or a == b for a, b in zip(last, frame(), strict=True))
@@ -262,10 +289,10 @@ def verify(image: bytes, columns: bool) -> None:
         nonlocal written
         written += width
 
-    hook = cpu.hook_add(un.UC_HOOK_MEM_WRITE, count, begin=FRONT, end=FRONT + FRAME_BYTES - 1)
+    hook = cpu.hook_add(un.UC_HOOK_MEM_WRITE, count, begin=front, end=front + FRAME_BYTES - 1)
     transfer()
     assert written == 0
-    cpu.mem_write(FRONT + FRAME_BYTES - 2, b"\xff\xff")
+    cpu.mem_write(front + FRAME_BYTES - 2, b"\xff\xff")
     transfer()
     cpu.hook_del(hook)
     assert written == 16 and frame() == pixels
@@ -285,37 +312,54 @@ def verify(image: bytes, columns: bool) -> None:
 
     # No new-base event yet. Coalesce the request instead of drawing
     # into either page. After LNBU the previous page is available.
-    second, panel = 0x13EBE000, 0x113633D0
+    second, panel = 0x13EBE000, task + 0x88C
     cpu.mem_map(second, 320 * 320 * 2)
-    put(FLIP, second, 0)
-    put(panel, LCD, FIRST, FIRST)
-    put(LCD + 16, FIRST, FIRST)
+    put(FLIP + shift, second, 0)
+    put(panel, LCD, front, front)
+    put(LCD + 16, front, front)
     put(LCD + 32, 0)
-    put(TASK, TASK + 4, 0, UI, 0, FRAME_BYTES)
+    put(task, task + 4, 0, UI, 0, FRAME_BYTES)
     put(0x10006DB8, 0xE12FFF1E)
-    cpu.mem_write(FIRST, bytes(FRAME_BYTES))
+    cpu.mem_write(front, bytes(FRAME_BYTES))
 
     def present(base: int) -> None:
-        put(STACK, 0, TASK + 4)
+        put(STACK, 0, task + 4)
         run(DISPLAY + 0x300, 0, UI, base, FRAME_BYTES)
         assert cpu.reg_read(arm.UC_ARM_REG_R0) == 0
 
     cpu.mem_write(UI, b"\x55" * FRAME_BYTES)
-    present(FIRST)
+    present(front)
     assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == second
-    assert word(LCD + 40) == 4 and not any(cpu.mem_read(FIRST, FRAME_BYTES))
+    assert word(LCD + 40) == 4 and not any(cpu.mem_read(front, FRAME_BYTES))
     assert cpu.mem_read(second, FRAME_BYTES) == b"\x55" * FRAME_BYTES
     cpu.mem_write(UI, b"\xaa" * FRAME_BYTES)
     present(second)
-    assert word(LCD + 16) == second and not any(cpu.mem_read(FIRST, FRAME_BYTES))
+    assert word(LCD + 16) == second and not any(cpu.mem_read(front, FRAME_BYTES))
     put(LCD + 32, 4)
     present(second)
-    assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == FIRST
-    assert cpu.mem_read(FIRST, FRAME_BYTES) == b"\xaa" * FRAME_BYTES
+    assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == front
+    assert cpu.mem_read(front, FRAME_BYTES) == b"\xaa" * FRAME_BYTES
     assert cpu.mem_read(second, FRAME_BYTES) == b"\x55" * FRAME_BYTES
 
 
-if __name__ == "__main__":
+def verify_packages(files: Path) -> None:
+    from boot_package import unpack
+
+    packages = sorted((files / "os").glob("*.pnos.tns"))
+    if not packages:
+        raise ValueError("no PNOS packages")
+    for path in packages:
+        image = unpack(files, Path(path.name), family=1)
+        with path.open("rb") as stream:
+            os_id = struct.unpack("<8xI", stream.read(12))[0]
+        for columns in (False, True):
+            verify(image, columns, os_id)
+        print(path.name, "CX row/W boot plate, clock, UI handoff and page flips passed")
+
+
+if __name__ == "__main__" and sys.argv[1] == "--files":
+    verify_packages(Path(sys.argv[2]))
+elif __name__ == "__main__":
     inputs = Path(sys.argv[1])
     target = bytearray((inputs / "cx.bin").read_bytes())
     part = inputs / "noncas"

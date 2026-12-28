@@ -6,7 +6,6 @@ Run on the assembled non-CAS RAM image.
 """
 
 import argparse
-import re
 import struct
 import zlib
 from pathlib import Path
@@ -14,7 +13,8 @@ from pathlib import Path
 import unicorn as un
 from unicorn import arm_const as arm
 
-from cx_guest.boot import BASE, ROOT
+from cx_guest.boot import BASE
+from cx_guest.diagnostics import stage_tags
 
 SLOT = 0x90030F00
 TTBR = 0xA4004000
@@ -22,13 +22,6 @@ STOP = 0x103A26E8
 ABT_SP = 0x11F00000
 FAULT_PC = 0xE59FF018
 FRAME = 0x11EF0000
-
-
-def stage_tags() -> tuple[int, int]:
-    """Use the same journal tags as the linked guest and launcher reader."""
-    tags = (ROOT / "src/cx64_boot/pn_cx_stage.h").read_text()
-    words = dict(re.findall(r"PN_STAGE_BUILD_TAG([01])\s+(0x\w+)", tags))
-    return int(words["0"], 16), int(words["1"], 16)
 
 
 def verify(image: Path, w43: bool = False) -> None:

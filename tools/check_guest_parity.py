@@ -373,7 +373,7 @@ def check(cas: Path, noncas: Path) -> None:
 
 
 def check_release(files: Path) -> None:
-    from cx_guest.check_boot_plate import verify as plate
+    from cx_guest.check_boot_plate import verify_packages
     from cx_guest.check_prefetch import verify as prefetch
 
     with tempfile.TemporaryDirectory() as work:
@@ -382,8 +382,7 @@ def check_release(files: Path) -> None:
         noncas.write_bytes(unpack(files, Path("6.4.0.74.pnos.tns"), family=1))
         check(cas, noncas)
         prefetch(noncas)
-        for columns in (False, True):
-            plate(noncas.read_bytes(), columns)
+        verify_packages(files)
 
 
 if __name__ == "__main__":

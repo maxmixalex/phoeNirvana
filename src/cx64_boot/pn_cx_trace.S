@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * 6.4.0.74 Non-CAS overlay. Preserve the original flags, arguments and
+ * CX guest overlay. Preserve the original flags, arguments and
  * return address, including at the guest's common error dispatch. Use
  * private scratch in the splash reservation, never the abort stack for C.
  */
@@ -107,7 +107,7 @@ pn_cx_tick:
     cmp r4, ip
     bne .Lsample
     cmp r4, #1
-    bne .Lresume
+    bne .Ldocuments
     /* Show a slow mount even if a reset loses Fastboot RAM. */
     ldr ip, =0x1153b5fc
     ldr ip, [ip]
@@ -138,4 +138,23 @@ pn_cx_tick:
 #define PN_SYNC_RAM 0x04000000
 #include "../compat/pn_guest_gpio.inc"
 #include "../compat/pn_guest_usb_sync.inc"
+/* Like the CM document callback, keep a bounded sample of completed I/O.
+ * pn_cx_tick is also called by the display. Repeated frames with the same
+ * count must not update the retained slot or renew the watchdog. */
+.section .pn_doc_samples,"ax",%progbits
+.align 2
+.Ldocuments:
+    cmp r4, #5
+    bne .Lresume
+    ldr r5, =0x1153b088     /* pnsg_calls */
+    ldr r5, [r5]
+    lsr r5, r5, #5
+    ldr ip, .Lbucket
+    cmp r5, ip
+    beq .Lresume
+    str r5, .Lbucket
+    b .Lsample
+.Lbucket:
+    .word 0
+.ltorg
 .section .note.GNU-stack,"",%progbits
