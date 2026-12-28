@@ -42,7 +42,7 @@ static int report(int rc, const char* text) {
     msg[n++] = '(';
     unsigned v = (unsigned)(rc < 0 ? -rc : rc);
     for (unsigned nibbles = 4; nibbles > 0; nibbles--)
-        msg[n++] = (uint8_t) "0123456789ABCDEF"[(v >> (4 * (nibbles - 1))) & 15u];
+        msg[n++] = (uint8_t)"0123456789ABCDEF"[(v >> (4 * (nibbles - 1))) & 15u];
     msg[n++] = ')';
     msg[n] = 0;
     unsigned old = interrupts(0);
