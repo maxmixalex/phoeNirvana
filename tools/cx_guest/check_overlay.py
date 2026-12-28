@@ -12,10 +12,11 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-from cx_guest.check_launcher import check
-from cx_guest.model_api import instrument
 from test_cx_stage import import_file
 from test_cx_stock import instance_option
+
+from cx_guest.check_launcher import check
+from cx_guest.model_api import instrument
 
 
 def replay(args: argparse.Namespace) -> None:

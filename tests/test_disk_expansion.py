@@ -36,6 +36,7 @@ class Expansion(unittest.TestCase):
                 ) -> subprocess.CompletedProcess[str]:
                     return subprocess.run(
                         [exe, base, "cx" if cx else "ok", keys],
+                        check=False,
                         env={**os.environ, **env},
                         capture_output=True,
                         text=True,
