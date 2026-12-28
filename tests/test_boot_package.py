@@ -157,7 +157,7 @@ class Package(unittest.TestCase):
         damaged = bytearray(guest)
         struct.pack_into("<I", damaged, pos + 128 + 8, 0xFFFFFFFF)
         with self.assertRaises(ValueError):
-            resolve_runtime(hosts, damaged, key, digest(data), 1)
+            resolve_runtime(hosts, bytes(damaged), key, digest(data), 1)
 
     def test_same_guest_on_two_host_families(self) -> None:
         """Synthetic bindings exercise the selector, not a physical CX CAS release."""
