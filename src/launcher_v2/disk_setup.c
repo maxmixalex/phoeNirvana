@@ -1004,9 +1004,10 @@ static int manager(struct browser* b) {
         }
         if (k == b->count) {
             if (!b->systems && b->issue != PN_CATALOG_OK) {
-                const char* hint = b->issue == PN_CATALOG_MISMATCH
-                                       ? "Use launcher.tns and guest.pnrt.tns\nfrom the same update."
-                                       : detail;
+                const char* hint =
+                    b->issue == PN_CATALOG_MISMATCH
+                        ? "Use launcher.tns and guest.pnrt.tns\nfrom the same update."
+                        : detail;
                 if (rc != PN_MENU_OPTIONS && alert(b, "Boot Manager", hint) < 0)
                     return -1;
                 continue;
