@@ -63,6 +63,9 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
 /* Exercise the actual transaction with process cuts at file boundaries. */
 static uint32_t bytes_written;
 uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
+    const char* cap = getenv("PN_FAIL_WRITE_AFTER");
+    if (cap && bytes_written + a * b > strtoul(cap, NULL, 10))
+        return 0;
     uint32_t n = host_write(p, a, b, f);
     bytes_written += n * a;
     const char* cut = getenv("PN_CUT");
@@ -145,6 +148,9 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
         if (ui->mode == PN_MENU_SYSTEMS)
             for (unsigned i = 0; i < count; ++i)
                 fprintf(stderr, "OS %s\n", items[i]);
+        if (ui->mode == PN_MENU_INFO)
+            for (unsigned i = 0; i + 1 < count; i += 2)
+                fprintf(stderr, "INFO %s = %s\n", items[i], items[i + 1]);
     }
     if (ui->mode == PN_MENU_BUSY) {
         if (count || items)
@@ -216,8 +222,10 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
     return choice;
 }
 static void draw(struct pn_disk_progress* ui, unsigned phase, unsigned bytes) {
-    if (!ui->buffer || !ui->size || phase > 3 || bytes > ui->mib * 1048576u + 22528u)
+    if (!ui->buffer || !ui->size || phase > 3 || bytes > ui->total_bytes)
         abort();
+    if (getenv("PN_TRACE") && phase == 0)
+        fprintf(stderr, "progress_bytes=%u\n", ui->total_bytes);
 }
 int main(int argc, char** argv) {
     if (argc != 4)

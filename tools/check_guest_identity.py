@@ -13,6 +13,7 @@ from guest_about import (
     PANEL_POINTER,
     PNUI,
     PRODUCT_CALL,
+    STATUS_ROWS,
     UI,
 )
 from unicorn import arm_const as arm
@@ -51,6 +52,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     u.mem_map(0x18000000, 0x10000)
     finish, locale, dest = 0x11F00000, 0x11F01000, 0x18000080
     u.mem_write(locale, b"zh_CN\0")
+    title = "关于 phoeNirvana"
     lang = 0x10061FFC if cx else 0x10061C3C
     provider = 0x1171300C
     panels: list[str] = []
@@ -106,7 +108,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         elif pc == lang:
             result = locale
         elif pc == UI["png_create_message"][cx]:
-            assert text(b) == "关于 phoeNirvana"
+            assert text(b) == title
             panels.append(text(c))
         elif pc == UI["png_orig_model"][cx]:
             result = locale
@@ -144,6 +146,8 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         u.mem_write(page + int.from_bytes(u.mem_read(page + field, 2), "little"), b"!\0\0\0")
     put(get(page + 8), 4)
     put(get(page + 12), 80 << 9)
+    storage = 0x1153BF80
+    u.mem_write(storage, struct.pack("<4I", 0, 80 << 20, 21 << 20, 94 << 20))
     if cx:
         put(IDENTITY[cx] - 4, ((~revision & 0xFFFF) << 16) | revision)
     cases = (
@@ -204,3 +208,50 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     assert call(model, stop=model + 4) == locale
     call(get(PANEL_POINTER[cx]))
     assert panels[-1].count("—") == 3 and "80 MiB" in panels[-1]
+
+    # Run the two branch sites on the original widget ABI. The native code
+    # retains and eventually frees its own 128-unit buffers.
+    site = image.index(STATUS_ROWS[4:36]) + BASE - 4
+    row, sentinel = 0x18001200, b"\xaa" * 8
+
+    def status(value: str, *, available: bool = False) -> str:
+        code = site + (36 if available else 0)
+        u.mem_write(row, (value + "\0").encode("utf-16-le").ljust(256, b"\xff") + sentinel)
+        reg = arm.UC_ARM_REG_R4 if available else arm.UC_ARM_REG_R5
+        u.reg_write(reg, row)
+        assert call(code, 0x1BBB, stop=code + 4) == 0x1BBB
+        assert u.reg_read(reg) == row and u.reg_read(arm.UC_ARM_REG_R1) == row
+        assert u.mem_read(row + 256, len(sentinel)) == sentinel
+        return text(row)
+
+    assert status("80 MB") == "80 MB"
+    assert status("8 MB", available=True) == "8 MB (宿主剩余 21 MiB)"
+    u.mem_write(storage, struct.pack("<4I", 1, 105 << 18, 1 << 19, 94 << 20))
+    for i in range(13):
+        entry = page + 42 + i * 18
+        lang_id = bytes(u.mem_read(entry, 6))
+        u.mem_write(locale, lang_id)
+        title = text(page + int.from_bytes(u.mem_read(entry + 10, 2), "little")).split(".")[0]
+        call(get(PANEL_POINTER[cx]))
+        rows = panels[-1].splitlines()
+        assert len(rows) == 9 and "26.25 MiB" in rows[4] and "80 MiB" in rows[4]
+        assert "94 MiB" in rows[5] and "0.50 MiB" in rows[5]
+        assert "26.25 MiB" in status("80 MB") and "0.50 MiB" in status("8 MB", available=True)
+        if lang_id.startswith(b"en"):
+            assert (
+                "Host OS" in rows[1]
+                and "Host Disk Size" in rows[5]
+                and "Original OS" not in rows[1]
+            )
+            assert rows[4].endswith("26.25 MiB (Sparse, 80 MiB Max)")
+            assert rows[5].endswith("94 MiB (0.50 MiB free)")
+            assert status("80 MB") == "80 MB (Sparse, 26.25 MiB Used)"
+            assert status("8 MB", available=True) == "8 MB (Host: 0.50 MiB)"
+        if lang_id.startswith(b"zh_CN"):
+            assert "宿主系统" in rows[1] and "宿主磁盘容量" in rows[5]
+            assert status("80 MB") == "80 MB (稀疏, 已用 26.25 MiB)"
+    assert status("x" * 127) == "x" * 127
+    put(storage + 8, 0)
+    assert "0 MiB" in status("8 MB", available=True)
+    put(storage + 12, 0)
+    assert status("8 MB", available=True) == "8 MB"

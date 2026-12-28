@@ -401,21 +401,15 @@ static int confirm(struct browser* b, const char* title, const char* body) {
     ui->mode = PN_MENU_LIST;
     return rc < 0 ? -1 : rc == 1;
 }
-static int choose_size(struct browser* b, int slot) {
+static int choose_size(struct browser* b) {
     unsigned n = 0;
     char sizes[PN_DISK_COUNT][8];
     const char* items[PN_DISK_COUNT + 1];
-    for (int k = slot + 1; k < (int)PN_DISK_COUNT; k++) {
+    for (int k = 0; k < (int)PN_DISK_COUNT; k++) {
         put(sizes[n], "00 MiB");
         digits(sizes[n], k);
         items[n] = sizes[n];
         n++;
-    }
-    if (!n)
-        return alert(b, "Resize", "Disk is already 80 MiB.");
-    if (slot >= 0) {
-        int rc = b->ui->menu(b->ui, "Resize Virtual Disk", "Choose a larger size", items, n);
-        return rc > 0 ? slot + 1 + rc : rc;
     }
     struct pn_disk_progress* ui = b->ui;
     items[n] = "Sparse Disk...";
@@ -598,7 +592,7 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
             if (!rc)
                 break;
             os = rc - 1;
-            rc = choose_size(b, -1);
+            rc = choose_size(b);
             if (rc < 0)
                 return -1;
             if (rc) {
@@ -638,10 +632,12 @@ static int new_record(struct browser* b, const struct instance* source, uint32_t
         ui->instance_id = fresh_id(b, stem);
         ok = source ? pn_clone(dest, ui) : pn_create(dest, slot, ui, b->host);
     }
-    if (!ok) {
+    if (ok <= 0) {
         /* Only this newly acquired directory is owned by this operation. */
         if (absent(dest))
             erase_tree(b, dir);
+        if (ok == -2)
+            return alert(b, "Storage", "Not enough space for system files.");
         return alert(b, "Boot Manager", "Could not finish creating the disk.");
     }
     *selected = ui->instance_id;
@@ -677,7 +673,7 @@ static int about(struct browser* b) {
     number(records, b->count);
     rows[0] = "Model";
     rows[1] = ui->model ? ui->model : "Unknown";
-    rows[2] = "Original OS";
+    rows[2] = "Host OS";
     rows[3] = ui->stock_version ? ui->stock_version : "Unknown";
     rows[4] = "RAM";
     rows[5] = ui->ram_mib ? memory : "Unknown";
@@ -745,20 +741,19 @@ static int properties(struct browser* b, const struct instance* d) {
     char size[28] = "00 MiB", id[9], path[128], root[128];
     digits(size, d->disk.slot);
     if (d->disk.sparse) {
-        /* KiB is exact even for a 64 KiB allocation. */
-        put(size + 6, ", ");
-        unsigned kib = d->disk.physical >> 10;
-        char* end = size + 8;
-        for (unsigned scale = 10000; scale; scale /= 10) {
-            unsigned digit = 0;
-            while (kib >= scale) {
-                kib -= scale;
-                digit++;
-            }
-            if (digit || end != size + 8 || scale == 1)
-                *end++ = (char)('0' + digit);
-        }
-        put(end, " KiB");
+        unsigned bytes = d->disk.physical;
+        unsigned fraction = ((bytes & 1048575u) * 100u + 524288u) >> 20;
+        number(size, (bytes >> 20) + (fraction == 100));
+        char* end = size + length(size);
+        *end++ = '.';
+        if (fraction == 100)
+            fraction = 0;
+        if (fraction < 10)
+            *end++ = '0';
+        number(end, fraction);
+        end += length(end);
+        put(end, " / 00 MiB");
+        digits(end + 3, d->disk.slot);
     }
     hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
@@ -774,7 +769,7 @@ static int properties(struct browser* b, const struct instance* d) {
     rows[1] = d->name;
     rows[2] = "System";
     rows[3] = b->images[d->os].info.label;
-    rows[4] = d->disk.sparse ? "Sparse disk" : "Disk size";
+    rows[4] = "Disk size";
     rows[5] = size;
     rows[6] = "Ndless file";
     rows[7] = ndless;
@@ -916,6 +911,63 @@ static int older_release(const char* next, const char* current) {
         current++;
     }
 }
+static int disk_options(struct browser* b, const struct instance* d) {
+    char sizes[PN_DISK_COUNT][28];
+    const char* items[PN_DISK_COUNT + 2];
+    unsigned n = 0;
+    int sparse = d->disk.sparse;
+    const char* title = sparse ? "Sparse Disk" : "Virtual Disk";
+    const char* prefix = sparse ? "Raise limit to " : "Expand to ";
+    for (unsigned slot = d->disk.slot + 1; slot < PN_DISK_COUNT; ++slot) {
+        put(sizes[n], prefix);
+        char* amount = sizes[n] + length(prefix);
+        put(amount, "00 MiB");
+        digits(amount, slot);
+        items[n] = sizes[n];
+        ++n;
+    }
+    unsigned choices = n;
+    if (sparse)
+        items[choices++] = "Reclaim Free Space...";
+    items[choices++] = sparse ? "Convert to Fixed..." : "Convert to Sparse...";
+    int rc = b->ui->menu(b->ui, title, d->name, items, choices);
+    if (rc <= 0)
+        return rc;
+    unsigned choice = (unsigned)rc - 1;
+    if (pending(b, d))
+        return alert(b, "Nest", "Complete pending transfers first.");
+    if (choice < n) {
+        unsigned slot = d->disk.slot + choice + 1;
+        if (sparse ? pnnest_disk_space31(b->host, SP_KEEP + 3 * SP_BLOCK)
+                   : expansion_full(b, d->disk.slot, slot))
+            return alert(b, "Storage", "Not enough space for expansion.");
+        put(sizes[choice] + length(sizes[choice]), "?");
+        rc = confirm(b, title, sizes[choice]);
+        if (rc <= 0)
+            return rc;
+        rc = expand_disk(b, slot);
+        return rc ? rc : alert(b, title, "Expansion failed. Check disk state.");
+    }
+    int reclaim = sparse && choice == n;
+    if (!sparse && !b->sparse)
+        return alert(b, "Sparse Disk", "Update runtime/host.pnrt.tns.");
+    title = reclaim ? "Reclaim Free Space" : sparse ? "Convert to Fixed" : "Convert to Sparse";
+    rc = confirm(b, title,
+                 reclaim ? "Release unused blocks on the host?"
+                         : "Convert and keep all files?\nThe disk limit stays the same.");
+    if (rc <= 0)
+        return rc;
+    rc = pn_repack(b->ui, &d->disk, b->host, reclaim || !sparse);
+    if (rc == 2)
+        return alert(b, title, "No free blocks to reclaim.");
+    if (rc == -2)
+        return alert(b, "Storage", "Not enough space for a temporary copy.");
+    if (rc == -3)
+        return stop(b->ui, "Reopen launcher to restore the disk.");
+    if (!rc)
+        return alert(b, title, "Could not copy disk. Disk unchanged.");
+    return 1;
+}
 static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
     struct pn_disk_progress* ui = b->ui;
     const struct instance* d = b->records + k;
@@ -923,16 +975,22 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
     items[0] = "Boot";
     items[1] = "Rename...";
     items[2] = "Clone...";
-    items[3] = "Resize Virtual Disk...";
+    items[3] = d->disk.sparse ? "Sparse Disk..." : "Virtual Disk...";
     items[4] = "Upgrade Operating System...";
     items[5] = "Reinstall Operating System...";
     items[6] = "Properties";
     items[7] = "Delete...";
     int action;
     if (d->os >= b->systems) {
-        action = ui->menu(ui, "OS Package Missing", d->name, items + 4, 1);
+        /* Maintenance remains available with the package parked on a PC. */
+        const int map[] = {b->systems ? 5 : 7, 2, b->systems ? 7 : 8, 4, 8};
+        const char* menu[5];
+        unsigned count = b->systems ? 5 : 4;
+        for (unsigned i = 0; i < count; ++i)
+            menu[i] = items[map[i] - 1];
+        action = ui->menu(ui, "OS Package Missing", d->name, menu, count);
         if (action > 0)
-            action = 5;
+            action = map[action - 1];
     } else
         action = ui->menu(ui, "Boot Options", d->name, items, 8);
     if (action <= 0)
@@ -960,36 +1018,18 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
     }
     if (action == 8)
         return remove_record(b, d, dir);
-    int slot = d->disk.slot;
+    if (action == 4)
+        return disk_options(b, d);
     unsigned os = d->os;
-    if (action == 4) {
-        int rc = choose_size(b, slot);
-        if (rc <= 0)
-            return rc;
-        slot = rc - 1;
-    } else if (action == 5) {
+    if (action == 5) {
         int rc = choose_os(b, "Upgrade Operating System", d->os);
         if (rc <= 0)
             return rc;
         os = rc - 1;
     }
-    if (action == 4 && (d->disk.sparse ? pnnest_disk_space31(b->host, SP_KEEP + 3 * SP_BLOCK)
-                                       : expansion_full(b, d->disk.slot, slot)))
-        return alert(b, "Storage", "Not enough space for expansion.");
     if (pending(b, d))
         return alert(b, "Nest", "Complete pending transfers first.");
-    if (action == 4) {
-        char msg[] = "Expand to 00 MiB?";
-        digits(msg + 10, slot);
-        int rc = confirm(b, "Resize Virtual Disk", msg);
-        if (rc <= 0)
-            return rc;
-        rc = expand_disk(b, slot);
-        if (rc < 0)
-            return rc;
-        if (!rc)
-            return alert(b, "Resize", "Expansion failed. Check disk state.");
-    } else {
+    {
         char msg[112];
         const char* from = b->images[d->os].info.label;
         const char* to = b->images[os].info.label;
@@ -1050,14 +1090,14 @@ static int manager(struct browser* b) {
         info->os_id = id;
         put(info->label, b->catalog.profiles[i].label);
     }
-    if (b->systems)
+    if (b->known)
         (void)pn_mkdir(b->boot, 0700);
     (void)load_note(ui->prefs, &b->note);
     uint32_t selected = b->note.last;
     int first = !ui->force_menu;
     for (;;) {
         b->count = 0;
-        if (b->systems && !discover(b, 1))
+        if (b->known && !discover(b, 1))
             return stop(ui, "Cannot read the boot folder.");
         const char* items[MAX_RECORDS + 1];
         ui->cursor = 0;
@@ -1119,6 +1159,15 @@ static int manager(struct browser* b) {
             if (alert(b, "Sparse Disk", "Update runtime/host.pnrt.tns.") < 0)
                 return -1;
             continue;
+        }
+        if (b->records[k].disk.sparse &&
+            pnnest_disk_space31(b->host, 1u << 20) == PNNEST_NO_SPACE) {
+            rc = confirm(b, "Host storage low",
+                         "Less than 1 MiB free on host.\nWrites may fail. Boot anyway?");
+            if (rc < 0)
+                return -1;
+            if (!rc)
+                continue;
         }
         ui->remember = selected != b->note.last;
         ui->force_menu = 1;

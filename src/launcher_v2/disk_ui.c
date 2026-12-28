@@ -273,13 +273,19 @@ static void decimal(char* str, unsigned n) {
     str[0] = t ? '0' + t : ' ';
     str[1] = '0' + n;
 }
-/* The eleven header and transaction sectors occupy space on the host.
- * Scale against actual file bytes so the bar fills only after the final write.
- */
-void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned mib, int growing) {
-    if (!a->render.active || mib > 80 || !mib)
+static void disk_amount(char* str, unsigned bytes) {
+    unsigned fraction = (((bytes & 1048575u) * 100u + 524288u) >> 20);
+    decimal(str, (bytes >> 20) + (fraction == 100));
+    decimal(str + 3, fraction == 100 ? 0 : fraction);
+    if (str[3] == ' ')
+        str[3] = '0';
+}
+/* For sparse disks measure the actual output, including map banks, extent
+ * padding and the journal home. The virtual limit need not be written. */
+void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned size,
+                 int operation) {
+    if (!a->render.active || !size || size > (81u << 20))
         return;
-    unsigned size = (mib << 20) + 22528u;
     if (done > size)
         return;
     unsigned fill = 0, acc = 0;
@@ -290,8 +296,8 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
             acc -= size;
         }
     }
-    /* Publish only when the displayed MiB counter or a bar cell changes. */
-    unsigned tag = (phase << 16) | ((done >> 20) << 5) | fill;
+    /* Limit redraws to one per extent or bar cell. */
+    unsigned tag = (phase << 16) | ((done >> 16) << 5) | fill;
     if (a->render.stage == tag)
         return;
     unsigned old = a->render.stage >> 16;
@@ -301,23 +307,26 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned m
     ops->prepare(a->owner);
     if (old != phase) {
         rect(s, 0, 52, 320, 188, BLUE);
-        panel(s,
-              growing == 3   ? "Installing OS"
-              : growing == 2 ? "Cloning Disk"
-              : growing      ? "Expanding Disk"
-                             : "Creating Disk",
-              growing == 3 ? (phase == 1 ? "Updating system files" : "Preparing update")
-              : phase == 1 ? "Writing the new disk"
-                           : "Checking the new disk");
+        static const char title[][24] = {
+            "Creating Disk",        "Expanding Disk",   "Cloning Disk",    "Installing OS",
+            "Creating Sparse Disk", "Reclaiming Space", "Converting Disk", "Raising Disk Limit"};
+        static const char detail[][32] = {
+            "Writing the new disk",        "Adding space",
+            "Copying disk data",           "Updating system files",
+            "Installing system resources", "Copying allocated blocks",
+            "Copying disk data",           "Updating allocation tables"};
+        if (operation < PN_CREATE || operation > PN_RAISE_LIMIT)
+            operation = PN_CREATE;
+        panel(s, title[operation], detail[operation]);
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
         frame(s, 58, 116, 204, 18);
     }
     for (unsigned i = 0; i < 25; ++i)
         rect(s, 61 + 8 * i, 119, 6, 12, i < fill ? BLUE : TRACK);
-    char amount[] = "00 / 00 MiB";
-    decimal(amount, done >> 20);
-    decimal(amount + 5, mib);
-    rect(s, 114, 151, 92, 15, PAPER);
+    char amount[] = "00.00 / 00.00 MiB";
+    disk_amount(amount, done);
+    disk_amount(amount + 8, size);
+    rect(s, 94, 151, 132, 15, PAPER);
     center(s, amount, 153, INK, CELL);
     ops->publish(a->owner, s->pixels, s->stride, old != phase ? 0 : 119, old != phase ? 240 : 47);
     a->render.stage = tag;

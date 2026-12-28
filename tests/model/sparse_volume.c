@@ -45,6 +45,10 @@ static int base_space(int drive, uint8_t* spc, uint16_t* bps, uint32_t* left, ui
     *total = 65536;
     return 0;
 }
+static struct pn_storage_info space_info;
+static uint32_t mapped[40];
+#define PN_STORAGE_INFO (&space_info)
+#define PN_STORAGE_MAP mapped
 #include "../../src/resident/pn_sparse_io.c"
 static int rd(void* o, unsigned pos, void* data, unsigned n) {
     return sparse_seek(0, pos, 0) != (int)pos || sparse_read(0, data, n) != (int)n;
@@ -83,6 +87,24 @@ int main(int argc, char** argv) {
     assert(argc == 4);
     remaining = 65536;
     mount_disk(argv[1]);
+    assert(space_info.host_total_bytes == 128u * 1024 * 1024);
+    assert(space_info.host_free_bytes == space_info.host_total_bytes);
+    assert(space_info.sparse == (anchor != FIXED));
+    assert(space_info.physical_bytes == (unsigned)base_seek(0, 0, 2));
+    assert(space_info.write_budget == ~0u);
+    if (anchor != FIXED) {
+        for (unsigned i = 0; i < SP_COUNT; i++)
+            assert(((mapped[i >> 5] >> (i & 31)) & 1) == !!anchor->map->slot[i]);
+        remaining = 256;
+        assert(!refresh(holes(anchor)));
+        assert(!space_info.write_budget && !space_info.extent_budget && space_info.low_space);
+        remaining = 1024;
+        assert(refresh(holes(anchor)) == 24);
+        assert(space_info.extent_budget == 23 && space_info.write_budget == 1024 * 1024);
+        remaining = 65537;
+        assert(!refresh(holes(anchor)) && !space_info.host_total_bytes);
+        assert(!space_info.write_budget && !space_info.extent_budget);
+    }
     unsigned lba = tx.sectors - 192;
     unsigned char data[8192];
     memset(data, 0xa5, sizeof(data));
@@ -105,6 +127,12 @@ int main(int argc, char** argv) {
     inspect(lba - 4, 0);
     inspect(lba + 4, 0);
     assert((unsigned)base_seek(0, 0, 2) == before + (anchor == FIXED ? 0 : 2 * SP_BLOCK));
+    assert(space_info.physical_bytes == (unsigned)base_seek(0, 0, 2));
+    if (anchor != FIXED) {
+        unsigned k = (lba - 1) / 32;
+        assert(mapped[k >> 5] & (1u << (k & 31)));
+        assert(space_info.host_free_bytes == remaining * SP_SECTOR);
+    }
     assert(!pnst_close(&tx));
     assert(!fclose(disk));
     return 0;

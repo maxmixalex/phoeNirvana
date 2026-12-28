@@ -94,3 +94,31 @@ def install_sparse(image: bytearray, pages: dict[int, int], out: Path, cx: bool)
             for name in ("seek", "read", "write")
         ]
     struct.pack_into("<3I", image, address(code + table), *hooks)
+
+
+def install_guard(image: bytearray, out: Path) -> None:
+    """The CM and CX disks share one FX callback and one admission stub."""
+    base, site, address = 0x10000000, 0x11538084, 0x1153BC30
+    offset = site - base
+    if struct.unpack_from("<I", image, offset)[0] != 0xE92D4070:
+        raise ValueError("unexpected disk I/O entry")
+    elf, binary = out / "sparse_guard.elf", out / "sparse_guard.bin"
+    subprocess.run(
+        [
+            "arm-none-eabi-gcc",
+            "-nostdlib",
+            "-mcpu=arm926ej-s",
+            f"-Wl,-Ttext={address:#x},-e,pn_disk_admit,--defsym=pn_disk_io_continue={site + 4:#x}",
+            ROOT / "src/si3_runtime/sparse_guard.S",
+            "-o",
+            elf,
+        ],
+        check=True,
+    )
+    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
+    data = binary.read_bytes()
+    dest = address - base
+    if len(data) > 0xD0 or any(image[dest : dest + len(data)]) or any(image[0x153BEC0:0x153BF9C]):
+        raise ValueError("overlap in disk guard or storage information")
+    image[dest : dest + len(data)] = data
+    struct.pack_into("<I", image, offset, 0xEA000000 | ((address - site - 8) >> 2))

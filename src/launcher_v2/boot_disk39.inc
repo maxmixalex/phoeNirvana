@@ -134,11 +134,19 @@ static int bd_discard(const char* name, int cx, unsigned id, int complete) {
 static int bd_expand_recover(const char* path, int cx, struct pn_record* r);
 static int pn_record_read(const char* path, int cx, struct pn_record* r) {
     int missing;
-    if (bd_inspect(path, cx, r, 1, &missing))
+    char old[128], tmp[128];
+    if (bd_inspect(path, cx, r, 1, &missing)) {
+        /* A cut before the first rename leaves a partial. A cut after
+         * the second leaves a rollback. Require a complete live file
+         * (including EOF/map validation) before removing either sibling. */
+        if (bd_sibling(path, tmp, "partial.pnvd.tns"))
+            (void)bd_discard(tmp, cx, r->id, 0);
+        if (bd_sibling(path, old, "rollback.pnvd.tns"))
+            (void)bd_discard(old, cx, r->id, 1);
         return 1;
+    }
     if (!missing)
         return 0;
-    char old[128], tmp[128];
     if (!bd_sibling(path, tmp, "updating.pnvd.tns"))
         return 0;
     if (!absent(tmp))
@@ -222,7 +230,7 @@ static int bd_emit(void* owner, const uint8_t* data, uint32_t sectors) {
             return 0;
     }
     j->progress += n;
-    j->ui->draw(j->ui, 1, j->progress);
+    j->ui->draw(j->ui, 1, j->progress + (j->creating_sparse ? 2 * SP_TABLE : 0));
     return 1;
 }
 static int bd_read(void* owner, uint32_t sector, uint32_t count, uint8_t* data) {
@@ -538,7 +546,7 @@ static int bd_named(const uint8_t* q, const char* name) {
     }
     return 1;
 }
-static int bd_load_maps(struct bd_install* u) {
+static int bd_load_banks(struct bd_install* u) {
     struct bd_job* j = u->j;
     /* Keep the replacement journal/master until the space check has
      * succeeded. The 13th scratch sector is no longer in use. */
@@ -546,15 +554,6 @@ static int bd_load_maps(struct bd_install* u) {
     uint8_t* p = scratch;
     if (!bd_read(j, BD_HDR, 1, p) || bd_u32(p + 96) != j->maps)
         return 0;
-    /* The archive extension belongs to the guest edition, not the host.
-     * Both factory names have exactly the same on-disk record length. */
-    unsigned edition = bd_u32(p + BD_META + 8) >> 24;
-    const char* prior = 0;
-    if (edition != j->os.os_id >> 24) {
-        prior = edition == 0x1du ? "phoe-os.tco2" : "phoe-os.tcc2";
-        if (same(prior, j->file[0].name))
-            return 0;
-    }
     u->map_at[0] = bd_u32(p + 80) - j->maps;
     u->map_at[1] = bd_u32(p + 84) - j->maps;
     if (!u->map_at[0] || u->map_at[0] >= j->sectors || u->map_at[1] != u->map_at[0] + j->maps + 1 ||
@@ -588,8 +587,23 @@ static int bd_load_maps(struct bd_install* u) {
             if (!(map[8 + (i >> 2)] & (3u << (2 * (i & 3)))))
                 unused++;
     }
-    if (unused != u->free)
+    return unused == u->free;
+}
+static int bd_load_maps(struct bd_install* u) {
+    if (!bd_load_banks(u))
         return 0;
+    struct bd_job* j = u->j;
+    uint8_t* scratch = j->temp + (BD_HDR + 1) * BD_SEC;
+    uint8_t* p = scratch;
+    /* The archive extension belongs to the guest edition, not the host.
+     * Both factory names have exactly the same on-disk record length. */
+    unsigned edition = j->edit->record->os_id >> 24;
+    const char* prior = 0;
+    if (edition != j->os.os_id >> 24) {
+        prior = edition == 0x1du ? "phoe-os.tco2" : "phoe-os.tcc2";
+        if (same(prior, j->file[0].name))
+            return 0;
+    }
     if (!bd_fetch(j, u->index_at, u->index) || bd_u32(u->index) != 0x444f4e49u ||
         bd_u32(u->index + 4) != 1 || bd_u32(u->index + 12))
         return 0;
@@ -825,7 +839,7 @@ static int bd_upgrade_maps(struct bd_job* j) {
         pn_free(u.entries);
     return ok;
 }
-static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade) {
+static int bd_clean_prefix(struct bd_job* j, const struct pn_record* r) {
     uint8_t* p = j->temp;
     if (!bd_read(j, 0, 12, p))
         return 0;
@@ -838,8 +852,6 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
     /* Refuse to lose a newer write that still awaits journal replay. */
     uint8_t* latest =
         bd_u32(p + BD_SEC + 16) > bd_u32(p + 6 * BD_SEC + 16) ? p + BD_SEC : p + 6 * BD_SEC;
-    bd_stamp(master, upgrade ? j->os.os_id : r->os_id, upgrade ? r->id : j->instance);
-    /* A committed sector-zero journal copy must replay the *new* identity. */
     for (unsigned k = 0; k < 2; k++) {
         uint8_t* q = p + (1 + 5 * k) * BD_SEC;
         unsigned n = bd_u32(q + 36), lba = bd_u32(q + 32);
@@ -854,6 +866,21 @@ static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade
         if (latest == q && (!bd_read(j, BD_HDR + lba, n, p + 12 * BD_SEC) ||
                             !equal(q + BD_SEC, p + 12 * BD_SEC, n * BD_SEC)))
             return 0;
+    }
+    return 1;
+}
+static int bd_duplicate(struct bd_job* j, const struct pn_record* r, int upgrade) {
+    if (!bd_clean_prefix(j, r))
+        return 0;
+    uint8_t* p = j->temp;
+    uint8_t* master = p + BD_HDR * BD_SEC;
+    uint8_t* latest =
+        bd_u32(p + BD_SEC + 16) > bd_u32(p + 6 * BD_SEC + 16) ? p + BD_SEC : p + 6 * BD_SEC;
+    bd_stamp(master, upgrade ? j->os.os_id : r->os_id, upgrade ? r->id : j->instance);
+    /* A committed sector-zero journal copy must replay the *new* identity. */
+    for (unsigned k = 0; k < 2; k++) {
+        uint8_t* q = p + (1 + 5 * k) * BD_SEC;
+        unsigned n = bd_u32(q + 36), lba = bd_u32(q + 32);
         if (upgrade) {
             /* A factory journal can still point at REL-free sectors. Staging
              * archives there would invalidate the pre-commit disk on retry.
@@ -938,9 +965,10 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     }
     j->creating_sparse = op == BD_NEW && ui->sparse;
     int ok = op == BD_COPY || bd_manifest(j);
-    if (ok && j->creating_sparse)
-        ok = !pnnest_disk_space31(host,
-                                  SP_DATA + (bd_sparse_chunks(j->used) + 1) * SP_BLOCK + SP_KEEP);
+    int space =
+        ok && j->creating_sparse ? pnnest_disk_space31(host, bd_sparse_size(j) + SP_KEEP) : 0;
+    if (space)
+        ok = 0;
     if (update && j->os.os_id != target)
         ok = 0;
     if (ok && op != BD_NEW) {
@@ -954,12 +982,17 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     if (ok) {
         ui->buffer = j->temp;
         ui->size = sizeof(j->temp);
-        ui->growing = op == BD_COPY ? 2 : update ? 3 : 0;
-        ui->mib = capacity(slot);
+        ui->operation = op == BD_COPY        ? PN_CLONE
+                        : update             ? PN_INSTALL
+                        : j->creating_sparse ? PN_CREATE_SPARSE
+                                             : PN_CREATE;
+        ui->total_bytes = op == BD_COPY        ? r.physical
+                          : j->creating_sparse ? bd_sparse_size(j)
+                                               : disk_bytes(slot);
         if (update) {
             j->edit->total =
                 j->node[0].blocks + j->node[0].groups + j->node[1].blocks + j->node[1].groups;
-            ui->mib = (j->edit->total + 511u) >> 9;
+            ui->total_bytes = j->edit->total * BD_SEC;
         }
         ui->draw(ui, 0, 0);
         if (!update) {
@@ -987,14 +1020,14 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     if (!result && j->output)
         pn_unlink(tmp);
     if (ui->buffer == j->temp) {
-        if (result == 1 && update)
-            ui->draw(ui, 1, (ui->mib << 20) + BD_HDR * BD_SEC);
+        if (result == 1)
+            ui->draw(ui, 1, ui->total_bytes);
         ui->draw(ui, 3, 0);
         ui->buffer = 0;
         ui->size = 0;
-        ui->mib = capacity(slot);
+        ui->total_bytes = 0;
     }
-    if (update && j->edit->no_space)
+    if ((update && j->edit->no_space) || space == PNNEST_NO_SPACE)
         result = -2;
     pn_free(j);
     return result;
@@ -1007,6 +1040,7 @@ static int pn_clone(const char* dst, struct pn_disk_progress* ui) {
     return bd_run(dst, 0, ui, BD_COPY, 0, 0);
 }
 #include "disk_expand.inc"
+#include "disk_repack.inc"
 static int pn_upgrade(struct pn_disk_progress* ui, unsigned target,
                       const struct pnnest_handoff* host) {
     return bd_run(ui->live, 0, ui, BD_UPDATE, target, host);

@@ -84,6 +84,16 @@ def resident_code(files: Path, launcher: bytes) -> int:
         if family not in residents or residents[family] not in image:
             raise ValueError(f"{path.name} changed the resident of host family {family}")
         pages = private_pages(bytearray(image), family == 1)
+        # Validate the final FX callback, after host and edition overlays.
+        guard = (files.parent / "sparse_guard.bin").read_bytes()
+        branch = pack("<I", 0xEA000000 | ((0x1153BC30 - 0x11538084 - 8) >> 2))
+        if (
+            not guard
+            or image[0x153BC30 : 0x153BC30 + len(guard)] != guard
+            or image[0x1538084:0x1538088] != branch
+            or any(image[0x153BEC0:0x153BF9C])
+        ):
+            raise ValueError("missing sparse admission hook or occupied storage map")
         adapter = files.parent / ("sparse-cx" if family == 1 else "sparse-cm")
         with (adapter / "adapter.elf").open("rb") as stream:
             elf = ELFFile(stream)

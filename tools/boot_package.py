@@ -324,7 +324,7 @@ def prepare(
     from guest_link import derive as link_cx
     from guest_link import load_symbols
     from guest_parity import install_shared
-    from resident_sparse import install_sparse
+    from resident_sparse import install_guard, install_sparse
     from return_link import link_return
 
     common = SharedLayers()
@@ -388,6 +388,7 @@ def prepare(
         from stock_host_power import install_host_power
 
         install_host_power(target, bool(cx), out, inputs)
+        install_guard(target, out)
         templates[1 if cx else 2] = bytes(target)
         name = "6.4.0.74" + ("" if cx else "-cas")
         symbols = load_symbols(inputs / "relocations", name, key, identity)

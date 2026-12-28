@@ -110,6 +110,10 @@ static int bd_sparse_fetch(struct bd_sparse* s, PN_FILE* file, unsigned at, uint
 static unsigned bd_sparse_chunks(unsigned used) {
     return (used - 1 + 31) / 32;
 }
+static unsigned bd_sparse_size(const struct bd_job* j) {
+    unsigned chunks = bd_sparse_chunks(j->used);
+    return SP_DATA + (chunks + (chunks < j->sectors / 32)) * SP_BLOCK;
+}
 /* Fresh records are emitted sequentially and remain hidden until close.
  * Only zero-pad the last allocated extent. */
 static int bd_sparse_finish(struct bd_job* j) {

@@ -1,10 +1,10 @@
-# phoeNirvana W59 on CM and CX
+# phoeNirvana W60 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Keep `boot/` and back up your documents on the original OS. From W54 through W58, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep both `boot/` and `os/`. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
+Keep `boot/` and back up your documents on the original OS. From W54 through W59, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep both `boot/` and `os/`. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -35,7 +35,7 @@ Replace `main` with your record name. **Nest moves files.** Keep copies of impor
 
 Select a record and press **[Menu]**. Each record owns a folder. Its disk is `phoe/boot/main/disk.pnvd.tns`. To back up, return to the original OS and copy all of `phoe/`. Keep W38 separate. This version cannot import old disks.
 
-- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Resize Virtual Disk...** only expands disks. Cloning needs space for the actual file and Ndless. Fixed disks allocate the full increase. Sparse disks only need the new filesystem metadata to raise their limit. W57 auto-grow disks keep their current size. Growth is manual.
+- **Clone...** copies the disk and Ndless, with an empty Nest folder. **Expand to** or **Raise limit to** under [4] only expands disks. Cloning needs space for the actual file and Ndless. Fixed disks allocate the full increase. Sparse disks only need the new filesystem metadata to raise their limit. W57 auto-grow disks keep their current size. Growth is manual.
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
@@ -43,9 +43,17 @@ The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `
 
 ## Sparse disks
 
-Select item 6 during creation. Existing fixed disks keep their layout. Clones retain the source type. Under **[Menu] → Properties**, **Sparse disk** shows the limit in MiB and the allocated file size in KiB. System resources take space immediately. First use of a new region adds 64 KiB to the file. Space freed by deleting documents can be reused inside the guest. The host file does not shrink automatically.
+Select item 6 during creation. The progress bar counts the actual system and filesystem data written. A sparse file grows in 64 KiB blocks. Deleting a document frees guest space. Reclaim space manually to shrink the host file.
 
-Check free storage on the original system before large transfers. The guest reports its virtual limit. Each new allocation checks for 512 KiB of headroom on the host. Writes can fail and unsaved edits can be lost if host storage runs out. Stop writing, return with [5] → [9] if possible, keep the entire record and free host space before reopening it. Decline format prompts. W58 and older versions cannot read sparse records.
+- **[Menu] → Properties → Disk size** shows the actual file size and limit.
+- **[Menu] → [4]** opens **Virtual Disk...** or **Sparse Disk...**. Select **Convert to Sparse...** or **Convert to Fixed...** to keep the same OS, limit and files. **Reclaim Free Space...** releases whole unused blocks.
+- The host must have room for the replacement file alongside the original, plus at least 512 KiB and filesystem overhead. Converting to fixed requires room for the full capacity. Move unused OS packages to your computer if needed.
+
+In the guest, **[5] → [A]** shows the host OS, disk usage and host capacity and free space. **[5] → [4]** includes sparse usage under Storage Capacity and host free space under Storage Available. Do not add the two free space figures.
+
+WebTILP sees how much the guest can currently accept. Sparse disks reserve 1 MiB of host space for metadata and final writes when growth is constrained. A file that exceeds the current budget is refused before it opens. Earlier files from a batch remain on disk. The TI low-storage notice uses the same budget. Other warnings may take priority.
+
+**If documents disappear or storage errors appear**, stop writing and decline format prompts. Back up the entire record from the original OS. Free space elsewhere on the host and update all three files. Reopen the same record and retrieve important documents first. Stop if it still appears empty. Reclaiming space cannot repair damaged data. W58 and earlier cannot read sparse disks.
 
 ## Changing the guest OS
 

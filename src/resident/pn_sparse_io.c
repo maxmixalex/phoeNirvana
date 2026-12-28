@@ -5,6 +5,7 @@
  */
 #include "../stock_container/pn_sparse.h"
 #include "pn_sparse_bind.h"
+#include "../stock_container/pn_storage_info.h"
 struct volume {
     unsigned pos, length, physical;
     struct sp_map* map;
@@ -22,14 +23,38 @@ static void clear(void* ptr, unsigned n) {
     while (n--)
         *p++ = 0;
 }
-static int available(unsigned bytes) {
+/* The guest consumes a snapshot. Only the private owner queries the
+ * mounted host volume and approves an actual allocation. */
+static unsigned refresh(unsigned holes) {
+    volatile struct pn_storage_info* info = PN_STORAGE_INFO;
     uint8_t spc = 0;
     uint16_t bps = 0;
     uint32_t free = 0, total = 0;
-    if (base_space(0, &spc, &bps, &free, &total) || free > total || !spc || !bps)
-        return 0;
+    int rc = base_space(0, &spc, &bps, &free, &total);
     unsigned unit = spc * bps;
-    return unit <= 16384 && total <= 131072 && free * unit >= bytes + SP_KEEP;
+    if (rc || free > total || !unit || unit > 16384 || !total || total > 131072) {
+        info->write_budget = info->extent_budget = 0;
+        info->host_total_bytes = info->host_free_bytes = 0;
+        info->low_space = 1;
+        return 0;
+    }
+    unsigned left = free * unit;
+    /* Leave an extra margin for host metadata, guest file indexes and
+     * finishing transfers. Already backed extents are always writable. */
+    unsigned available = left > SP_KEEP ? (left - SP_KEEP) / SP_BLOCK : 0;
+    unsigned budget = left > 2 * SP_KEEP ? (left - 2 * SP_KEEP) / SP_BLOCK : 0;
+    info->extent_budget = available ? available - 1 : 0;
+    info->write_budget = budget >= holes ? ~0u : budget * SP_BLOCK;
+    info->low_space = holes && !budget;
+    info->host_free_bytes = left;
+    info->host_total_bytes = total * unit;
+    return available;
+}
+static unsigned holes(const struct volume* v) {
+    return (v->length / SP_SECTOR - 11) / 32 - v->map->used;
+}
+static void mark_block(unsigned k) {
+    PN_STORAGE_MAP[k >> 5] |= 1u << (k & 31);
 }
 static int barrier(int fd) {
     return !base_flush(fd) && !base_sync(0);
@@ -41,7 +66,7 @@ static int allocate(int fd, struct volume* v, unsigned k) {
     if (m->slot[k])
         return 1;
     unsigned end = sp_end(m);
-    if (m->used >= SP_COUNT || !available(SP_BLOCK))
+    if (m->used >= SP_COUNT || !refresh(holes(v)))
         return 0;
     struct sp_map* zero = &v->banks[m == v->banks];
     clear(zero, SP_TABLE);
@@ -57,6 +82,9 @@ static int allocate(int fd, struct volume* v, unsigned k) {
         if (!transfer(fd, SP_HEAD + (other ^ i) * SP_TABLE, m, SP_TABLE, 1) || !barrier(fd))
             return 0;
     v->physical = end + SP_BLOCK;
+    mark_block(k);
+    PN_STORAGE_INFO->physical_bytes = v->physical;
+    refresh(holes(v));
     return 1;
 }
 static int attach(int fd, int size) {
@@ -65,6 +93,9 @@ static int attach(int fd, int size) {
         return -1;
     if (!sp_header(h)) {
         VOL = FIXED;
+        PN_STORAGE_INFO->sparse = 0;
+        PN_STORAGE_INFO->physical_bytes = (unsigned)size;
+        refresh(0);
         return size;
     }
     unsigned sectors = sp_word(h + 20);
@@ -77,6 +108,14 @@ static int attach(int fd, int size) {
     v->physical = (unsigned)size;
     v->pos = 0;
     v->length = (sectors + 11) * SP_SECTOR;
+    for (unsigned i = 0; i < SP_COUNT / 32; i++)
+        PN_STORAGE_MAP[i] = 0;
+    for (unsigned i = 0; i < SP_COUNT; i++)
+        if (v->map->slot[i])
+            mark_block(i);
+    PN_STORAGE_INFO->sparse = 1;
+    PN_STORAGE_INFO->physical_bytes = v->physical;
+    refresh(holes(v));
     VOL = v;
     return (int)v->length;
 }

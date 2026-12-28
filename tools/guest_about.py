@@ -7,10 +7,13 @@ from pathlib import Path
 from cx_guest.boot import BASE, ROOT, branch
 from cx_guest.launcher import CM, build_revision, host_profiles
 from cx_guest.splash import lookup
+from elftools.elf.elffile import ELFFile
 
 # Permanent free space after CM's Python arena controls or CX's clock gate.
 # The CM Welcome and font pages can be reclaimed after first setup.
 REGIONS = ((0x116C4700, 0x116C5000), (0x116C3400, 0x116C4000))
+# Reuse the read-only tail of log progress or the spare boot-data code page.
+STORAGE = ((0x116D4200, 0x116D5000), (0x116C5000, 0x116C6000))
 MODEL_CALL = (0x10A41398, 0x109D961C)
 PRODUCT_CALL = (0x10A414BC, 0x109D9718)
 PANEL_POINTER = (0x116C2CC0, 0x116D3380)
@@ -83,6 +86,7 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
     ):
         raise ValueError("unexpected platform identity validator")
     start, end = REGIONS[cx]
+    extra_start, extra_end = STORAGE[cx]
     source = ROOT / "src/lifecycle"
     imports = {name: pair[cx] for name, pair in UI.items()}
     imports["pn_platform_identity_valid"] = BASE + validator
@@ -99,10 +103,13 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
     script.write_text(f"""ENTRY(pnui_show)
 SECTIONS {{
  . = {start:#x};
- .text : {{ *(.text*) *(.rodata*) *(.data*) }}
+ .text : {{ *(.text*) *(.data*) }}
  .bss : {{ *(.bss*) *(COMMON) }}
  .end : {{ BYTE(0) }}
  ASSERT(. <= {end:#x}, "guest identity module exceeds reservation")
+ . = {extra_start:#x};
+ .storage : {{ KEEP(*(.storage.hooks)) *(.storage.code) *(.rodata*) }}
+ ASSERT(. <= {extra_end:#x}, "storage display exceeds reservation")
  /DISCARD/ : {{ *(.ARM.exidx*) *(.ARM.extab*) *(.comment*) *(.note*) }}
 }}
 """)
@@ -113,6 +120,7 @@ SECTIONS {{
             "-marm",
             "-Os",
             "-ffreestanding",
+            "-fno-jump-tables",
             "-nostdlib",
             "-Wall",
             "-Wextra",
@@ -130,8 +138,18 @@ SECTIONS {{
         ],
         check=True,
     )
-    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
+    subprocess.run(
+        ["arm-none-eabi-objcopy", "-O", "binary", "-R", ".storage", elf, binary], check=True
+    )
     syms = lookup(elf)
+    if (syms["pnui_capacity"], syms["pnui_available"]) != (extra_start, extra_start + 24):
+        raise ValueError("unexpected Status hooks")
+    with elf.open("rb") as stream:
+        storage = ELFFile(stream).get_section_by_name(".storage").data()
+    area = slice(extra_start - BASE, extra_end - BASE)
+    storage = storage.ljust(extra_end - extra_start, b"\0")
+    if image[area] not in (bytes(len(storage)), storage):
+        raise ValueError("storage display overlaps existing runtime")
     body = binary.read_bytes().ljust(end - start, b"\0")
     slot = slice(start - BASE, end - BASE)
     if len(body) != end - start or image[slot] not in (bytes(len(body)), body):
@@ -166,9 +184,28 @@ SECTIONS {{
         if next_field - build != len(revision) or next_field > 4096:
             raise ValueError("unexpected Settings revision slot")
         image[at + build : at + next_field] = revision
+    image[area] = storage
     image[slot] = body
     struct.pack_into("<I", image, site - BASE, call)
     struct.pack_into("<I", image, hook, syms["pnui_show"])
+
+
+# Common 6.2-6.4 native Status layout. Match both row assignments, their
+# PC-relative calls to the same setter and the widget construction in between.
+# Only the two MOV instructions are replaced after the guest has been linked.
+STATUS_ROWS = bytes.fromhex(
+    "0510a0e1 52ffffeb 94a09fe5 000054e3 0600000a 0800a0e1 "
+    "39ffffeb 000050e3 0200000a 0410a0e1 49ffffeb"
+)
+
+
+def _bind_status(image: bytearray, cx: bool) -> None:
+    site = image.find(STATUS_ROWS)
+    if site < 0 or site & 3 or image.find(STATUS_ROWS, site + 1) >= 0:
+        raise ValueError("unknown guest Status row layout")
+    entry = STORAGE[cx][0]
+    for offset, hook in ((site, entry), (site + 36, entry + 24)):
+        struct.pack_into("<I", image, offset, branch(BASE + offset, hook, True))
 
 
 def bind_edition(image: bytearray, cx: bool, os_id: int) -> None:
@@ -178,14 +215,13 @@ def bind_edition(image: bytearray, cx: bool, os_id: int) -> None:
     edition = os_id >> 24
     if edition not in (0x1D, 0x1E) or end - start != 18 or end > 4096:
         raise ValueError("invalid About edition or field")
+    _bind_status(image, cx)
     label = " CAS" if edition == 0x1E else " Non-CAS"
     image[at + start : at + end] = label.encode("utf-16-le").ljust(end - start, b"\0")
 
 
 def about_imports(out: Path, cx: bool, pointers: list[int], branches: list[int]) -> None:
     """Replace stale About offsets using the linked ARM calls and Thumb veneers."""
-    from elftools.elf.elffile import ELFFile
-
     start, end = REGIONS[cx]
     for group in (pointers, branches):
         group[:] = [i for i in group if not start <= BASE + i < end]

@@ -67,6 +67,10 @@ const uint16_t *pnui_about_model(void) {
 #endif
 #define PNUI_STRING(o) ((const uint16_t *)((uintptr_t)PNUI+(o)))
 
+#ifdef PNUI_LINKED
+#include "guest_storage.h"
+PN_STORAGE_CODE
+#endif
 static const uint16_t *pnui_mib(uint16_t size[9], unsigned mib) {
     const uint16_t *s;
     unsigned n=0, d=0;
@@ -94,7 +98,8 @@ static void pnui_show(void *parent) {
     const struct pnui_text *t=localized();
 #ifdef PNUI_LINKED
     const struct pn_platform_identity *id=pn_guest_identity();
-    uint16_t ram[9],version[16];
+    const struct pnui_disk_text *labels=pnui_disk_labels(t);
+    uint16_t ram[9],version[16],storage[2][48];
 #elif defined(PN_CX_UI_PAGE)
     /* The CX launcher admitted only the exact non-CAS host before loading
      * this profile. Never call the CM board-service entry on a CX. */
@@ -104,7 +109,11 @@ static void pnui_show(void *parent) {
 #endif
     uint32_t phase=*(volatile const uint32_t *)(uintptr_t)PNUI->phase;
     uint32_t disk=*(volatile const uint32_t *)(uintptr_t)PNUI->sectors;
+    #ifdef PNUI_LINKED
+    uint16_t title[32],body[424];
+#else
     uint16_t title[32],body[328];
+#endif
     uint16_t *w=body;
     const uint16_t *s=PNUI_STRING(t->about);
     unsigned n=0;
@@ -116,6 +125,7 @@ static void pnui_show(void *parent) {
         id?pnui_device(id->manufacturing_product):unknown,
         id?pnui_stock(id->original_OS_signature):unknown,pnui_version(version,unknown),
         id?pnui_mib(ram,id->ram_profile_bytes>>20):unknown,
+        unknown, /* Virtual and host disk rows filled from the same snapshot below. */
 #else
         PNUI_STRING(known?PNUI->model:PNUI->unknown),
         PNUI_STRING(known?PNUI->stock:PNUI->unknown),PNUI_STRING(PNUI->guest),PNUI_STRING(known?PNUI->ram:PNUI->unknown),
@@ -128,12 +138,24 @@ static void pnui_show(void *parent) {
     if(!(disk&511u))values[4]=pnui_mib(size,disk>>9);
     const uint16_t *keys=PNUI_STRING(t->fields);
 #ifdef PNUI_LINKED
+    pnui_disk_rows(labels,disk,storage,values+4);
     uint32_t gc=png_gc();
 #else
     uint32_t gc=FN(uint32_t (*)(void),PNUI_GC)();
 #endif
-    for(unsigned i=0;i<7;++i){
+    for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
+#ifdef PNUI_LINKED
+        /* The seed owns five packed labels. Advance past its old host label
+         * without using it and insert a new live host storage row. */
+        if(i==1){
+            while(*keys)++keys;
+            ++keys;
+        }
+        s=i==1?labels->os:i==3?PNUI_STRING(PNUI->ram_name):i==5?labels->disk:
+            i==6?PNUI_STRING(PNUI->ndless):keys;
+#else
         s=i==3?PNUI_STRING(PNUI->ram_name):i==5?PNUI_STRING(PNUI->ndless):keys;
+#endif
         const uint16_t *key=s;
         while(*s)*w++=*s++;
         if(key==keys)keys=s+1;

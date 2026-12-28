@@ -7,6 +7,9 @@ from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
+from cx_guest.splash import lookup
+from transfer_space import locate
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 LIFE = SRC / "lifecycle"
 BASE = 0x10000000
@@ -104,7 +107,9 @@ def link_return(image: bytearray, work: Path, stem: str, symbols: dict[int, int]
         + "".join(f"#undef {k}\n#define {k} {v:#x}u\n" for k, v in resolve(symbols).items())
     )
     name = slot.name
+    space = locate(image)
     bindings = {
+        "pn_native_free_bytes": space.target(image),
         f"pnlog_{name}_pause": slot.pause,
         f"pnlog_{name}_closes": slot.closes,
         f"pnns_{name}_acquire": slot.acquire,
@@ -160,6 +165,7 @@ def link_return(image: bytearray, work: Path, stem: str, symbols: dict[int, int]
             "-include",
             header,
             unit,
+            SRC / "save_service" / "pn_transfer_space.c",
             f"-Wl,--build-id=none,-T,{script}",
             "-o",
             elf,
@@ -171,3 +177,4 @@ def link_return(image: bytearray, work: Path, stem: str, symbols: dict[int, int]
     if len(code) > slot.end - slot.start:
         raise ValueError("unexpected storage return footprint")
     image[slot.start - BASE : slot.end - BASE] = code.ljust(slot.end - slot.start, b"\0")
+    space.bind(image, lookup(elf)["pn_transfer_free"])

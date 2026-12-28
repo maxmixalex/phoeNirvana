@@ -5,6 +5,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,92 @@ else:
 
 
 class Sparse(unittest.TestCase):
+    def test_repack_and_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            exe = compile_manager(root)
+            for family in ("cm", "cx"):
+                base = root / family
+                osdir = base / "documents/os"
+                osdir.mkdir(parents=True)
+                package(osdir / "a.pnos.tns", cx=family == "cx")
+                folder = base / "documents/boot/demo"
+                disk = folder / "disk.pnvd.tns"
+                tmp = folder / "partial.pnvd.tns"
+                old = folder / "rollback.pnvd.tns"
+
+                def play(
+                    keys: str,
+                    expected: int = -1,
+                    base: Path = base,
+                    family: str = family,
+                    **env: str,
+                ) -> str:
+                    result = subprocess.run(
+                        [exe, base, family, keys],
+                        check=False,
+                        env={**os.environ, "PN_TRACE": "1", **env},
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(
+                        result.returncode or int(result.stdout), expected, result.stderr
+                    )
+                    return result.stderr
+
+                # The progress ceiling is the actual file size, including map banks
+                # and the journal home, even if the logical limit is much larger.
+                trace = play("1demo;1621", 1, PN_STOCK_BYTES="6000000")
+                original = disk.read_bytes()
+                self.assertIn(f"progress_bytes={len(original)}", trace)
+                self.assertIn(f"Disk size = {len(original) / (1 << 20):.2f} / 32 MiB", play("m7"))
+                self.assertIn("Host storage low", play("12", PN_STOCK_BYTES="512000"))
+                self.assertEqual(
+                    play("11", 1, PN_STOCK_BYTES="512000").count("Host storage low"), 1
+                )
+                fixed = "m[Sparse Disk][Convert to Fixed]1"
+                sparse = "m[Virtual Disk][Convert to Sparse]1"
+                reclaim = "m[Sparse Disk][Reclaim Free Space]1"
+                self.assertIn("Not enough space", play(fixed, PN_STOCK_BYTES="7000000"))
+                self.assertIn("Disk unchanged", play(fixed, PN_FAIL_WRITE_AFTER="200000"))
+                self.assertEqual(disk.read_bytes(), original)
+                self.assertFalse(tmp.exists() or old.exists())
+                play(fixed, 91, PN_CUT="rollback")
+                self.assertTrue(old.exists() and tmp.exists() and not disk.exists())
+                play("1", 1)
+                self.assertEqual(disk.read_bytes(), original)
+                self.assertFalse(tmp.exists() or old.exists())
+                play(fixed, 92, PN_CUT="publish")
+                self.assertTrue(old.exists() and disk.exists() and not tmp.exists())
+                complete = disk.read_bytes()
+                self.assertEqual(len(complete), (32 << 20) + 22528)
+                # A complete header does not authorize deleting the only complete disk.
+                disk.write_bytes(complete[:-1])
+                play("")
+                self.assertEqual(old.read_bytes(), original)
+                disk.write_bytes(complete)
+                play("1", 1)
+                self.assertFalse(old.exists())
+                # Discard nonzero, stale data in a wholly unused REL extent.
+                with disk.open("r+b") as stream:
+                    stream.seek(24576 + 199 * 65536)
+                    stream.write(b"deleted")
+                play(sparse, PN_STOCK_BYTES="6000000")
+                self.assertEqual(disk.read_bytes(), original)
+                self.assertIn("No free blocks", play(reclaim))
+                bloated = bytearray(original + bytes([0xCC]) * 65536)
+                for bank in (24576, 28672):
+                    used = struct.unpack_from("<I", bloated, bank + 4)[0]
+                    struct.pack_into("<I", bloated, bank + 4, used + 1)
+                    struct.pack_into("<H", bloated, bank + 8 + 199 * 2, used + 1)
+                    crc = zlib.crc32(bloated[bank : bank + 4092])
+                    struct.pack_into("<I", bloated, bank + 4092, crc)
+                disk.write_bytes(bloated)
+                play(reclaim, PN_FAIL_WRITE_AFTER="200000")
+                self.assertEqual(disk.read_bytes(), bloated)
+                play(reclaim, PN_STOCK_BYTES="6000000")
+                self.assertEqual(disk.read_bytes(), original)
+
     def test_resident_and_manager(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

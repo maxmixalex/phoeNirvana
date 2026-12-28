@@ -16,6 +16,16 @@ enum pn_menu_mode {
     PN_MENU_PICK_SYSTEM
 };
 enum pn_menu_action { PN_MENU_OPTIONS = -2, PN_MENU_GLOBAL = -3 };
+enum pn_disk_operation {
+    PN_CREATE,
+    PN_EXPAND,
+    PN_CLONE,
+    PN_INSTALL,
+    PN_CREATE_SPARSE,
+    PN_RECLAIM,
+    PN_CONVERT,
+    PN_RAISE_LIMIT
+};
 struct pn_disk_progress {
     void (*draw)(struct pn_disk_progress*, unsigned phase, unsigned bytes);
     /* In PN_MENU_INFO items are alternating labels and values.
@@ -29,10 +39,11 @@ struct pn_disk_progress {
     void* owner;
     const struct pnla_ops* ops;
     uint8_t* buffer;
-    unsigned size, mib;
+    unsigned size, total_bytes;
     char live[128], payload[128], disk_name[PN_DISK_FILE];
     char* edit_name;
-    int growing, can_back, force_menu;
+    enum pn_disk_operation operation;
+    int can_back, force_menu;
     int remember;
     uint32_t instance_id, os_id;
     char prefs[128];

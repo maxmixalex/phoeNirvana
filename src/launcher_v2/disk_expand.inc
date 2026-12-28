@@ -179,8 +179,9 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
     if (ui) {
         ui->buffer = j->temp;
         ui->size = sizeof(j->temp);
-        ui->mib = capacity(target) - capacity(before);
-        ui->growing = 1;
+        ui->total_bytes =
+            sparse ? BD_HEAD + 2u * (target + 3) * BD_SEC : disk_bytes(target) - disk_bytes(before);
+        ui->operation = sparse ? PN_RAISE_LIMIT : PN_EXPAND;
         ui->draw(ui, 0, 0);
         ok = bd_growth_save(log, g) && !pn_rename(path, moving);
     }
@@ -192,11 +193,11 @@ static int bd_expand(const char* path, int cx, struct pn_record* r, int target,
         pn_unlink(log);
     if (ui) {
         if (ok)
-            ui->draw(ui, 1, (ui->mib << 20) + BD_HDR * BD_SEC);
+            ui->draw(ui, 1, ui->total_bytes);
         ui->draw(ui, 3, 0);
         ui->buffer = 0;
         ui->size = 0;
-        ui->mib = capacity(target);
+        ui->total_bytes = 0;
     }
 out:
     if (j->sparse)

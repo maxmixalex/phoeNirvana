@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * Both editions use the 6.4 text view, its native focus/OK handling and the
- * seven localized lines produced by cm24_settings.h. The stock message helper
+ * eight localized lines produced by cm24_settings.h. The stock message helper
  * asks for a narrow scrollable box. Size only this instance before showing it.
  */
 #include "guest_identity.h"

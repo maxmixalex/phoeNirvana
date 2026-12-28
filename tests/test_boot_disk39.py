@@ -222,6 +222,19 @@ class ResourceUpgrade(unittest.TestCase):
                     f.seek((sectors[0] + 11) * PAGE)
                     f.write(b"user edits")
             saved = [read_rel(disk, *path) for path in paths]
+            # Maintenance needs the host runtime and known guest catalog, but no
+            # installed PNOS. Park the packages to make room, convert this edited
+            # volume twice and re-read both documents through their REL inodes.
+            parked = root / "parked"
+            packages.rename(parked)
+            packages.mkdir()
+            keys("m4[Convert to Sparse]1", cap=5 << 20)
+            self.assertEqual(disk.read_bytes()[56:64], b"PNVS0001")
+            keys("m4[Convert to Fixed]1", cap=18 << 20)
+            self.assertEqual(identity(disk), (CX, instance))
+            self.assertEqual([read_rel(disk, *path) for path in paths], saved)
+            packages.rmdir()
+            parked.rename(packages)
             before = disk.read_bytes()
             target = packages / "version1.pnos.tns"
             good = target.read_bytes()

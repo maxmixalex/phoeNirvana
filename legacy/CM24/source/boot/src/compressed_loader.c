@@ -587,7 +587,7 @@ static void setup_frame(struct pn_disk_progress *ui,unsigned phase,unsigned done
         a->payload=0;a->payload_bytes=0;
         return;
     }
-    pn_disk_bar(&a->state,phase,done,ui->mib,ui->growing);
+    pn_disk_bar(&a->state,phase,done,ui->total_bytes,ui->operation);
 }
 #endif
 static void start_image(struct pnla_host *a,const struct pnla_ops *ops,uint8_t *payload,uint32_t bytes){
