@@ -68,14 +68,6 @@ static inline int pn_nand_matches_layout(uint32_t id, int cx_driver) {
       4084, 0x78b8b149)                                                                            \
     X(0x1037d6c0, PN_BOARD_CX_CAS, 0x10084780, 0x11105a08, 0x100cc590, 4696, 0x5461ce94,           \
       0x10082620, 4084, 0x8843bd38)                                                                \
-    X(0x10386e70, PN_BOARD_CX, 0x100857e8, 0x110ba208, 0x100cdb28, 4696, 0xb57735c3, 0x10083688,   \
-      4084, 0xf90e0704)                                                                            \
-    X(0x103873b0, PN_BOARD_CX_CAS, 0x100852a4, 0x1111e208, 0x100cd940, 4696, 0xc7b0731d,           \
-      0x10083144, 4084, 0xaddf6041)                                                                \
-    X(0x103b2ef0, PN_BOARD_CX_CAS, 0x1008e300, 0x113d1a14, 0x100dcd00, 5572, 0xf9848dbf,           \
-      0x1008c0a8, 4332, 0x18500fd4)                                                                \
-    X(0x103b27d0, PN_BOARD_CX, 0x1008e844, 0x1136da14, 0x100dce30, 5572, 0x1bb7170f, 0x1008c5ec,   \
-      4332, 0x9610b23b)                                                                            \
     X(0x103b3020, PN_BOARD_CX, 0x1008e844, 0x1136da14, 0x100dce38, 5572, 0x4febc053, 0x1008c5ec,   \
       4332, 0xa65aae2d)                                                                            \
     X(0x103b3740, PN_BOARD_CX_CAS, 0x1008e328, 0x113d1a14, 0x100dcd1c, 5572, 0x1c15bbaa,           \
@@ -100,10 +92,6 @@ static inline int pn_nand_matches_layout(uint32_t id, int cx_driver) {
       4316, 0x55ab9c7c)                                                                            \
     X(0x1039cd20, PN_BOARD_CX_CAS, 0x1008a954, 0x11171a10, 0x100d5c58, 5132, 0x29e19574,           \
       0x1008870c, 4316, 0xcdd716be)                                                                \
-    X(0x103a3100, PN_BOARD_CX, 0x1008b4d8, 0x1111da4c, 0x100d93d4, 5132, 0xd4e791db, 0x10089280,   \
-      4332, 0x2bf35ddb)                                                                            \
-    X(0x103a3690, PN_BOARD_CX_CAS, 0x1008af90, 0x11181a4c, 0x100d91f0, 5132, 0x7934bd2b,           \
-      0x10088d38, 4332, 0x509fa2e7)                                                                \
     X(0x1037ccc0, PN_BOARD_CX_CAS, 0x10084ad0, 0x11105a08, 0x100cc898, 4536, 0x135fffe1,           \
       0x10082604, 4476, 0xe85b74e5)                                                                \
     X(0x103aa4e0, PN_BOARD_CX_CAS, 0x1008d534, 0x113b9a14, 0x100dbb6c, 5572, 0xf2bd1bc8,           \

@@ -1,6 +1,6 @@
 """Extract CX OS power bindings from initialized Firebird RAM.
 
-Use --early for 3.1 through 4.0.0 (stock_early_layout.inc). The default
+Use --early for 3.1 through 3.9.1 (stock_early_layout.inc). The default
 emits stock_layout.inc for 4.0.3 onward. Each input is a live RAM file or
 a directory containing one. No device identity or calibration is exported.
 """
@@ -8,6 +8,8 @@ a directory containing one. No device identity or calibration is exported.
 import argparse
 import struct
 from pathlib import Path
+
+from phoeplatform.board import identify_word
 
 BASE = 0x10000000
 
@@ -29,6 +31,9 @@ def extract(path: Path, *, early: bool = False) -> tuple[int, ...]:
             pos += 1
         return matches
 
+    os = identify_word(word(32))
+    if not os.model.startswith("cx") or early != os.version.startswith("3."):
+        raise ValueError(f"{path}: not a supported CX host for this power layout")
     (features,) = [
         i - 36
         for i in positions(0x4C9E5F91)
@@ -95,7 +100,7 @@ def generate(paths: list[Path], *, early: bool = False) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--early", action="store_true", help="select 3.1 through 4.0.0")
+    parser.add_argument("--early", action="store_true", help="select 3.1 through 3.9.1")
     parser.add_argument("captures", nargs="+", type=Path)
     args = parser.parse_args()
     print(generate(args.captures, early=args.early), end="")

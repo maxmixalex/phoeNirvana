@@ -13,6 +13,8 @@ PYTHON = (
     "tools/boot_layers.py",
     "tools/boot_package.py",
     "tools/guest_link.py",
+    "tools/guest_touch51.py",
+    "tools/guest_writer.py",
     "tools/check_shared_build.py",
     "tools/stock_storage_layout.py",
     "tools/guest_parity.py",

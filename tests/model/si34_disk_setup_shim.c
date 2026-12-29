@@ -84,7 +84,7 @@ int pnnest_disk_space31(const struct pnnest_handoff* r, uint32_t bytes) {
     return !strcmp(fault, "full") || (cap && bytes > strtoul(cap, NULL, 10)) ? PNNEST_NO_SPACE : 0;
 }
 /* Exercise the actual transaction with process cuts at file boundaries. */
-static uint32_t bytes_written;
+static uint32_t bytes_written, start_bytes, write_calls;
 uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
     const char* cap = getenv("PN_FAIL_WRITE_AFTER");
     if (cap && bytes_written + a * b > strtoul(cap, NULL, 10))
@@ -102,6 +102,7 @@ uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
     }
     uint32_t n = host_write(p, a, b, f);
     bytes_written += n * a;
+    ++write_calls;
     if (cut && !strcmp(cut, "redo") && strstr(active, "/pack.pnvd.tns") && bytes_written > 160000) {
         fflush(f);
         _Exit(99);
@@ -272,8 +273,14 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
 static void draw(struct pn_disk_progress* ui, unsigned phase, unsigned bytes) {
     if (!ui->buffer || !ui->size || phase > 3 || bytes > ui->total_bytes)
         abort();
-    if (getenv("PN_TRACE") && phase == 0)
+    if (getenv("PN_TRACE") && phase == 0) {
+        start_bytes = bytes_written;
+        write_calls = 0;
         fprintf(stderr, "progress_bytes=%u\n", ui->total_bytes);
+    }
+    if (getenv("PN_TRACE") && phase == 3)
+        fprintf(stderr, "setup_writes=%u setup_bytes=%u\n", write_calls,
+                bytes_written - start_bytes);
 }
 int main(int argc, char** argv) {
     if (argc != 4)

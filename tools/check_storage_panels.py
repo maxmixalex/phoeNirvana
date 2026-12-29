@@ -20,7 +20,7 @@ from check_guest_identity import _record
 from cx_guest.boot import BASE
 from guest_about import IDENTITY, PANEL_POINTER, PNUI, STATUS_ROWS, UI
 from guest_link import load_symbols
-from guest_ndless import phase_offset
+from guest_ndless import R2023, phase_offset
 from unicorn import arm_const as arm
 
 MIB = 1 << 20
@@ -48,10 +48,10 @@ def templates(pnos: bytes, language: str) -> dict[int, str]:
         raw = archive.read(f"phoenix/syst/locales/{language}/strings.res")
     index = 8
     values = {}
-    for i in range(0x206):
+    for i in range(0x260):
         n = struct.unpack_from("<I", raw, index)[0]
         index += 4
-        if i >= 0x204:
+        if i >= 0x160:
             values[i] = raw[index : index + n].decode().replace("%ls", "%s")
         index += n
     return values
@@ -81,20 +81,27 @@ def run(
     header = OS.unpack_from(pnos)
     key, digest = header[1], header[-2]
     labels = templates(pnos, "en")
+    # The resource IDs moved several times between 5.0 and 6.4.
+    (capacity,) = (i for i, label in labels.items() if label == "Storage Capacity: %s MB")
+    (space,) = (i for i, label in labels.items() if label == "Storage Available: %s MB")
     name = package.name.removesuffix(".pnos.tns")
     version = name.removesuffix("-cas")
     edition = "CAS" if "-cas" in name else "Non-CAS"
     label = profile(files, key, digest, family)
     major, minor, patch, build = map(int, version.split("."))
     version_word = (major << 24) | ((minor * 10 + patch) << 16) | build
-    no_ndless = version == "6.3.0.119"
+    no_ndless = version not in R2023
     assert (
         label[26] == int(no_ndless) and label.partition(b"\0")[0].decode() == f"{version} {edition}"
     )
     symbols = load_symbols(inputs / "relocations", name, key, digest)
     image = unpack(files, package.resolve(), family=family)
     cx = family == 1
-    site = image.index(STATUS_ROWS[4:36]) + BASE - 4
+    # The early 5.0 literal pool is one instruction further away.
+    start = image.index(STATUS_ROWS[12:36]) - 12
+    assert image[start + 4 : start + 8] == STATUS_ROWS[4:8]
+    assert image[start + 8 : start + 12] in (STATUS_ROWS[8:12], bytes.fromhex("98a09fe5"))
+    site = start + BASE
     page = PNUI[cx]
     native_free, new, setter = struct.unpack_from("<3I", image, page - BASE + 4084)
 
@@ -109,10 +116,19 @@ def run(
     assert setter == call_target(4)
     total, alloc, fmt, lookup, release = map(call_target, (-260, -236, -184, -96, 60))
     lang = symbols[0x10061C3C]
-    native_version, gc, width, dialog = (
+    native_version, gc, width, dialog, focus, show, close = (
         symbols[UI[k][0]]
-        for k in ("pn_native_version", "png_gc", "png_width", "png_create_message")
+        for k in (
+            "pn_native_version",
+            "png_gc",
+            "png_width",
+            "png_create_message",
+            "png_dialog_focus",
+            "png_dialog_run",
+            "png_dialog_close",
+        )
     )
+    window, root, body, pane, ok = (0x18004000 + 512 * i for i in range(5))
     cpu = uc.Uc(uc.UC_ARCH_ARM, uc.UC_MODE_ARM)
     cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_926)
     cpu.mem_map(BASE, 32 * MIB)
@@ -145,6 +161,7 @@ def run(
     rows: list[str] = []
     about: list[str] = []
     queries: list[int] = []
+    dialogs: list[int] = []
     guest = 27160576
 
     def native(u: uc.Uc, pc: int, size: int, data: object) -> None:
@@ -161,7 +178,7 @@ def run(
             pool.add(result)
             cpu.mem_write(result, bytes(256) + b"ARM!")
         elif pc == lookup:
-            assert a in (0x204, 0x205)
+            assert a in (capacity, space), (hex(a), name)
             result = 0x18003000
             string(result, labels[a])
         elif pc == fmt:
@@ -196,6 +213,29 @@ def run(
             result = 4 * len(text(c))
         elif pc == dialog:
             about.extend(" ".join(line.split()) for line in text(c).splitlines())
+            # Model the iconless native message tree, not a null dialog.
+            # Run the actual root accessor and both sizing routines.
+            cpu.mem_write(window, bytes(5 * 512))
+            put(window + 0x19C, root)
+            put(root + 0x2C, body)
+            put(body + 0x2C, pane)
+            put(pane + 0x40, 0x15FBC)
+            put(read(u.reg_read(arm.UC_ARM_REG_SP) + 4), ok)
+            result = window
+        elif pc in (focus, show, close):
+            assert a == window
+            dialogs.append(pc)
+            if pc == focus:
+                assert b == pane
+            elif pc == show:
+                assert b == 1
+                # Native TextPane minimum is the full paragraph by default.
+                # Leave a separate button row even at the larger font setting.
+                for offset in (0x68, 0x70):
+                    rw, rh = struct.unpack("<2I", cpu.mem_read(root + offset, 8))
+                    pw, ph = struct.unpack("<2I", cpu.mem_read(pane + offset, 8))
+                    assert (rw, rh) == (318, 212)
+                    assert 240 <= pw < rw and 96 <= ph <= rh - 48
         else:
             raise AssertionError(hex(pc))
         u.reg_write(arm.UC_ARM_REG_R0, result)
@@ -216,6 +256,9 @@ def run(
         gc,
         width,
         dialog,
+        focus,
+        show,
+        close,
     }:
         cpu.hook_add(uc.UC_HOOK_CODE, native, begin=address, end=address)
 
@@ -243,9 +286,11 @@ def run(
         rows.clear()
         queries.clear()
         about.clear()
+        dialogs.clear()
         invoke(site - 272)
         assert not pool and queries == [native_free]
         invoke(read(PANEL_POINTER[cx]))
+        assert dialogs == [focus, show, close]
         assert queries == [native_free, native_free]
         if verbose:
             print(name, family, rows, about, flush=True)
@@ -278,8 +323,8 @@ def run(
     assert not pool and queries == [native_free]
     if verbose:
         print(name, family, rows, flush=True)
-    assert rows[0] == (labels[0x204] % "32.0") + " (Dynamique)", rows
-    assert rows[1] == labels[0x205] % "25.9", rows
+    assert rows[0] == (labels[capacity] % "32.0") + " (Dynamique)", rows
+    assert rows[1] == labels[space] % "25.9", rows
     assert len(rows) == 4 and rows[2].split()[-2:] == ["25.9", "Mo"], rows
     assert rows[3].split()[-2:] == ["44.32", "Mo"], rows
     print(name, "CX" if cx else "CM", ndless, "OK" if not errors else errors[0], flush=True)

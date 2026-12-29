@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * First-generation 3.1 through 4.0.0. The calibration ready word precedes
+ * First-generation 3.1 through 3.9.1. The calibration ready word precedes
  * the seven pairs, and the panel owner has just one brightness profile.
  * The BattMon layout and conversion policy changed together in 3.9.1.
  */

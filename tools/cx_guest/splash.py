@@ -6,6 +6,7 @@ from pathlib import Path
 from cx_guest.boot import BUILD, ROOT
 
 BASE = 0x116C9000
+ANIMATION_END = 0x116CA400
 LIMIT = 0x116CE000
 
 
@@ -27,7 +28,7 @@ def splash(out: Path, gate: Path, font: Path | None) -> list[str]:
     return ["--load", hex(BASE), str(build_splash(out, font, state))]
 
 
-def build_splash(out: Path, font: Path, state: int) -> Path:
+def build_splash(out: Path, font: Path, state: int, *, shift: int = 0) -> Path:
     """Keep a one-word entry for the optional retained event observer."""
     script = out / "splash.ld"
     script.write_text(f"""ENTRY(pnna_tick)
@@ -37,7 +38,7 @@ SECTIONS {{
  .data : {{ *(.data*) }}
  .bss 0x116ca3c0 : {{ *(.bss*) *(COMMON) }}
  __end = .;
- ASSERT(. <= 0x116ca400, "animation exceeds reservation")
+ ASSERT(. <= {ANIMATION_END:#x}, "animation exceeds reservation")
  /DISCARD/ : {{ *(.ARM.exidx*) *(.ARM.extab*) *(.comment*) *(.note*) }}
 }}
 """)
@@ -50,6 +51,7 @@ SECTIONS {{
             "-ffunction-sections",
             "-fdata-sections",
             "-DPNBA_NATIVE_CAPTIONS",
+            f"-DPN_CX_SURFACE_SHIFT={shift:#x}",
             f'-DPN_BOOT_FONT_HEADER="{font.resolve()}"',
             f"-I{ROOT}/legacy/CM24/source/boot/include",
             f"-Wl,-T,{script},--gc-sections,--defsym=pnbr_cm24={state:#x}",

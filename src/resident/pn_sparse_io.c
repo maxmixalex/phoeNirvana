@@ -70,8 +70,12 @@ static int allocate(int fd, struct volume* v, unsigned k) {
         return 0;
     struct sp_map* zero = &v->banks[m == v->banks];
     clear(zero, SP_TABLE);
+    /* A full write advances the private REL descriptor. Do not seek
+     * through the growing file again for every 4 KiB in this extent. */
+    if (base_seek(fd, (int)end, 0) != (int)end)
+        return 0;
     for (unsigned off = 0; off < SP_BLOCK; off += SP_TABLE)
-        if (!transfer(fd, end + off, zero, SP_TABLE, 1))
+        if (base_write(fd, zero, SP_TABLE) != SP_TABLE)
             return 0;
     if (!barrier(fd))
         return 0;
@@ -160,6 +164,10 @@ static int access_data(int fd, void* data, unsigned n, int write) {
     while (done < n) {
         unsigned at = start + done, take = sp_span(at, n - done);
         unsigned pos = sp_position(v->map, at);
+        /* An 8 KiB PNST span can cross at most one extent boundary.
+         * Keep a single REL transfer when both halves are contiguous. */
+        if (take < n - done && pos != ~0u && sp_position(v->map, at + take) == pos + take)
+            take = n - done;
         uint8_t* p = (uint8_t*)data + done;
         if (pos == ~0u) {
             if (write)

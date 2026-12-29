@@ -35,6 +35,25 @@ def _word(data: bytes | bytearray, pc: int) -> int:
     return int(_WORD.unpack_from(data, pc - BASE)[0])
 
 
+def verify_layout(raw: bytes, symbols: dict[int, int], stem: str) -> None:
+    """Match the stock reset block to the imported kernel objects, not a release list."""
+    entry = _word(raw, BASE + 32)
+    if entry != symbols[0x1042AEE0] or not BASE + 0x90 <= entry < BASE + len(raw):
+        raise ValueError(f"invalid guest reset entry for {stem}")
+    bss = _word(raw, entry - 0x90)
+    current = _word(raw, entry - 12)
+    end = _word(raw, entry - 80)
+    if (
+        bss != BASE + ((len(raw) + 1023) & -1024)
+        or current != symbols[0x1149A060]
+        or end != symbols[0x114F8668]
+        or not bss < current < end <= 0x114F9000
+        or symbols[0x1149A068] != current + 8
+        or symbols[0x114AEC90] != current + 0x14C30
+    ):
+        raise ValueError(f"kernel objects do not match the stock layout for {stem}")
+
+
 def _put(data: bytearray, pc: int, value: int) -> None:
     _WORD.pack_into(data, pc - BASE, value)
 
@@ -107,11 +126,19 @@ def derive(
     welcome: bytes | None = None,
 ) -> bytes:
     """Link a guest on the 64 MiB layout. No runtime scan or per-device tables."""
-    # Reading exports needs only the OS map. Private device builders are
-    # needed when assembling an actual 64 MiB guest.
+    # Loading a symbol table does not require the desktop device builders.
     from cx_guest.diagnostics import bind_stage_tags
     from cx_guest.display import DISPLAY, LIMIT, link_display
+    from cx_guest.splash import ANIMATION_END
+    from cx_guest.splash import BASE as SPLASH
     from guest_about import about_imports
+    from guest_touch51 import SKIP, bind_early
+    from guest_writer import bind_writer, matches
+
+    version = stem.removesuffix("-cas")
+    early_panel = version.startswith(("5.0.", "5.1.0."))
+    before_python = version.startswith(("5.0.", "5.1."))
+    legacy_writer = before_python or version == "5.2.0.771"
 
     operations = json.loads((maps / "cx.json").read_text())
     about_imports(work, True, operations["pointers"], operations["jumps"])
@@ -124,14 +151,8 @@ def derive(
     imports = {int(pc): int(symbol) for pc, symbol in operations["imports"].items()}
     cas = stem.endswith("-cas")
     surface_shift = 0x300000 if cas else 0
-    entry = _word(raw, BASE + 32)
-    bss = _word(raw, entry - 0x90)
-    kernel = _word(raw, entry - 12)
-    if (
-        len(template) != _TOP - BASE
-        or len(raw) > _DISPLAY - BASE
-        or kernel - bss not in (0xD0058, 0xD0060)
-    ):
+    verify_layout(raw, symbols, stem)
+    if len(template) != _TOP - BASE or len(raw) > _DISPLAY - BASE:
         raise ValueError(f"invalid RAM layout for {stem}")
 
     def move(pc: int) -> int:
@@ -160,8 +181,14 @@ def derive(
         pc = BASE + pos * 4
         if 0x108CFB60 <= pc <= 0x10990170:
             continue  # Individual board reads are linked below from this OS.
+        if early_panel and imports.get(pc) in SKIP:
+            continue
+        if before_python and imports.get(pc) == 0x10366BC4:
+            continue
         loc = move(pc)
         actual = _word(raw, loc)
+        if legacy_writer and matches(imports.get(pc), before, actual):
+            before = actual
         if actual != before and not (
             ((actual ^ before) & 0xFF000000 == 0 and before & 0x0E000000 == 0x0A000000)
             or (BASE <= before < _TOP and BASE <= actual < _TOP)
@@ -177,19 +204,34 @@ def derive(
             value = BASE + len(out)
         _put(out, loc, value)
 
-    # The display is linked from source for every guest. Discard stale
-    # literal offsets in older private maps, even when the object changes size.
+    # Both display objects are linked from source. Old maps included a word
+    # of logo RLE that happened to resemble a guest pointer. Never apply
+    # a legacy relocation to these objects, even if their layout changes.
     def legacy_sites(group: str) -> list[int]:
-        return [i for i in operations[group] if not DISPLAY <= BASE + i < LIMIT]
+        return [
+            i
+            for i in operations[group]
+            if not (DISPLAY <= BASE + i < LIMIT or SPLASH <= BASE + i < ANIMATION_END)
+        ]
 
     for i in legacy_sites("surfaces"):
         _put(out, move(BASE + i), _word(template, BASE + i) + surface_shift)
     for i in legacy_sites("pointers"):
-        _put(out, move(BASE + i), move(_word(template, BASE + i)))
+        literal = _word(template, BASE + i)
+        if BASE + i in (0x116E0AE0, 0x116E0C50):
+            # Two startup loads use a biased pointer to FS_READY_BITS.
+            # Other loads of the same number reference LOG_STREAM, which
+            # is not at a constant displacement on older kernels.
+            if literal != 0x113EFFFF:
+                raise ValueError("unexpected recovery event literal")
+            target = symbols[0x11458C18] + 0xBEF
+        else:
+            target = move(literal)
+        _put(out, move(BASE + i), target)
     for i in legacy_sites("jumps"):
         w = _word(template, BASE + i)
         _put(out, BASE + i, _redirect(w, BASE + i, move(_dest(w, BASE + i))))
-    link_display(out, work, move)
+    link_display(out, work, move, font=work / "cm/pn_boot_font.private.h")
     bind_stage_tags(out, os_id)
     bind_board(
         out,
@@ -198,4 +240,7 @@ def derive(
         END,
         debug_descriptor=move(0x100071D0) if cas and debug_allow_cas else None,
     )
+    if early_panel:
+        bind_early(out, symbols, END)
+    bind_writer(out, symbols)
     return bytes(out)

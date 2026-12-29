@@ -100,7 +100,7 @@ static int voltage(unsigned ch, int32_t raw, int32_t* value) {
         return CX_OK;
     }
     if (cx_adc.source.policy == CX_ADC_PERCENT && ch == 2) {
-        /* 3.9.1 and 4.0.0 normalize to a percentage each measurement
+        /* 3.9.1 normalizes to a percentage each measurement
          * cycle. Only boards with the reference input measure ADC3. */
         int32_t reference = 0;
         if ((cx_adc.source.features & 0x80u) && sample(3, &reference))

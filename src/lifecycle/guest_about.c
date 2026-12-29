@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * Both editions use the 6.4 text view, its native focus/OK handling and the
- * eight localized lines produced by cm24_settings.h. The stock message helper
- * asks for a narrow scrollable box. Size only this instance before showing it.
+ * Both editions use the native message dialog and its localized OK action.
+ * Size only this instance before showing it.
  */
 #include "guest_identity.h"
 #include "pnui_profiles.inc"
@@ -72,19 +71,37 @@ extern int png_dialog_focus(void* dialog, void* control);
 extern int png_dialog_run(void* dialog, unsigned modal);
 extern int png_dialog_close(void* dialog);
 
+/* Guest 6.x UiComponent prefix. The iconless message constructor adds a
+ * panel containing a TextPane, then a separate panel for the OK action. */
+struct pnui_component {
+    uint32_t header[11];
+    struct pnui_component* child;
+    uint32_t links[4];
+    uint32_t kind;
+};
+
 void pnui_about_dialog(void* parent, const uint16_t* title, uint16_t* body, uint32_t* config) {
     void* ok = 0;
     void* dialog = png_create_message(parent, title, body, 0, 0, &ok, config);
     if (!dialog)
         return;
-    void* root = png_dialog_root(dialog);
+    struct pnui_component* root = png_dialog_root(dialog);
+    void* focus = ok;
     if (root) {
-        /* Leave the native title and the one-pixel frame outside the content
-         * area. The text view retains scrolling for larger accessibility fonts. */
+        /* The native eight-line hint limits preferred height only. With no
+         * explicit minimum the TextPane insists on room for *every* line,
+         * so the button overlaps it and its scrollbar never appears. Bound
+         * the viewport, leaving the button, margins and title outside it. */
+        struct pnui_component* pane = root->child ? root->child->child : NULL;
+        if (pane && pane->kind == 0x15fbcu) {
+            png_minimum_size(pane, 280, 144);
+            png_preferred_size(pane, 280, 144);
+            focus = pane;
+        }
         png_minimum_size(root, 318, 212);
         png_preferred_size(root, 318, 212);
     }
-    png_dialog_focus(dialog, ok);
+    png_dialog_focus(dialog, focus);
     png_dialog_run(dialog, 1);
     png_dialog_close(dialog);
 }

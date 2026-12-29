@@ -54,6 +54,10 @@ class Sparse(unittest.TestCase):
                 trace = play("1demo;1621", 1, PN_STOCK_BYTES="6000000")
                 original = disk.read_bytes()
                 self.assertIn(f"progress_bytes={len(original)}", trace)
+                self.assertIn(
+                    f"setup_writes={(len(original) + 65535) // 65536} setup_bytes={len(original)}",
+                    trace,
+                )
                 self.assertIn(f"Disk size = {len(original) / (1 << 20):.2f} / 32 MiB", play("m7"))
                 self.assertIn("Host storage low", play("12", PN_STOCK_BYTES="512000"))
                 self.assertEqual(

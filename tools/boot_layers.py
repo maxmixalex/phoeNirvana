@@ -5,6 +5,7 @@ import json
 import lzma
 import struct
 import zlib
+from functools import lru_cache
 from pathlib import Path
 
 from host_runtime_payload import FILTER, HEADER
@@ -87,15 +88,22 @@ def edits(source: bytes, target: bytes, *, base: int = 0) -> bytes:
     """Coalesce nearby changes without storing whole pages of guest code."""
     records = bytearray()
     start = end = 0
-    for i, (old, new) in enumerate(zip(source, target, strict=True)):
-        if old == new:
+    if len(source) != len(target):
+        raise ValueError("guest edit length mismatch")
+    for offset in range(0, len(source), 4096):
+        src = source[offset : offset + 4096]
+        dst = target[offset : offset + 4096]
+        if src == dst:
             continue
-        if i - end > 8 and start != end:
-            records.extend(record(base + start, target[start:end]))
-            start = end
-        if start == end:
-            start = i
-        end = i + 1
+        for i, (old, new) in enumerate(zip(src, dst, strict=True), offset):
+            if old == new:
+                continue
+            if i - end > 8 and start != end:
+                records.extend(record(base + start, target[start:end]))
+                start = end
+            if start == end:
+                start = i
+            end = i + 1
     if start != end:
         records.extend(record(base + start, target[start:end]))
     return bytes(records)
@@ -113,6 +121,11 @@ class SharedLayers:
             self.blocks[key] = raw, compress(raw)
         template, packed = self.blocks[key]
         return packed, edits(template, raw, base=start)
+
+
+@lru_cache(maxsize=2)
+def _resident_stream(image: bytes) -> bytes:
+    return stream(image, b"")
 
 
 def runtime(
@@ -150,7 +163,7 @@ def runtime(
     s, tail_edits = blocks.encode(hi, image[hi:])
     changes += delta + tail_edits
     prefix = BLOCK.pack(lo - first, len(p), 0) + p
-    host = stream(image[lo:hi], b"")
+    host = _resident_stream(image[lo:hi])
     suffix = BLOCK.pack(len(image) - hi, len(s), len(changes)) + s + changes
     tail = prefix + host + suffix
     for section in (prefix, host, suffix):

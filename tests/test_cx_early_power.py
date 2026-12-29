@@ -27,8 +27,8 @@ class EarlyCX(unittest.TestCase):
                 features, policy, nominal, reference = 5, 1, 1, 1
                 gains = (1470, 1000, 1000, 2000, 2000, 2000, 2000)
             else:
-                sig, board, scale, cal = 0x10386E70, 0x110B422C, 0x10FDF588, 0x110BA1A4
-                mon, panel, ref = 0x110BA4A0, 0x110D6048, 0x103898FC
+                sig, board, scale, cal = 0x1037D160, 0x1109FA9C, 0x10FCBEB8, 0x110A59A4
+                mon, panel, ref = 0x110A5CA0, 0x110C181C, 0x1037FBEC
                 features, policy, nominal, reference = 0x85, 2, 100, 100
                 gains = (1490, 2000, 2000, 1000, 1000, 2000, 2000)
                 cpu.mem_map(GPIO, 4096, uc.UC_PROT_READ)

@@ -114,32 +114,23 @@ static unsigned bd_sparse_size(const struct bd_job* j) {
     unsigned chunks = bd_sparse_chunks(j->used);
     return SP_DATA + (chunks + (chunks < j->sectors / 32)) * SP_BLOCK;
 }
-/* Fresh records are emitted sequentially and remain hidden until close.
- * Only zero-pad the last allocated extent. */
-static int bd_sparse_finish(struct bd_job* j) {
-    struct sp_map* m = (struct sp_map*)j->temp;
+/* The manifest already gives the complete layout. Emit both maps next to
+ * the header in the forward stream, while the new file is still private. */
+static int bd_sparse_map(struct bd_job* j) {
     unsigned chunks = bd_sparse_chunks(j->used);
-    if (!chunks || chunks > SP_COUNT || j->progress != (j->used + BD_HDR) * BD_SEC)
+    if (!chunks || chunks > j->sectors / 32 || chunks > SP_COUNT)
         return 0;
-    memset(j->temp, 0, SP_BLOCK);
-    unsigned pad = chunks * SP_BLOCK - (j->progress - SP_HEAD);
-    if (pad && !bd_raw_write(j->output, j->temp, pad))
-        return 0;
-    /* PNST replays a real write of the factory journal at the end
-     * of the volume even on the first mount. Keep its home allocated. */
-    unsigned last = j->sectors / 32 - 1;
-    if (chunks <= last && !bd_raw_write(j->output, j->temp, SP_BLOCK))
-        return 0;
+    struct sp_map* m = (struct sp_map*)(j->temp + SP_HEAD);
+    memset(m, 0, SP_TABLE);
     m->tag = SP_MAGIC;
     m->used = chunks;
     for (unsigned i = 0; i < chunks; i++)
         m->slot[i] = (uint16_t)(i + 1);
+    /* PNST replays the factory journal at the end on the first mount. */
+    unsigned last = j->sectors / 32 - 1;
     if (chunks <= last)
         m->slot[last] = (uint16_t)++m->used;
     m->crc = sp_sum(m);
-    if (pn_fseek(j->output, SP_HEAD, 0) || !bd_raw_write(j->output, m, SP_TABLE) ||
-        !bd_raw_write(j->output, m, SP_TABLE))
-        return 0;
-    j->progress = (BD_HDR + j->sectors) * BD_SEC;
+    memcpy(m + 1, m, SP_TABLE);
     return 1;
 }

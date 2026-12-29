@@ -41,12 +41,19 @@ static inline void sp_mark(void* p, int enabled) {
     }
 }
 static inline unsigned sp_sum(const struct sp_map* m) {
+    /* Reflected IEEE CRC-32, four bits per step. Every newly allocated
+     * extent updates both maps. A 64-byte table fits both resident slots. */
+    static const uint32_t nibble[16] = {
+        0x00000000u, 0x1db71064u, 0x3b6e20c8u, 0x26d930acu, 0x76dc4190u, 0x6b6b51f4u,
+        0x4db26158u, 0x5005713cu, 0xedb88320u, 0xf00f9344u, 0xd6d6a3e8u, 0xcb61b38cu,
+        0x9b64c2b0u, 0x86d3d2d4u, 0xa00ae278u, 0xbdbdf21cu,
+    };
     const uint8_t* p = (const uint8_t*)m;
     uint32_t v = ~0u;
     for (unsigned j = 0; j < SP_TABLE - 4; j++) {
         v ^= p[j];
-        for (unsigned i = 0; i < 8; i++)
-            v = (v >> 1) ^ ((0u - (v & 1u)) & 0xedb88320u);
+        v = (v >> 4) ^ nibble[v & 15u];
+        v = (v >> 4) ^ nibble[v & 15u];
     }
     return ~v;
 }

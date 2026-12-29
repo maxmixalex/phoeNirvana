@@ -5,6 +5,7 @@ import json
 import struct
 from collections.abc import Callable
 
+from guest_ndless import R2023
 from si34_memory_fontbanks import lz4_functions, require
 
 check: Callable[[object, str], None] = require
@@ -163,6 +164,24 @@ def welcome_imports(symbols: dict[int, int] | None) -> str:
     )
 
 
+# Keep the same four-page layout on guests without an SDK row.
+_NO_NDLESS = {
+    "en": "Ndless r2023 does not support this OS.\n\nYour startup files are kept.\n\nYou can still use Nest.",
+    "da": "Ndless r2023 understøtter ikke dette system.\n\nDine startfiler bevares.\n\nDu kan stadig bruge Nest.",
+    "de": "Ndless r2023 unterstützt dieses System nicht.\n\nDie Autostartdateien bleiben erhalten.\n\nNest bleibt verfügbar.",
+    "es": "Ndless r2023 no admite este sistema.\n\nSe conservan los archivos de inicio.\n\nPuedes seguir usando Nest.",
+    "fi": "Ndless r2023 ei tue tätä järjestelmää.\n\nKäynnistystiedostot säilyvät.\n\nVoit yhä käyttää Nestiä.",
+    "fr": "Ndless r2023 ne prend pas en charge ce système.\n\nVos fichiers de démarrage sont conservés.\n\nNest reste disponible.",
+    "it": "Ndless r2023 non supporta questo sistema.\n\nI file di avvio vengono conservati.\n\nPuoi ancora usare Nest.",
+    "nl": "Ndless r2023 ondersteunt dit systeem niet.\n\nDe opstartbestanden blijven behouden.\n\nNest blijft beschikbaar.",
+    "no": "Ndless r2023 støtter ikke dette systemet.\n\nOppstartsfilene beholdes.\n\nDu kan fortsatt bruke Nest.",
+    "pt": "O Ndless r2023 não suporta este sistema.\n\nOs ficheiros de arranque são mantidos.\n\nPode continuar a usar o Nest.",
+    "sv": "Ndless r2023 stöder inte det här systemet.\n\nStartfilerna sparas.\n\nDu kan fortfarande använda Nest.",
+    "zh_CN": "Ndless r2023 不支持此系统。\n\n已有的启动文件会保留。\n\n你仍可使用 Nest。",
+    "zh_TW": "Ndless r2023 不支援此系統。\n\n既有的啟動檔案會保留。\n\n你仍可使用 Nest。",
+}
+
+
 def catalog(
     raw: str,
     *,
@@ -196,6 +215,8 @@ def catalog(
     rows = []
     for lang in TEXT:
         entry = strings[lang]
+        if version not in R2023:
+            entry["pages"][2] = _NO_NDLESS[lang]
         check(len(entry["pages"]) == 4, "page count")
         pages = []
         for i, body in enumerate(entry["pages"], 1):
@@ -203,7 +224,7 @@ def catalog(
             check("phoeNirvana" in title and f"({i}/4)" in title, "page numbering")
             if i == 1:
                 check(version in body, "version")
-            if i == 3:
+            if i == 3 and version in R2023:
                 check(
                     "ndless_resources.tns" in body and "boot/<name>/ndless" in body,
                     "resource location",

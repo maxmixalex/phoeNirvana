@@ -225,8 +225,12 @@ STATUS_ROWS = bytes.fromhex(
 
 
 def _bind_status(image: bytearray, cx: bool) -> None:
-    site = image.find(STATUS_ROWS)
-    if site < 0 or site & 3 or image.find(STATUS_ROWS, site + 1) >= 0:
+    rows = STATUS_ROWS
+    site = image.find(rows)
+    if site < 0:
+        rows = STATUS_ROWS.replace(bytes.fromhex("94a09fe5"), bytes.fromhex("98a09fe5"))
+        site = image.find(rows)
+    if site < 0 or site & 3 or image.find(rows, site + 1) >= 0:
         raise ValueError("unknown guest Status row layout")
 
     def native_call(offset: int) -> int:

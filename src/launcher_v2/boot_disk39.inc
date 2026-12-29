@@ -19,7 +19,7 @@ struct bd_job {
     PN_FILE *input, *output, *source;
     struct bd_update* edit;
     struct bd_sparse* sparse;
-    unsigned creating_sparse;
+    unsigned creating_sparse, pending, source_at;
     struct pn_os_info os;
     struct bd_spec file[BD_LIMIT];
     struct bd_inode node[BD_LIMIT];
@@ -226,15 +226,37 @@ static int bd_emit(void* owner, const uint8_t* data, uint32_t sectors) {
     unsigned n = sectors * BD_SEC;
     if (pn_fwrite(data, 1, n, j->output) != n || pn_ferror(j->output))
         return 0;
-    if (j->creating_sparse && !j->progress) {
-        if (n != SP_HEAD)
-            return 0;
-        memset(j->temp, 0, 2 * SP_TABLE);
-        if (!bd_raw_write(j->output, j->temp, 2 * SP_TABLE))
-            return 0;
-    }
     j->progress += n;
-    j->ui->draw(j->ui, 1, j->progress + (j->creating_sparse ? 2 * SP_TABLE : 0));
+    j->ui->draw(j->ui, 1, j->progress);
+    return 1;
+}
+/* Fresh disks use a single forward stream. Assemble sectors directly in
+ * the existing workspace, including file tails and the next file's inode.
+ * In-place updates still use the bounded journal staging path. */
+static int bd_append(struct bd_job* j, unsigned bytes) {
+    j->pending += bytes;
+    if (j->pending < sizeof(j->temp))
+        return 1;
+    if (j->pending != sizeof(j->temp) || !bd_emit(j, j->temp, sizeof(j->temp) / BD_SEC))
+        return 0;
+    j->pending = 0;
+    return 1;
+}
+/* Log space and fixed-disk padding can span many identical blocks.
+ * After the initial partial block, fill the workspace only once. */
+static int bd_fill(struct bd_job* j, unsigned byte, unsigned bytes) {
+    int filled = 0;
+    while (bytes) {
+        unsigned room = sizeof(j->temp) - j->pending;
+        unsigned n = bytes < room ? bytes : room;
+        if (!filled) {
+            memset(j->temp + j->pending, byte, n);
+            filled = n == sizeof(j->temp);
+        }
+        if (!bd_append(j, n))
+            return 0;
+        bytes -= n;
+    }
     return 1;
 }
 static int bd_read(void* owner, uint32_t sector, uint32_t count, uint8_t* data) {
@@ -243,20 +265,17 @@ static int bd_read(void* owner, uint32_t sector, uint32_t count, uint8_t* data) 
 }
 /* Stream whole sectors. Only the final piece of a file needs padding. */
 static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
-    uint8_t* p = j->temp;
-    if (!crc)
-        memset(p, 255, CHUNK);
     while (remain) {
-        unsigned n = remain > CHUNK ? CHUNK : remain;
-        if (crc) {
-            if (!read_all(j->source, p, n))
-                return 0;
-            *crc = pncp_crc32_extend(*crc, p, n);
-        }
+        uint8_t* p = j->temp + j->pending;
+        unsigned room = j->edit ? CHUNK : sizeof(j->temp) - j->pending;
+        unsigned n = remain > room ? room : remain;
+        if (!read_all(j->source, p, n))
+            return 0;
+        *crc = pncp_crc32_extend(*crc, p, n);
         unsigned pages = (n + BD_SEC - 1) >> 11;
         if (n < pages * BD_SEC)
             memset(p + n, 0, pages * BD_SEC - n);
-        if (!bd_emit(j, p, pages))
+        if (!(j->edit ? bd_emit(j, p, pages) : bd_append(j, pages * BD_SEC)))
             return 0;
         remain -= n;
     }
@@ -264,10 +283,12 @@ static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
 }
 static int bd_payload(struct bd_job* j, const struct bd_spec* s) {
     if (s->kind == BD_LOG)
-        return bd_transfer(j, s->bytes, 0);
+        return bd_fill(j, 255, s->bytes) && bd_fill(j, 0, -s->bytes & (BD_SEC - 1));
+    if (s->offset != j->source_at && pn_fseek(j->source, j->start + s->offset, 0))
+        return 0;
+    j->source_at = s->offset + s->bytes;
     unsigned crc = 0;
-    return !pn_fseek(j->source, j->start + s->offset, 0) && bd_transfer(j, s->bytes, &crc) &&
-           crc == s->crc;
+    return bd_transfer(j, s->bytes, &crc) && crc == s->crc;
 }
 static void bd_inode(uint8_t* p, unsigned number, unsigned size, unsigned flags) {
     memset(p, 0, BD_SEC);
@@ -288,7 +309,7 @@ static void bd_name(uint8_t* q, const struct bd_spec* d, unsigned n) {
         q[18 + 2 * k + (k >= 7 ? 2 : 0)] = (uint8_t)d->name[k];
 }
 static int bd_directory(struct bd_job* j, unsigned parent) {
-    uint8_t* p = j->temp;
+    uint8_t* p = j->temp + j->pending;
     bd_inode(p, parent ? j->node[parent - 1].number : 2, 0, parent ? 0x11100 : 0x11040);
     unsigned index = 64;
     for (unsigned i = 0; i < j->count; i++) {
@@ -308,10 +329,10 @@ static int bd_directory(struct bd_job* j, unsigned parent) {
         index += size;
     }
     bd_set(p + 8, index - 64);
-    return bd_emit(j, p, 1);
+    return bd_append(j, BD_SEC);
 }
 static int bd_regular(struct bd_job* j, unsigned i) {
-    uint8_t* p = j->temp;
+    uint8_t* p = j->temp + j->pending;
     const struct bd_inode* v = j->node + i;
     bd_inode(p, v->number, j->file[i].bytes, v->groups ? 0x10102u : 0x10101u);
     memset(p + 64, 255, BD_SEC - 64);
@@ -323,24 +344,25 @@ static int bd_regular(struct bd_job* j, unsigned i) {
         for (unsigned k = 0; k < v->blocks; k++)
             bd_set(p + 64 + 4 * k, ptr + k);
     }
-    if (!bd_emit(j, p, 1))
+    if (!bd_append(j, BD_SEC))
         return 0;
     unsigned left = v->blocks;
     ptr += v->groups;
     for (unsigned k = 0; k < v->groups; k++) {
+        p = j->temp + j->pending;
         memset(p, 0, 64);
         memcpy(p, "INDI", 4);
         bd_set(p + 4, v->number + k + 1);
         memset(p + 64, 255, BD_SEC - 64);
         for (unsigned m = 0; m < BD_GROUP && left; m++, left--)
             bd_set(p + 64 + 4 * m, ptr++);
-        if (!bd_emit(j, p, 1))
+        if (!bd_append(j, BD_SEC))
             return 0;
     }
     return bd_payload(j, j->file + i);
 }
 static int bd_header(struct bd_job* j, const uint8_t* uuid) {
-    uint8_t* p = j->temp;
+    uint8_t* p = j->temp + j->pending;
     memset(p, 0, 12 * BD_SEC);
     memcpy(p, "PNSTX03", 8);
     bd_set(p + 8, 3);
@@ -381,21 +403,26 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
 
     bd_set(m + BD_META + 20, 0);
     bd_stamp(m, j->os.os_id, j->instance);
-    if (j->creating_sparse)
+    if (j->creating_sparse) {
         sp_mark(p, 1);
-    if (!bd_emit(j, p, 12))
+        if (!bd_sparse_map(j))
+            return 0;
+    }
+    if (!bd_append(j, j->creating_sparse ? SP_DATA : SP_HEAD))
         return 0;
     for (unsigned bank = 0; bank < 2; bank++) {
         unsigned selectors = 0;
         for (unsigned z = 0; z < j->maps; z++) {
+            p = j->temp + j->pending;
             memset(p, 0, BD_SEC);
             memcpy(p, "IMAP", 4);
             for (unsigned t = 0; t < 8160 && z * 8160 + t < j->used; t++)
                 p[8 + (t >> 2)] |= (uint8_t)(2u << ((t & 3u) * 2));
             selectors |= bank << (z * 2);
-            if (!bd_emit(j, p, 1))
+            if (!bd_append(j, BD_SEC))
                 return 0;
         }
+        p = j->temp + j->pending;
         memset(p, 0, BD_SEC);
         memcpy(p, "META", 4);
         bd_set(p + 4, 2 + bank);
@@ -408,10 +435,11 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
         bd_set(p + 36, 4);
         bd_set(p + 64, selectors);
         bd_set(p + 60, bd_sum(p, 60));
-        if (!bd_emit(j, p, 1))
+        if (!bd_append(j, BD_SEC))
             return 0;
     }
     const struct bd_inode* end = j->node + j->count - 1;
+    p = j->temp + j->pending;
     bd_inode(p, 1, 4 * (end->number + 1 + end->groups), 0x10140u);
     memcpy(p + 64, "INDX", 4);
     bd_set(p + 68, j->index);
@@ -421,7 +449,7 @@ static int bd_header(struct bd_job* j, const uint8_t* uuid) {
         for (unsigned t = 0; t <= v->groups; t++)
             bd_set(p + 64 + 4 * (v->number + t), v->lba + t);
     }
-    return bd_emit(j, p, 1) && bd_directory(j, 0);
+    return bd_append(j, BD_SEC) && bd_directory(j, 0);
 }
 static int bd_format(struct bd_job* j, int slot) {
     if (!bd_header(j, FAMILY(j->ui, disk_id)[slot]))
@@ -429,15 +457,17 @@ static int bd_format(struct bd_job* j, int slot) {
     for (unsigned k = 0; k < j->count; k++)
         if (!(j->file[k].kind == BD_DIR ? bd_directory(j, k + 1) : bd_regular(j, k)))
             return 0;
-    if (j->creating_sparse)
-        return bd_sparse_finish(j);
-    memset(j->temp, 0, CHUNK);
-    for (unsigned left = j->sectors - j->used; left;) {
-        unsigned n = left > CHUNK / BD_SEC ? CHUNK / BD_SEC : left;
-        if (!bd_emit(j, j->temp, n))
-            return 0;
-        left -= n;
-    }
+    unsigned at = j->progress + j->pending;
+    unsigned tables = j->creating_sparse ? 2 * SP_TABLE : 0;
+    if (at != (j->used + BD_HDR) * BD_SEC + tables || at > j->ui->total_bytes)
+        return 0;
+    if (!bd_fill(j, 0, j->ui->total_bytes - at))
+        return 0;
+    if (j->pending && !bd_emit(j, j->temp, j->pending / BD_SEC))
+        return 0;
+    if (j->progress != j->ui->total_bytes)
+        return 0;
+    j->progress = (BD_HDR + j->sectors) * BD_SEC;
     return 1;
 }
 static int bd_copy_to(struct bd_job* j, unsigned end) {

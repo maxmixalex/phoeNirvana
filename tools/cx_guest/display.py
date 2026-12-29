@@ -5,10 +5,12 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from guest_ndless import r2023_index
+
 from cx_guest.board_io import CLOSE, OPEN
 from cx_guest.boot import BASE, BUILD, ROOT, branch
+from cx_guest.splash import ANIMATION_END, build_splash, lookup
 from cx_guest.splash import BASE as SPLASH
-from cx_guest.splash import build_splash, lookup
 
 LDF_COPY = 0x1002EB84
 DISPLAY = 0x1153D000
@@ -60,7 +62,9 @@ def _identity(pc: int) -> int:
     return pc
 
 
-def compile_display(out: Path, *, plate: bool, move: Callable[[int], int] = _identity) -> Path:
+def compile_display(
+    out: Path, *, plate: bool, move: Callable[[int], int] = _identity, slot: int | None = None
+) -> Path:
     # Reference addresses are symbol IDs. Resolve all native imports before
     # linking, including constants that GCC could fold into instructions.
     shift = move(0x114CC000) - 0x114CC000
@@ -83,6 +87,7 @@ def compile_display(out: Path, *, plate: bool, move: Callable[[int], int] = _ide
         [
             *BUILD,
             f"-DPN_CX_SURFACE_SHIFT={shift:#x}",
+            *([f"-DPNND_LCD_SLOT={slot}"] if slot is not None else []),
             *(f"-Wl,--defsym={key}={value:#x}" for key, value in imports.items()),
             *(
                 [
@@ -135,14 +140,25 @@ def install_display(image: bytearray, out: Path, font: Path) -> None:
     ):
         if struct.unpack_from("<I", image, address - BASE)[0] != expected:
             raise ValueError(f"unexpected paired display binding at {address:#x}")
-    splash = build_splash(out, font, 0x116E8A80).read_bytes()
-    image[SPLASH - BASE : 0x116CA400 - BASE] = splash.ljust(0x1400, b"\0")
-    link_display(image, out)
+    # Replace the original entry with a direct jump to the animation.
+    # The diagnostic linker may subsequently route it through its observer.
+    struct.pack_into("<I", image, SPLASH - BASE, branch(SPLASH, SPLASH + 4))
+    link_display(image, out, font=font)
 
 
-def link_display(image: bytearray, out: Path, move: Callable[[int], int] = _identity) -> None:
+def link_display(
+    image: bytearray, out: Path, move: Callable[[int], int] = _identity, *, font: Path
+) -> None:
     """Link the display object and connect its entries to the selected guest."""
-    binary = compile_display(out, plate=True, move=move)
+    shift = move(0x114CC000) - 0x114CC000
+    splash = build_splash(out, font, 0x116E8A80, shift=shift).read_bytes()
+    # Keep the first branch. The template linker binds this word to the
+    # retained-event observer, outside the animation object.
+    image[SPLASH - BASE + 4 : ANIMATION_END - BASE] = splash[4:].ljust(
+        ANIMATION_END - SPLASH - 4, b"\0"
+    )
+    slot = r2023_index(struct.unpack_from("<I", image, 32)[0])
+    binary = compile_display(out, plate=True, move=move, slot=slot)
     symbols = lookup(binary.with_suffix(".elf"))
     handler = symbols["pn_cx_ldf"]
     struct.pack_into("<I", image, move(0x10006D38) - BASE, 0xE3A0C005)

@@ -242,9 +242,9 @@ def descriptor(data: bytes, idc: Path) -> Descriptor:
     code = [pre, unmount, mount]
     words = 0
     if not early:
-        legacy = version.startswith(("3.", "4.0.0."))
+        legacy = version.startswith("3.")
         if legacy:
-            # Up through 4.0.0 the owner's queue takes a full record with
+            # Up through 3.9.1 the owner's queue takes a full record with
             # the type in its last word. Slot 1 of the switch reopens.
             (worker,) = [
                 pc - 4

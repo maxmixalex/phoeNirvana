@@ -13,11 +13,11 @@ from cx_guest.mount_progress import install_gateway
 from cx_guest.power import END as POWER_END
 from cx_guest.power import START as POWER_START
 from cx_guest.power import install_power
-from cx_guest.splash import LIMIT, lookup
+from cx_guest.splash import ANIMATION_END, LIMIT, lookup
 from cx_guest.usb_power import install_usb_power
 
 # Tail of the guest's boot animation reservation, including its private stack.
-TRACE = 0x116CA400
+TRACE = ANIMATION_END
 SOURCE = ROOT / "src/cx64_boot"
 CM = ROOT / "legacy/CM24/source/boot"
 SITES = {

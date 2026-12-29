@@ -272,7 +272,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         return cells[1:]
 
     assert status("80.0 MB") == "80.0 MB"
-    assert available("8.0") == ["宿主磁盘可用空间: 21 MB"]
+    assert available("8.0") == ["宿主磁盘可用空间\uff1a21 MB"]
     # The budget is intentionally zero here: the displayed raw minimum
     # must not subtract transfer headroom or use on-disk file length.
     u.mem_write(storage, struct.pack("<5I", 1, 105 << 18, 1 << 19, 94 << 20, 0))
@@ -308,7 +308,9 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         if lang_id.startswith(b"zh_CN"):
             assert "宿主系统" in rows[1] and "宿主磁盘可用空间" in rows[7]
             assert status("80.0 MB") == "80.0 MB (稀疏)"
-            assert extra == ["稀疏盘可用空间: 0.50 MB", "宿主磁盘可用空间: 0.50 MB"]
+            assert extra == ["稀疏盘可用空间\uff1a0.50 MB", "宿主磁盘可用空间\uff1a0.50 MB"]
+        if lang_id.startswith(b"zh_TW"):
+            assert extra == ["稀疏磁碟可用空間\uff1a0.50 MB", "宿主磁碟可用空間\uff1a0.50 MB"]
     assert status("x" * 127) == "x" * 127
     put(storage + 8, 0)
     assert all(v.endswith("0 MB") for v in available("8.0"))

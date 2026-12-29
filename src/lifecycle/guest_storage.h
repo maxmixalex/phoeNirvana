@@ -129,14 +129,14 @@ static PN_STORAGE_CODE void pnui_disk_rows(unsigned sectors, uint16_t out[3][32]
     values[3] = out[2];
 }
 
-static PN_STORAGE_CODE void pnui_row(void* parent, const uint16_t* key, const uint16_t* value) {
+static PN_STORAGE_CODE void pnui_row(void* parent, const uint16_t* key, const uint16_t* value,
+                                     const uint16_t* separator) {
     void* row = pnui_storage_ops.new_row(parent);
     if (!row)
         return;
     uint16_t text[64];
     uint16_t* w = pnui_append(text, key);
-    *w++ = ':';
-    *w++ = ' ';
+    w = pnui_append(w, separator);
     *pnui_append(w, value) = 0;
     pnui_storage_ops.set_row(row, text);
 }
@@ -162,9 +162,10 @@ __attribute__((used)) static PN_STORAGE_CODE void pnui_available(void* row, cons
     else
         *pnui_append(available + i, unit) = 0;
     const uint16_t* effective = pnui_host(host, guest, available, unit);
+    const uint16_t* separator = lang->locale[0] == 'z' && lang->locale[1] == 'h' ? u"：" : u": ";
     if (PN_STORAGE_INFO->sparse)
-        pnui_row(parent, t->sparse_free, effective);
-    pnui_row(parent, t->host_free, host);
+        pnui_row(parent, t->sparse_free, effective, separator);
+    pnui_row(parent, t->host_free, host, separator);
 }
 
 /* The native formatter keeps its parent in r8

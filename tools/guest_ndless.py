@@ -15,6 +15,14 @@ R2023 = {
 }
 
 
+def r2023_index(os_entry: int) -> int | None:
+    """Resolve the exact SDK table row before the staged resource has run."""
+    for first, entries in R2023.values():
+        if os_entry in entries:
+            return first + entries.index(os_entry)
+    return None
+
+
 def profile_label(version: str, cas: bool) -> bytes:
     label = (version + (" CAS" if cas else " Non-CAS")).encode("ascii")
     if len(label) > 25:

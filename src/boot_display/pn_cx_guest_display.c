@@ -243,7 +243,8 @@ static __attribute__((noinline)) int present_ui(struct pncx_scanout* out, const 
     return 1;
 }
 
-/* First-generation CX uses GPIO 2.7 for the panel selector. The 6.4
+#ifdef PNND_LCD_SLOT
+/* First-generation CX uses GPIO 2.7 for the panel selector. The CX II
  * service calls a different GPIO device and enables the SSP before
  * queuing the first word. Follow the stock CX transaction order instead.
  * Ndless enters here with interrupts masked. The transferred groups are
@@ -306,9 +307,10 @@ panel_write(unsigned command, const uint8_t* data, unsigned count) {
 close:
     pn_ssp_close();
 }
+#endif
 
 /* The paired r2023 loader normally infers scan direction from an OS
- * mirror pointer. 6.4 leaves that slot empty on CX II. Populate it from
+ * mirror pointer. CX II leaves that slot empty. Populate it from
  * the live write-through scanout on column panels, before any autostart.
  * The OS row mirror is cacheable and allocated for just 320x240. The
  * compatibility timings can fetch 320x320, even though 80 rows are hidden.
@@ -317,13 +319,19 @@ close:
  * leave its calling convention intact. cx_activate publishes staged RAM
  * copy to I/D caches. No changes to the stored resource or applications. */
 ENTRY("bind") int pn_cx_lcd_bind(void) {
+#ifndef PNND_LCD_SLOT
+    return 0;
+#else
     if (!pn_cx_lcd_probe())
         return 0;
     if (pncx_stride(LCD) == HEIGHT) {
-        /* r2023 spi_send branch and OS table entries for 6.4 non-CAS. */
+        /* r2023 selects the same row of two 50-entry tables. Resolve it
+         * at link time since the SDK hasn't initialized its OS index yet. */
+        _Static_assert(PNND_LCD_SLOT < 50, "r2023 LCD dispatch row out of range");
         volatile uint32_t* branch = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0xa6cu);
-        volatile uint32_t* send = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ad80u);
-        volatile uint32_t* mirror = (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1ae48u);
+        volatile uint32_t* send =
+            (volatile uint32_t*)(PNND_STAGE_ADDRESS + 0x1acc4u) + PNND_LCD_SLOT;
+        volatile uint32_t* mirror = send + 50;
         if (*branch != 0x1a000006u || *mirror || *send != (uintptr_t)pn_display_spi ||
             !pn_display_task[2] || pn_display_task[4] != FRAME_BYTES)
             return 0;
@@ -331,6 +339,7 @@ ENTRY("bind") int pn_cx_lcd_bind(void) {
         *send = (uintptr_t)panel_write;
     }
     return 1;
+#endif
 }
 
 static int boot_pair(uint32_t front, const void* back) {

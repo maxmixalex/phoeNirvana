@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unicorn as un
 from boot_layers import apply
 from guest_memory import FLIP, FRONT
+from guest_ndless import r2023_index
 from unicorn import arm_const as arm
 
 from cx_guest.boot import BASE
@@ -22,14 +23,31 @@ STACK, DONE = 0x1280FF00, 0x12800000
 FRAME_BYTES = 320 * 240 * 2
 
 
-def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
+def verify(image: bytes, columns: bool, os_id: int | None = None) -> bytes:
     # Use the supervisor literal in the shipped guest, not the driver's own
     # idea of that address. A template-only test missed 6.2's different BSS.
-    task = struct.unpack_from("<I", image, 0x6D08)[0]
+    def read(offset: int) -> int:
+        return int(struct.unpack_from("<I", image, offset)[0])
+
+    # The supervisor is earlier in the first 5.x builds. Match the native
+    # timer setup and its linked callback, then follow its own task literal.
+    (supervisor,) = (
+        i
+        for i in range(0x30, 0x10000, 4)
+        if read(i) == 0xE3A0C005 and DISPLAY <= read(i + 0x40) < LIMIT
+    )
+    task = read(supervisor - 0x30)
+    assert BASE < task < BASE + len(image) - 0x898
     shift = 0x300000 if len(image) == 0x1800000 else 0
     front = FRONT + shift
     copy_args = struct.pack("<II", 0xE5941004, 0xE3A02B96)
-    site = image.index(copy_args, 0x2EB00, 0x2ED00) + 8
+    (site,) = (
+        i + 8
+        for i in range(0, 0x40000, 4)
+        if image.startswith(copy_args, i)
+        and read(i + 8) >> 24 == 0xEB
+        and DISPLAY <= BASE + i + 16 + 4 * (read(i + 8) & 0xFFFFFF) < LIMIT
+    )
     ldf_copy = BASE + site
     call = struct.unpack_from("<I", image, site)[0]
     assert call >> 24 == 0xEB and DISPLAY <= ldf_copy + 8 + 4 * (call & 0xFFFFFF) < LIMIT
@@ -94,22 +112,42 @@ def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
     put(TIMER, 65535)
     put(0x116E8A80, 0x52424E50, 5)
     put(task, task + 4, 0, UI, 0, FRAME_BYTES)
-    # The live panel supplies a DMA-visible frame. Only the paired resource
-    # on column hardware may receive the first-generation send callback.
+    # Capture the stage-12 redraw, when the decoder's intact logo first
+    # gives way to the guest-linked one. Compare in logical panel order.
+    put(0x116E8A84, 1)
+    run(TICK + 4)
+    assert word(STAGE) == 12 and word(STAGE + 4) == front
+    logo = frame()[62 * 640 : 95 * 640]
+    assert any(logo)
+    put(0x116E8A84, 5)
+    # On a column panel only the active SDK row may receive a new mirror
+    # and the first-generation send callback. Unsupported guests skip both.
+    slot = r2023_index(word(BASE + 32))
+    # Model the actual r2023 entry. SPI moved between 5.2, 5.3 and 6.x.
+    stock_send = BASE
+    if slot is not None:
+        prologue = struct.pack("<5I", 0xE92D40F0, 0xE24DD05C, 0xE28D6044, 0xE3A07000, 0xE2862004)
+        assert image.count(prologue, 0, 0x20000) == 1
+        stock_send += image.index(prologue, 0, 0x20000)
+    spi = 0x11500298 + 0x1ACC4
+    target = spi + 4 * (slot or 0)
+    mirror = target + 50 * 4
     put(0x11500D04, 0x1A000006)
-    put(0x1151B018, 0x10010838)
-    put(0x1151B0E0, 0x1000)
+    put(spi, *([stock_send] * 50), *([0] * 50))
+    put(mirror, 0x1000)
     run(word(NDLESS_PROBE))
-    assert word(0x11500D04) == 0x1A000006 and word(0x1151B0E0) == 0x1000
-    put(0x1151B0E0, 0)
+    assert word(0x11500D04) == 0x1A000006 and word(mirror) == 0x1000
+    put(mirror, 0)
     run(word(NDLESS_PROBE))
-    assert cpu.reg_read(arm.UC_ARM_REG_R0) == 1
+    assert cpu.reg_read(arm.UC_ARM_REG_R0) == int(slot is not None)
     assert word(0x11500D04) == 0x1A000006
-    assert word(0x1151B0E0) == (LCD + 16 if columns else 0)
-    send = word(0x1151B018)
-    if columns:
+    for i in range(50):
+        if i != slot or not columns:
+            assert word(spi + i * 4) == stock_send and not word(spi + (i + 50) * 4)
+    send = word(target)
+    if columns and slot is not None:
         assert DISPLAY <= send < DISPLAY + 0x1B00
-        assert word(word(0x1151B0E0)) == front
+        assert word(mirror) == LCD + 16 and word(word(mirror)) == front
         selector, ssp, gate, bus = 0x90000094, 0x90040000, 0x900A0004, 0x900B0018
         for address in (selector, ssp, gate, bus):
             cpu.mem_map(address & ~4095, 4096)
@@ -165,7 +203,7 @@ def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
         run(send, 0xB0, tile, 2)
         assert not any(cpu.mem_read(square, n)) and word(square + n) == tail
     else:
-        assert send == 0x10010838
+        assert send == stock_send
     put(STAGE, 0, 0)
     if os_id is not None:
         # Exercise the packaged observer at the reported first transfer and
@@ -186,6 +224,7 @@ def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
     run(TICK)
     assert word(STAGE) == 14 and word(STAGE + 4) == front
     initial = frame()
+    assert initial[62 * 640 : 95 * 640] == logo
     # Preserve the logo, moving bar and actual paired caption glyphs.
     for y, end in ((45, 115), (120, 127), (134, 147)):
         assert any(initial[y * 640 : end * 640])
@@ -319,7 +358,7 @@ def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
     put(LCD + 16, front, front)
     put(LCD + 32, 0)
     put(task, task + 4, 0, UI, 0, FRAME_BYTES)
-    put(0x10006DB8, 0xE12FFF1E)
+    put(BASE + supervisor + 0x80, 0xE12FFF1E)
     cpu.mem_write(front, bytes(FRAME_BYTES))
 
     def present(base: int) -> None:
@@ -340,6 +379,7 @@ def verify(image: bytes, columns: bool, os_id: int | None = None) -> None:
     assert word(panel + 4) == word(panel + 8) == word(LCD + 16) == word(LCD + 20) == front
     assert cpu.mem_read(front, FRAME_BYTES) == b"\xaa" * FRAME_BYTES
     assert cpu.mem_read(second, FRAME_BYTES) == b"\x55" * FRAME_BYTES
+    return logo
 
 
 def verify_packages(files: Path) -> None:
@@ -348,12 +388,16 @@ def verify_packages(files: Path) -> None:
     packages = sorted((files / "os").glob("*.pnos.tns"))
     if not packages:
         raise ValueError("no PNOS packages")
+    expected = None
     for path in packages:
         image = unpack(files, Path(path.name), family=1)
         with path.open("rb") as stream:
             os_id = struct.unpack("<8xI", stream.read(12))[0]
         for columns in (False, True):
-            verify(image, columns, os_id)
+            logo = verify(image, columns, os_id)
+            if expected is None:
+                expected = logo
+            assert logo == expected, f"stage-12 logo changed on {path.name}, columns={columns}"
         print(path.name, "CX row/W boot plate, clock, UI handoff and page flips passed")
 
 

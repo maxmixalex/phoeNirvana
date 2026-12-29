@@ -212,7 +212,9 @@ def check(build: Path) -> None:
     assert {h.signature for h in HOSTS} <= hosts.keys()
     compiled = [templates[product]._replace(signature=s) for s, (_, product) in hosts.items()]
     guests: dict[tuple[int, Path], Machine] = {}
-    for signature in (0, 0x103B1861, 0xFFFFFFFF):
+    # Stock firmware without an Ndless entry must never be advertised as a host.
+    no_entry = (0x10386E70, 0x103873B0, 0x103A3100, 0x103A3690, 0x103B27D0, 0x103B2EF0)
+    for signature in (0, 0x103B1861, 0xFFFFFFFF, *no_entry):
         m.write(BASE + 32, signature)
         assert not m.call("pnnest_launcher_rel") and not m.call("pn_cx_host", signature)
     for h in compiled:

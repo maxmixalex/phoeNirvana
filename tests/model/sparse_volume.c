@@ -10,7 +10,7 @@
 static struct volume* anchor;
 #define SP_ANCHOR (&anchor)
 static FILE* disk;
-static unsigned remaining, cut, writes;
+static unsigned remaining, cut, writes, seeks, allocation_seek;
 static uint32_t arena[4096];
 uint8_t pnr_lower_buffer[PNST_MAX_PAYLOAD_BYTES];
 static void* base_alloc(unsigned bytes) {
@@ -18,6 +18,7 @@ static void* base_alloc(unsigned bytes) {
     return arena;
 }
 static int base_seek(int fd, int off, unsigned whence) {
+    ++seeks;
     return fseek(disk, off, whence) ? -1 : (int)ftell(disk);
 }
 static int base_read(int fd, void* data, unsigned n) {
@@ -25,6 +26,12 @@ static int base_read(int fd, void* data, unsigned n) {
 }
 static int base_write(int fd, const void* data, unsigned n) {
     long at = ftell(disk);
+    if (n == 4096 && at >= 32768) {
+        if (at % 65536 == 32768)
+            allocation_seek = seeks;
+        else
+            assert(seeks == allocation_seek);
+    }
     if (n == 4096 && ++writes == cut)
         n = 103;
     int rc = (int)fwrite(data, 1, n, disk);
@@ -124,6 +131,12 @@ int main(int argc, char** argv) {
     assert(!pnst_write(&tx, tx.last_txid + 1, lba, data, 4));
     mount_disk(argv[1]);
     inspect(lba, 0x5b);
+    /* The write straddles two consecutive extents. */
+    unsigned start_seek = seeks;
+    assert(!rd(NULL, (lba + 11) * SP_SECTOR, data, sizeof(data)));
+    assert(seeks == start_seek + 1);
+    for (unsigned i = 0; i < sizeof(data); i++)
+        assert(data[i] == 0x5b);
     inspect(lba - 4, 0);
     inspect(lba + 4, 0);
     assert((unsigned)base_seek(0, 0, 2) == before + (anchor == FIXED ? 0 : 2 * SP_BLOCK));

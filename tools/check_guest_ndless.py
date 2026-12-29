@@ -1,4 +1,4 @@
-"""Run r2023's original third-party loader up to native SDK table selection.
+"""Run r2023's original SDK selection and first-generation CX LCD detection.
 
 The input stays unchanged. Each run gets a disposable ARM address space.
 Stop before the upstream unsupported-version reboot or after selecting the
@@ -42,6 +42,38 @@ def fixture(image: bytes) -> uc.Uc:
     cpu.reg_write(arm.UC_ARM_REG_SP, STACK)
     cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
     return cpu
+
+
+def bind_columns(cpu: uc.Uc, resource: bytes, cas: bool) -> bytes:
+    """Call the shipped CX display provider before r2023 relocates its own tables."""
+    from cx_guest.display import NDLESS_PROBE
+    from guest_memory import FRONT
+
+    lcd = 0xC0000000
+    front = FRONT + (0x300000 if cas else 0)
+    task = word(cpu, BASE + 0x6D08)
+    cpu.mem_write(task, struct.pack("<5I", task + 4, 0, SCRATCH, 0, 320 * 240 * 2))
+    cpu.mem_map(lcd, 4096)
+    cpu.mem_write(lcd, struct.pack("<7I", 19 << 2, 319, 239 << 16, 0, front, front, 0x92D))
+    cpu.mem_map(0x900A0000, 4096)
+    cpu.mem_write(0x900A0000, struct.pack("<I", 0x101))
+    cpu.mem_write(RESOURCE, resource)
+    cpu.emu_start(word(cpu, NDLESS_PROBE), STOP, count=30000)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP and cpu.reg_read(arm.UC_ARM_REG_R0) == 1
+    cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+    return bytes(cpu.mem_read(RESOURCE, len(resource)))
+
+
+def check_orientation(cpu: uc.Uc, index: int) -> None:
+    """Let upstream's own LCD initializer read its chosen OS table row."""
+    from cx_guest.display import DISPLAY, LIMIT
+
+    cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+    cpu.emu_start(RESOURCE + 0xEEC, STOP, count=30000)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP
+    assert cpu.mem_read(word(cpu, RESOURCE + 0xFA8), 1) == b"\x01"
+    spi = word(cpu, RESOURCE + 0xFA4) + index * 4
+    assert DISPLAY <= word(cpu, spi) < LIMIT
 
 
 def select(cpu: uc.Uc, resource: bytes, index: int | None) -> tuple[int, ...]:
@@ -149,7 +181,11 @@ def check(build: Path, resource: Path) -> None:
             assert img[32:36] == raw[32:36]
             check_gate(img, family == 1, index is None)
             cpu = fixture(img)
-            table = select(cpu, content, index)
+            if family == 1 and index is not None:
+                table = select(cpu, bind_columns(cpu, content, cas), index)
+                check_orientation(cpu, index)
+            else:
+                table = select(cpu, content, index)
             detail = (
                 f"SDK {index}, {exercise(cpu, table, raw)} original entries, memcpy/memcmp OK"
                 if table

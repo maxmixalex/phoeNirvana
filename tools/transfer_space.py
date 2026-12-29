@@ -29,9 +29,12 @@ class SpaceCalls(NamedTuple):
 
 
 def locate(image: bytes | bytearray) -> SpaceCalls:
-    def preceding_call(*words: int) -> int:
+    def preceding_call(*words: int, alt_load: bool = False) -> int:
         pattern = struct.pack(f"<{len(words)}I", *words)
         pos = image.find(pattern)
+        if alt_load and pos == -1:
+            pattern = pattern.replace(struct.pack("<I", 0xE59F8364), struct.pack("<I", 0xE59F8354))
+            pos = image.find(pattern)
         if pos < 4 or pos % 4 or image.find(pattern, pos + 4) != -1:
             raise ValueError("unknown guest storage call layout")
         return BASE + pos - 4
@@ -53,6 +56,7 @@ def locate(image: bytes | bytearray) -> SpaceCalls:
         0xE5981000,
         0xE1A04000,
         0xE58D1304,
+        alt_load=True,
     )
     # criticalnotices: free < 250 KiB -> native low-storage state 5.
     notice = preceding_call(0xE3500BFA, 0x33A00005, 0x23A00000, 0xE8BD8008)

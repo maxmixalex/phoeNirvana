@@ -1,24 +1,23 @@
-# phoeNirvana W62 on CM and CX
+# phoeNirvana W63 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Back up important documents on your computer. From W61, replace only `launcher.tns` and `runtime/guest.pnrt.tns`. From W54 through W60, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
+Back up important documents on your computer. From W54 through W62, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
 Start with working Ndless on the original OS. Keep the installed system if it already works. CM and CM CAS use 3.1.0.392. The new CX and CX CAS adapters have been tested in emulation.
 
 - Original firmware builds tested include 3.1.0.392, 3.6.0.550, 3.9.0.463 (.461 for CAS), 3.9.1.38, 4.0.3.29, 4.2.0.532, 4.4.0.532, 4.5.0.1180, 4.5.3.14, 4.5.4.48 and 4.5.5.79.
-- Three additional adapters (4.0.0.235, 4.3.0.702 and 4.5.1.12) passed the original OS service tests. Upstream Ndless does not list a native installer for these builds.
 - Build numbers come from the running OS and can differ from Ndless website labels. You do not need to change firmware to match a label.
 
-The catalog offers 6.2.0.333, 6.3.0.119 and 6.4.0.74. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
+Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are experimental and tested offline only. To try one, copy just the desired file from `phoe/os/` in the full archive and create a separate record. The whole catalog will not fit on the handheld. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
 
 ## First boot
 
-1. Charge the handheld. Budget about 12 MiB for the program and one OS, plus the virtual disk and space for the original OS.
+1. Charge the handheld. Budget the combined size of the launcher, both runtime files and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS. For a sparse disk select **Sparse Disk...** and choose a limit. For fixed allocation choose a size directly (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
@@ -70,7 +69,7 @@ Back up the record on your PC. Copy the target PNOS into `os/`. If space is tigh
 
 Wait for the menu before booting. Allow about 8 MiB of host workspace when changing the OS on a sparse disk. The temporary log protects the system files being replaced. A fixed disk with unused space can stage most of the resources in place. After an interruption keep all files and reopen the launcher. Stop if recovery fails. Older systems may not open newer documents.
 
-The supplied Ndless r2023 resource has been used on hardware with guest OS 6.4. OS 6.2 uses the same resource but app startup still needs a hardware test. On 6.3, Ndless shows **N/A** and stays inactive. Leave the resource in place for a later return to 6.2 or 6.4.
+Guest Ndless r2023 targets 5.2.0.771, 5.3.0.564, 6.2.0.333 and 6.4.0.74. Guest applications have run on hardware on 6.2 and 6.4. Other versions show **N/A** and leave Ndless inactive. Leave the resource in place for a later return to 6.2 or 6.4.
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 
