@@ -19,8 +19,8 @@ RAW_BLOCK = 64 * RAW_PAGE
 BLOCKS = 1024
 
 
-def model_header(*, language: str = "en", captivate: bool = False) -> bytes:
-    """Non-CAS board data for the simulator, without identity material.
+def model_header(*, language: str = "en", captivate: bool = False, exact: bool = False) -> bytes:
+    """Numeric or exact-arithmetic board data for the simulator, without identity material.
 
     Reproduce the scalar layout of the CX II family. Exclude executable
     records, per-unit data and credentials. Boot ROM can request provisioning.
@@ -33,7 +33,7 @@ def model_header(*, language: str = "en", captivate: bool = False) -> bytes:
         fields.extend(struct.pack(">HB", tag | 13, len(data)))
         fields.extend(data)
 
-    add(0x5100, struct.pack(">H", 0x1D))
+    add(0x5100, struct.pack(">H", 0x1E if exact else 0x1D))
     add(0x5200, struct.pack(">H", 2))
     add(0x5300, language.lower().encode("ascii") + b"\0")
     add(0x5400, struct.pack(">I", int(captivate)))
@@ -43,9 +43,9 @@ def model_header(*, language: str = "en", captivate: bool = False) -> bytes:
     return struct.pack(">HI", 0x500F, len(fields)) + fields + b"\xff\xf0"
 
 
-def model_block(*, language: str = "en", captivate: bool = False) -> bytes:
+def model_block(*, language: str = "en", captivate: bool = False, exact: bool = False) -> bytes:
     """Logical block zero, with erased padding and no per-page spare bytes."""
-    return model_header(language=language, captivate=captivate).ljust(BLOCK, b"\xff")
+    return model_header(language=language, captivate=captivate, exact=exact).ljust(BLOCK, b"\xff")
 
 
 def _field(data: bytes, pos: int, limit: int) -> tuple[int, int, int]:

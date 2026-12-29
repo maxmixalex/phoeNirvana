@@ -47,6 +47,7 @@ PYTHON = (
     "tools/cx_guest/check_retained.py",
     "tools/cx_guest/check_vbf_regions.py",
     "tests/test_boot_package.py",
+    "tests/test_compact_runtime.py",
     "tests/test_boot_arrows.py",
     "tests/test_boot_disk39.py",
     "tools/cx_guest/blocks.py",
@@ -289,6 +290,7 @@ FORMAT_ONLY = (
     "src/launcher_v2/disk_setup.c",
     "tests/model/si34_disk_setup_shim.c",
     "tests/model/named_disk.c",
+    "tests/model/runtime_reader.c",
     "tests/model/grow.c",
 )
 FLAGS = (

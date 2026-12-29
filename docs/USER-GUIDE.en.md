@@ -1,10 +1,10 @@
-# phoeNirvana W63 on CM and CX
+# phoeNirvana W64 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
-**Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
+To update from W54–W63, keep `boot/` and `os/`. Copy `launcher.tns` and all three files from `runtime/` in the same package. Choose either the standard or CX debug package.
 
-Back up important documents on your computer. From W54 through W62, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
+**Only Create New Boot Record appears after updating** — Check for `host.pnrt.tns`, `guest.pnrt.tns` and the new `links.pnrt.tns` under `runtime/`. Check the launcher SHA under [Scratchpad] → About phoeNirvana. Records reappear once the launcher recognizes the installed systems.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -17,7 +17,7 @@ Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are exper
 
 ## First boot
 
-1. Charge the handheld. Budget the combined size of the launcher, both runtime files and one OS, plus the virtual disk and space for the original OS.
+1. Charge the handheld. Budget the combined size of the launcher, the complete `runtime/` folder and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS. For a sparse disk select **Sparse Disk...** and choose a limit. For fixed allocation choose a size directly (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
@@ -73,7 +73,7 @@ Guest Ndless r2023 targets 5.2.0.771, 5.3.0.564, 6.2.0.333 and 6.4.0.74. Guest a
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 
-To roll back, restore the launcher and both runtime files from one working release. Keep the disk.
+To roll back, restore the launcher and the complete `runtime/` folder from one working release. Keep the disk.
 
 **If the screen stays off**, check that no file or disk operation is in progress before using the rear Reset. Unsaved work may be lost.
 

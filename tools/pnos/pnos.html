@@ -24,7 +24,7 @@ footer{border-top:1px solid #d1d6e2;padding:16px 28px;display:flex;justify-conte
 <label id="runtimeRow" style="display:none">配套运行时<input type="file" id="runtime" accept=".tns"><small>请选择 runtime/guest.pnrt.tns。</small></label>
 <label>系统来源<input type="file" id="base" accept=".tns"></label>
 <small>选择随包提供的 .pnos.tns。版本和系统类型会自动识别。</small>
-<label>补充原厂资源（可选）<input type="file" id="update" accept=".tcc2,.tco2"></label>
+<label>补充原厂资源（可选）<input type="file" id="update" accept=".tcc2,.tco2,.tct2"></label>
 <small>如需补回已精简的示例，选择同版原厂更新包。不会安装原厂引导程序。</small>
 <fieldset><legend>新建磁盘时安装</legend>
 <label><input type="checkbox" id="examples" disabled> 示例文档</label>
@@ -85,7 +85,7 @@ async function findRelease(id,identity){
  if(builtin)return releases[id];
  const f=$("runtime").files[0];check(f&&f.size>528&&f.size<32e6,"请先选择 guest.pnrt.tns。");
  const dir=new Uint8Array(await f.slice(0,1552).arrayBuffer());
- const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:tag==="PNGUES06"?1552:0;
+ const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:(tag==="PNGUES06"||tag==="PNGUES07")?1552:0;
  check(size&&f.size>size&&get(dir,size-8)<=1&&crc(dir.subarray(0,size-4))===get(dir,size-4));
  for(let i=8;i+16<=size-8;i+=16){
   if(get(dir,i)!==id)continue;
@@ -99,7 +99,13 @@ async function findRelease(id,identity){
 const hex=data=>Array.from(data,b=>b.toString(16).padStart(2,"0")).join("");
 async function parse(a,update){
  check(a.length>=128&&dec.decode(a.subarray(0,8))==="PNOS0001"&&crc(a.subarray(0,124))===get(a,124));
- const id=get(a,8),noncas=(id>>>24)===0x1d,o=get(a,20);
+ const id=get(a,8),o=get(a,20);
+ const edition={
+  29:{label:"Non-CAS",archive:"phoe-os.tco2",key:0xa5a0,suffix:""},
+  30:{label:"CAS",archive:"phoe-os.tcc2",key:0xa588,suffix:"-cas"},
+  31:{label:"Exact",archive:"phoe-os.tct2",key:0xa5aa,suffix:"-exact"}
+ }[id>>>24];
+ check(edition,"无法识别系统版本。");
  const identity=hex(a.subarray(40,72)),release=await findRelease(id,identity);
  check(release&&release[1]===identity,"请选择与本工具配套的系统包。");
  const version=release[0];
@@ -111,7 +117,7 @@ async function parse(a,update){
   parts[0]=await read(z,keys[0]);
  }
  const samples=files(parts[0]),full=(await read(samples,"copysamples")).length>0;
- return {a:a.subarray(0,o),version,noncas,parts,samples,full,python:!!(get(a,28)&1)};
+ return {a:a.subarray(0,o),version,edition,parts,samples,full,python:!!(get(a,28)&1)};
 }
 async function build(s,sample,py){
  const zero=new Uint8Array(0),a=s.a.slice(),d=[],rows=[];
@@ -123,7 +129,7 @@ async function build(s,sample,py){
   const h=new Uint8Array(36);set(h,0,type);set(h,4,data.length);set(h,8,off??length);set(h,12,crc(data));set(h,16,key,2);set(h,18,parent,2);h.set(enc.encode(name),20);rows.push(h);
   if(off===undefined&&type!==3){d.push(data);length+=data.length}
  }
- add(1,s.noncas?"phoe-os.tco2":"phoe-os.tcc2",s.noncas?0xa5a0:0xa588,0,outer);
+ add(1,s.edition.archive,s.edition.key,0,outer);
  add(2,"phoe-embed.zip",0x973c,0,embed.data,embed.x);
  add(3,"phoe-log.bin",0xa63c,0,new Uint8Array(2097152).fill(255));
  if(py){
@@ -142,14 +148,14 @@ async function load(){
   const f=$("base").files[0],u=$("update").files[0];if(!f)return;
   check(f.size<40e6&&(!u||u.size<40e6));const s=await parse(new Uint8Array(await f.arrayBuffer()),u&&new Uint8Array(await u.arrayBuffer()));
   if(token!==t)return;selected=s;$("examples").checked=s.full;$("examples").disabled=!s.full;$("python").checked=s.python;$("python").disabled=false;
-  $("note").textContent=s.version+" "+(s.noncas?"Non-CAS":"CAS");$("save").disabled=false;
+  $("note").textContent=s.version+" "+s.edition.label;$("save").disabled=false;
  }catch(e){$("note").textContent=e.message}
 }
 $("runtime").onchange=$("base").onchange=$("update").onchange=load;
 $("save").onclick=async()=>{
  try{
   const s=selected,b=await build(s,$("examples").checked,$("python").checked);
-  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([b]));a.download=s.version+(s.noncas?"":"-cas")+".pnos.tns";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([b]));a.download=s.version+s.edition.suffix+".pnos.tns";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   $("note").textContent="已生成 "+a.download+" · "+(b.length/1048576).toFixed(2)+" MiB";
  }catch(e){$("note").textContent=e.message}
 };

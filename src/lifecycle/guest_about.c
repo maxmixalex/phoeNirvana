@@ -88,18 +88,25 @@ void pnui_about_dialog(void* parent, const uint16_t* title, uint16_t* body, uint
     struct pnui_component* root = png_dialog_root(dialog);
     void* focus = ok;
     if (root) {
-        /* The native eight-line hint limits preferred height only. With no
-         * explicit minimum the TextPane insists on room for *every* line,
-         * so the button overlaps it and its scrollbar never appears. Bound
-         * the viewport, leaving the button, margins and title outside it. */
+        /* The native message panel wraps the TextPane to its requested
+         * size. Reserve its two 5 px side insets, 5 px top inset and the
+         * separate OK row (25 px button and two 5 px insets). */
+        enum {
+            root_w = 318,
+            root_h = 212,
+            inset = 5,
+            button_h = 25,
+            pane_w = root_w - 2 * inset,
+            pane_h = root_h - 3 * inset - button_h,
+        };
         struct pnui_component* pane = root->child ? root->child->child : NULL;
         if (pane && pane->kind == 0x15fbcu) {
-            png_minimum_size(pane, 280, 144);
-            png_preferred_size(pane, 280, 144);
+            png_minimum_size(pane, pane_w, pane_h);
+            png_preferred_size(pane, pane_w, pane_h);
             focus = pane;
         }
-        png_minimum_size(root, 318, 212);
-        png_preferred_size(root, 318, 212);
+        png_minimum_size(root, root_w, root_h);
+        png_preferred_size(root, root_w, root_h);
     }
     png_dialog_focus(dialog, focus);
     png_dialog_run(dialog, 1);

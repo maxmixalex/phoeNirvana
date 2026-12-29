@@ -235,7 +235,7 @@ def run(
                     rw, rh = struct.unpack("<2I", cpu.mem_read(root + offset, 8))
                     pw, ph = struct.unpack("<2I", cpu.mem_read(pane + offset, 8))
                     assert (rw, rh) == (318, 212)
-                    assert 240 <= pw < rw and 96 <= ph <= rh - 48
+                    assert (pw, ph) == (rw - 10, rh - 40)
         else:
             raise AssertionError(hex(pc))
         u.reg_write(arm.UC_ARM_REG_R0, result)

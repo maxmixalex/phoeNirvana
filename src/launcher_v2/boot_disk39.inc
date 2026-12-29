@@ -166,6 +166,19 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
         (void)bd_discard(tmp, cx, r->id, 0);
     return 1;
 }
+/* The PNOS edition byte is independent of the OEM product number. */
+static const char* bd_archive(unsigned edition) {
+    switch (edition) {
+    case 0x1du:
+        return "phoe-os.tco2";
+    case 0x1eu:
+        return "phoe-os.tcc2";
+    case 0x1fu:
+        return "phoe-os.tct2";
+    default:
+        return 0;
+    }
+}
 static int bd_manifest(struct bd_job* j) {
     if (!pn_os_probe(j->ui->payload, j->ui, &j->os))
         return 0;
@@ -203,7 +216,8 @@ static int bd_manifest(struct bd_job* j) {
         /* Only the two system-owned paths may be replaced on update.
          * An installation manifest must never redirect replacement into
          * a document, library or log with a matching directory key. */
-        if ((!i && !same(s->name, "phoe-os.tcc2") && !same(s->name, "phoe-os.tco2")) ||
+        if ((!i && !same(s->name, "phoe-os.tcc2") && !same(s->name, "phoe-os.tco2") &&
+             !same(s->name, "phoe-os.tct2")) ||
             (i == 1 && !same(s->name, "phoe-embed.zip")))
             return 0;
         v->number = number;
@@ -630,12 +644,12 @@ static int bd_load_maps(struct bd_install* u) {
     uint8_t* scratch = j->temp + (BD_HDR + 1) * BD_SEC;
     uint8_t* p = scratch;
     /* The archive extension belongs to the guest edition, not the host.
-     * Both factory names have exactly the same on-disk record length. */
+     * The factory names have exactly the same on-disk record length. */
     unsigned edition = j->edit->record->os_id >> 24;
     const char* prior = 0;
     if (edition != j->os.os_id >> 24) {
-        prior = edition == 0x1du ? "phoe-os.tco2" : "phoe-os.tcc2";
-        if (same(prior, j->file[0].name))
+        prior = bd_archive(edition);
+        if (!prior || same(prior, j->file[0].name))
             return 0;
     }
     if (!bd_fetch(j, u->index_at, u->index) || bd_u32(u->index) != 0x444f4e49u ||

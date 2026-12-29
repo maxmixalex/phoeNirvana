@@ -6,6 +6,8 @@
 #include "../../legacy/CM24/source/boot/include/pn_platform_identity.h"
 #include "pn_compressed.h"
 #include <string.h>
+extern void* pn_malloc(uint32_t);
+extern void pn_free(void*);
 extern void* pn_fopen(const char*, const char*);
 extern int pn_fclose(void*), pn_fseek(void*, long, int);
 extern uint32_t pn_fread(void*, uint32_t, uint32_t, void*);
@@ -32,13 +34,19 @@ _Static_assert(sizeof(struct index) == 528, "Runtime directory");
 _Static_assert(PN_RUNTIME_SLOTS == 3 * PAGE_SLOTS, "PNGUES06 directory");
 #define GUEST_TAG "PNGUES05"
 #define LARGE_GUEST_TAG "PNGUES06"
+#define COMPACT_TAG "PNGUES07"
+#define LINK_TAG "PNLINK01"
+struct link_block {
+    uint32_t base, length, offset, packed;
+};
+enum { RECORD_BYTES = 4 + 64 + 128 + 12 + sizeof(struct link_block) };
 _Static_assert(sizeof(struct pn_runtime_profile) == 64, "Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
     struct os os;
     char guest[128], host[128];
     struct part g, h;
-    uint32_t checksum, directory_bytes;
+    uint32_t checksum, directory_bytes, compact;
 };
 #if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
 #define CATALOG_MODE 1u
@@ -68,7 +76,7 @@ static int compatible(const struct pn_disk_progress* ui, uint32_t family, uint32
     if (product == PN_BOARD_CX && edition == 0x1eu)
         return 1;
 #endif
-    return (edition == 0x1du || edition == 0x1eu) &&
+    return (edition == 0x1du || edition == 0x1eu || edition == 0x1fu) &&
            pn_board_matches_guest(product, edition == 0x1eu);
 }
 static int valid(const struct part* p) {
@@ -103,6 +111,48 @@ static int matches(const struct pn_runtime_profile* p, const struct os* o) {
             return 0;
     return 1;
 }
+enum { LINK_BYTES = 512u * 1024u, LINK_BANKS = 9 };
+static void* open_links(const char* guest, unsigned bank) {
+    char path[128], magic[8];
+    unsigned n = 0;
+    while (n < sizeof(path) && guest[n])
+        n++;
+    if (n == sizeof(path) || n < sizeof("guest.pnrt.tns") - 1)
+        return 0;
+    memcpy(path, guest, n + 1);
+    char* name = path + n - (sizeof("guest.pnrt.tns") - 1);
+    memcpy(name, "links", 5);
+    if (bank)
+        name[4] = (char)('1' + bank);
+    void* f = pn_fopen(path, "rb");
+    if (f && (pn_fread(magic, 1, 8, f) != 8 || !same8(magic, LINK_TAG))) {
+        pn_fclose(f);
+        return 0;
+    }
+    return f;
+}
+/* PNGUES07 stores records consecutively. Reuse the directory page as
+ * two full records, with no per-guest seeks or additional stack buffer. */
+static int discover(void* f, struct index* page, const struct pn_disk_progress* ui,
+                    struct pn_os_catalog* catalog, unsigned rows, unsigned* count) {
+    uint8_t* bytes = (uint8_t*)page;
+    *count = 0;
+    for (unsigned i = 0; i < rows;) {
+        unsigned n = rows - i;
+        if (n > sizeof(*page) / RECORD_BYTES)
+            n = sizeof(*page) / RECORD_BYTES;
+        if (pn_fread(bytes, 1, n * RECORD_BYTES, f) != n * RECORD_BYTES)
+            return 0;
+        for (unsigned j = 0; j < n; ++j, ++i) {
+            unsigned id = catalog->ids[i];
+            struct pn_runtime_profile* profile = &catalog->profiles[*count];
+            memcpy(profile, bytes + j * RECORD_BYTES + 4, sizeof(*profile));
+            if (compatible(ui, profile->family, id) && profile->label[0] && !profile->label[27])
+                catalog->ids[(*count)++] = id;
+        }
+    }
+    return 1;
+}
 /* Both readers use the identical match rule. Discovery reads each PNRT
  * only once, while installation and launch reopen the selected binding. */
 static int profiles(const char* path, unsigned n, const struct pn_disk_progress* ui, struct plan* p,
@@ -129,7 +179,8 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
         return 0;
     int ok = pn_fread(index.magic, 1, 8, f) == 8;
     unsigned slots = PAGE_SLOTS;
-    if (ok && same8(index.magic, LARGE_GUEST_TAG))
+    p->compact = ok && same8(index.magic, COMPACT_TAG);
+    if (p->compact || (ok && same8(index.magic, LARGE_GUEST_TAG)))
         slots = PN_RUNTIME_SLOTS;
     else if (ok && !same8(index.magic, GUEST_TAG)) {
         if (catalog)
@@ -144,7 +195,7 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
         if (!(i % PAGE_SLOTS)) {
             int last = i + PAGE_SLOTS == slots;
             unsigned bytes = sizeof(index.parts) + (last ? 8 : 0);
-            if ((i && pn_fseek(f, 8 + i * sizeof(struct part), 0)) ||
+            if ((i && !(catalog && p->compact) && pn_fseek(f, 8 + i * sizeof(struct part), 0)) ||
                 pn_fread((uint8_t*)&index + 8, 1, bytes, f) != bytes) {
                 ok = 0;
                 break;
@@ -162,6 +213,17 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
             uint32_t checksum;
             struct pn_runtime_profile profile;
         } row;
+        if (catalog && p->compact) {
+            if (!g->id)
+                continue;
+            if (!valid(g) || g->n <= 128 || !g->prefix || g->prefix >= g->n - 128 ||
+                g->off != p->directory_bytes + count * RECORD_BYTES + sizeof(row)) {
+                ok = 0;
+                break;
+            }
+            catalog->ids[count++] = g->id;
+            continue;
+        }
         if (!valid(g) || (!catalog && g->id != p->os.id) || g->n <= 128 || !g->prefix ||
             g->prefix >= g->n - 128 || g->off < p->directory_bytes + sizeof(row))
             continue;
@@ -184,6 +246,12 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
             p->checksum = row.checksum;
         }
         count++;
+    }
+    if (ok && catalog && p->compact) {
+        ok = discover(f, &index, ui, catalog, count, &count);
+        void* links = open_links(p->guest, 0);
+        if (!links || pn_fclose(links))
+            ok = 0;
     }
     if (pn_fclose(f) || !ok)
         return 0;
@@ -258,16 +326,21 @@ struct sink {
     uint8_t* (*map)(void*, unsigned, unsigned*);
     unsigned size, done, crc;
 };
-static int copy_span(struct sink* s, void* f, unsigned off, unsigned bytes) {
+static int transfer(struct sink* s, void* f, unsigned off, unsigned bytes, const uint8_t* memory) {
     if (!bytes)
         return 1;
-    int ok = !pn_fseek(f, off, 0);
+    int ok = memory || !pn_fseek(f, off, 0);
     while (ok && bytes) {
         unsigned n = bytes < 65536 ? bytes : 65536;
         uint8_t* next = s->map(s->owner, s->done, &n);
-        if (!next || !n || n > bytes || n > s->size - s->done || pn_fread(next, 1, n, f) != n) {
+        if (!next || !n || n > bytes || n > s->size - s->done ||
+            (!memory && pn_fread(next, 1, n, f) != n)) {
             ok = 0;
             break;
+        }
+        if (memory) {
+            memcpy(next, memory, n);
+            memory += n;
         }
         if (s->done >= 128)
             s->crc = pncp_crc32_extend(s->crc, next, n);
@@ -277,6 +350,91 @@ static int copy_span(struct sink* s, void* f, unsigned off, unsigned bytes) {
             pn_image_progress(s->ui, s->done, s->size);
     }
     return ok;
+}
+static int copy_span(struct sink* s, void* f, unsigned off, unsigned bytes) {
+    return transfer(s, f, off, bytes, 0);
+}
+/* A single standard LZ4 block with an external dictionary. A match may
+ * start in the dictionary, cross its end and overlap its own output.
+ * The directory bounds input, output and dictionary to 65535 bytes each. */
+static int run_length(const uint8_t** p, const uint8_t* end, unsigned* length) {
+    if (*length == 15) {
+        unsigned v;
+        do {
+            if (*p == end)
+                return 0;
+            v = *(*p)++;
+            *length += v;
+        } while (v == 255);
+    }
+    return 1;
+}
+static int expand_edits(const uint8_t* p, unsigned size, const uint8_t* base, unsigned length,
+                        uint8_t* dst, unsigned bytes) {
+    const uint8_t* end = p + size;
+    unsigned done = 0;
+    while (p < end) {
+        unsigned token = *p++, literal = token >> 4, match = token & 15;
+        if (!run_length(&p, end, &literal) || literal > (unsigned)(end - p) ||
+            literal > bytes - done)
+            return 0;
+        memcpy(dst + done, p, literal);
+        done += literal;
+        p += literal;
+        if (p == end)
+            return done == bytes;
+        if (end - p < 2)
+            return 0;
+        unsigned distance = p[0] + (p[1] << 8);
+        p += 2;
+        if (!distance || distance > length + done || !run_length(&p, end, &match) ||
+            match + 4 > bytes - done)
+            return 0;
+        for (unsigned n = match + 4; n; --n, ++done)
+            dst[done] = distance > done ? base[length + done - distance] : dst[done - distance];
+    }
+    return 0;
+}
+/* Allocate only while the stock heap is live. Anchors use a single
+ * allocation. The scatter and verification paths share this reader. */
+static uint8_t* load_edits(const struct plan* source, void* f, const struct link_block* link,
+                           unsigned bytes) {
+    unsigned offset = link->offset % LINK_BYTES, bank = link->offset / LINK_BYTES;
+    if (!bytes || bytes > 65535 || !link->length || link->length > 65535 || link->packed > 65535 ||
+        link->base < source->directory_bytes || link->base > LINK_BYTES - link->length ||
+        bank >= LINK_BANKS || offset < 8 || offset > LINK_BYTES - link->packed)
+        return 0;
+    void* links = open_links(source->guest, bank);
+    if (!links)
+        return 0;
+    uint8_t* base = pn_malloc(link->length);
+    uint8_t* data = 0;
+    uint8_t* input = 0;
+    int ok = 0;
+    if (!base || pn_fseek(f, link->base, 0) || pn_fread(base, 1, link->length, f) != link->length)
+        goto done;
+    if (!link->packed) {
+        ok = link->length == bytes;
+        data = base;
+        base = 0;
+    } else {
+        input = pn_malloc(link->packed);
+        data = pn_malloc(bytes);
+        ok = input && data && !pn_fseek(links, offset, 0) &&
+             pn_fread(input, 1, link->packed, links) == link->packed &&
+             expand_edits(input, link->packed, base, link->length, data, bytes);
+    }
+done:
+    if (base)
+        pn_free(base);
+    if (input)
+        pn_free(input);
+    if (pn_fclose(links) || !ok) {
+        if (data)
+            pn_free(data);
+        return 0;
+    }
+    return data;
 }
 static int append(struct sink* s, const char* name, unsigned off, unsigned bytes) {
     void* f = pn_fopen(name, "rb");
@@ -297,6 +455,8 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
         return -51;
     int rc = -51;
     struct spans spans;
+    struct link_block link;
+    uint8_t* edits = 0;
     if (!copy_span(&s, file, g.off, 128) ||
         pn_fread(&spans, 1, sizeof(spans), file) != sizeof(spans))
         goto end;
@@ -307,7 +467,13 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
     uint32_t crc = pncp_crc32_extend(0, &g.id, sizeof(g.id));
     crc = pncp_crc32_extend(crc, &source->profile, sizeof(source->profile));
     crc = pncp_crc32_extend(crc, header, 128);
-    if (pncp_crc32_extend(crc, &spans, sizeof(spans)) != source->checksum)
+    crc = pncp_crc32_extend(crc, &spans, sizeof(spans));
+    if (source->compact) {
+        if (pn_fread(&link, 1, sizeof(link), file) != sizeof(link))
+            goto end;
+        crc = pncp_crc32_extend(crc, &link, sizeof(link));
+    }
+    if (crc != source->checksum)
         goto end;
     uint32_t expected;
     memcpy(&expected, header + 36, sizeof(expected));
@@ -317,15 +483,23 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
         spans.suffix < source->directory_bytes || spans.suffix >= 16u << 20 || tail < lead ||
         spans.packed > tail - lead)
         goto end;
+    if (source->compact) {
+        edits = load_edits(source, file, &link, tail - spans.packed);
+        if (!edits)
+            goto end;
+    }
     if (!append(&s, path, 128,
                 source->os.body + (source->profile.family == 1u ? source->os.inverse : 0u)) ||
         !copy_span(&s, file, spans.prefix, g.prefix) || !append(&s, source->host, h.off, h.n) ||
-        !copy_span(&s, file, local, lead) || !copy_span(&s, file, spans.suffix, spans.packed) ||
-        !copy_span(&s, file, local + lead, tail - lead - spans.packed) || s.done != s.size ||
-        s.crc != expected)
+        !transfer(&s, file, local, lead, edits) ||
+        !copy_span(&s, file, spans.suffix, spans.packed) ||
+        !transfer(&s, file, local + lead, tail - lead - spans.packed, edits ? edits + lead : 0) ||
+        s.done != s.size || s.crc != expected)
         goto end;
     rc = 0;
 end:
+    if (edits)
+        pn_free(edits);
     return pn_fclose(file) ? -51 : rc;
 }
 int pn_read_boot_scatter(struct pn_disk_progress* ui, void* owner,

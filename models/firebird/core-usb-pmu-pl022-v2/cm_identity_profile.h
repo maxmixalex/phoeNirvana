@@ -14,7 +14,8 @@ static inline int pn_cm_identity_valid(uint32_t profile) {
 static inline int pn_identity_matches(uint32_t profile, uint32_t product, uint32_t flags, uint32_t size) {
     if(profile == PN_CX2_IDENTITY)
         return size == (64u << 20) && (((product & ~0xfu) == 0x1d0u && flags == 0u) ||
-             ((product & ~0xfu) == 0x1c0u && flags == 1u));
+             ((product & ~0xfu) == 0x1c0u && flags == 1u) ||
+             ((product & ~0xfu) == 0x1e0u && flags == 2u));
     if(profile == PN_CX_IDENTITY)
         return size == (64u << 20) && (((product & ~0xfu) == 0x100u && flags == 0u) ||
              ((product & ~0xfu) == 0x0f0u && flags == 1u));

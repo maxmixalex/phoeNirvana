@@ -78,7 +78,7 @@ class Machine:
         return int(cpu.reg_read(arm.UC_ARM_REG_R0))
 
 
-def files_and_services(m: Machine, files: Path) -> None:
+def files_and_services(m: Machine, files: Path) -> dict[int, BytesIO]:
     """Only model the I/O used by the two real catalog readers."""
     services = {
         CODE + m.symbols[i][0]: i
@@ -92,7 +92,7 @@ def files_and_services(m: Machine, files: Path) -> None:
         )
     }
     contents = {
-        "/phoe/" + str(p.relative_to(files)): p.read_bytes()
+        "/phoe/" + str(p.relative_to(files)): p
         for folder in ("runtime", "os")
         for p in (files / folder).glob("*.tns")
     }
@@ -103,8 +103,15 @@ def files_and_services(m: Machine, files: Path) -> None:
         name = services[pc]
         result = 1
         if name == "pn_fopen":
-            assert m.text(b) == "rb" and not opened
-            opened[1] = BytesIO(contents[m.text(a)])
+            # Discovery briefly opens a second stream for the link bank.
+            # Keep cursors independent and still catch unclosed streams.
+            assert m.text(b) == "rb" and len(opened) < 2
+            result = 2 if 1 in opened else 1
+            path = contents[m.text(a)]
+            with path.open("rb") as stream:
+                opened[result] = BytesIO(
+                    stream.read(OS.size) if path.name.endswith(".pnos.tns") else stream.read()
+                )
         elif name == "pn_fclose":
             opened.pop(a).close()
             result = 0
@@ -120,6 +127,7 @@ def files_and_services(m: Machine, files: Path) -> None:
 
     for address in services:
         m.cpu.hook_add(uc.UC_HOOK_CODE, service, begin=address, end=address)
+    return opened
 
 
 def capture(m: Machine, host: Host, flags: int, revision: int) -> bytes:
@@ -199,7 +207,7 @@ def check(build: Path) -> None:
     m = Machine(build / "launcher/launcher.elf", CODE, code)
     m.cpu.mem_map(0x900A0000, 4096)
     m.write(0x900A0000, ASIC)
-    files_and_services(m, files)
+    opened = files_and_services(m, files)
     start, length = m.symbols["hosts"]
     hosts = {
         s: (family, product)
@@ -232,6 +240,7 @@ def check(build: Path) -> None:
         ]
         m.cpu.mem_write(PATH, b"/phoe/os\0")
         assert m.call("pn_catalog_read", CATALOG, PATH, UI) == 1
+        assert not opened
         visible = 0
         for file in images:
             with file.open("rb") as f:
@@ -263,7 +272,7 @@ def check(build: Path) -> None:
             guest = guests[family, file]
             for record, rev in records:
                 identity(guest, h, record, rev)
-        assert visible
+        assert visible and not opened
         print(
             f"{h.label} {identify_word(h.signature).version}: {len(records)} board fixtures, {visible}/{len(images)} PNOS accepted, PNPI OK"
         )

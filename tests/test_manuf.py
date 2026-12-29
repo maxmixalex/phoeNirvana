@@ -70,7 +70,9 @@ class Manuf(unittest.TestCase):
         wrong = model_header().replace(b"\x00\x1d", b"\x00\x1c")
         self.source.write_bytes(logical(wrong))
         self.assertEqual(read_manuf(self.source, cas=True), logical(wrong))
-        exact = wrong.replace(b"\x00\x1c", b"\x00\x1e", 1)
+        exact = model_header(exact=True)
+        self.assertEqual(model_block(exact=True)[: len(exact)], exact)
+        self.assertIn(b"\x00\x1e", exact)
         self.source.write_bytes(logical(exact))
         self.assertEqual(read_manuf(self.source, exact=True), logical(exact))
         with self.assertRaises(ValueError):
