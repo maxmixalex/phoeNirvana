@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from cx64_raster_model import COLUMNS, decoder_args, lcd_profile
+from cx64_raster_model import COLUMNS, ROWS, decoder_args, lcd_profile
 from elftools.elf.elffile import ELFFile
 from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (
@@ -21,7 +21,6 @@ from unicorn.arm_const import (
 FRAME, N = 0x12810000, 320 * 240 * 2
 LCD, TIMER, STOP = 0xC0000000, 0x900D0024, 0x20000000
 PROFILE, STACK, INPUT = 0xA400FC20, 0xA400F000, 0x13000000
-ROWS = (0x2531004C, 0x110300EF, 0x013F3800, 0)
 
 
 def build(compiler: str, elf: Path) -> None:

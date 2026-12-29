@@ -1,14 +1,20 @@
-# phoeNirvana W61 on CM and CX
+# phoeNirvana W62 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Back up important documents on your computer. From W54 through W60, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
+Back up important documents on your computer. From W61, replace only `launcher.tns` and `runtime/guest.pnrt.tns`. From W54 through W60, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
-Use stock Ndless on CM / CM-C CAS 3.1.0.392 or first-generation CX / CX CAS 4.5.0.1180. The catalog offers 6.2.0.333, 6.3.0.119 and 6.4.0.74. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
+Start with working Ndless on the original OS. Keep the installed system if it already works. CM and CM CAS use 3.1.0.392. The new CX and CX CAS adapters have been tested in emulation.
+
+- Original firmware builds tested include 3.1.0.392, 3.6.0.550, 3.9.0.463 (.461 for CAS), 3.9.1.38, 4.0.3.29, 4.2.0.532, 4.4.0.532, 4.5.0.1180, 4.5.3.14, 4.5.4.48 and 4.5.5.79.
+- Three additional adapters (4.0.0.235, 4.3.0.702 and 4.5.1.12) passed the original OS service tests. Upstream Ndless does not list a native installer for these builds.
+- Build numbers come from the running OS and can differ from Ndless website labels. You do not need to change firmware to match a label.
+
+The catalog offers 6.2.0.333, 6.3.0.119 and 6.4.0.74. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
 
 ## First boot
 

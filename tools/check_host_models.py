@@ -208,10 +208,14 @@ def check(build: Path) -> None:
     debug = catalog_mode((files / "runtime/guest.pnrt.tns").read_bytes())
     images = sorted((files / "os").glob("*.pnos.tns"))
     assert images
-    for signature in (hosts.keys() - {h.signature for h in HOSTS}) | {0}:
+    templates = {h.product: h for h in HOSTS}
+    assert {h.signature for h in HOSTS} <= hosts.keys()
+    compiled = [templates[product]._replace(signature=s) for s, (_, product) in hosts.items()]
+    guests: dict[tuple[int, Path], Machine] = {}
+    for signature in (0, 0x103B1861, 0xFFFFFFFF):
         m.write(BASE + 32, signature)
         assert not m.call("pnnest_launcher_rel") and not m.call("pn_cx_host", signature)
-    for h in HOSTS:
+    for h in compiled:
         m.write(BASE + 32, h.signature)
         rel = m.call("pnnest_launcher_rel")
         assert rel and m.read(rel) == (0x103B1860 if h.cx else 0x102DC6B0)
@@ -248,11 +252,13 @@ def check(build: Path) -> None:
                 continue
             visible += 1
             # The ELF follows the host memory layout, including cross-edition debug builds.
-            guest = Machine(
-                build / ("about-noncas.elf" if cx else "about-cas.elf"),
-                BASE,
-                unpack(files, Path(file.name), family=family),
-            )
+            if (family, file) not in guests:
+                guests[family, file] = Machine(
+                    build / ("about-noncas.elf" if cx else "about-cas.elf"),
+                    BASE,
+                    unpack(files, Path(file.name), family=family),
+                )
+            guest = guests[family, file]
             for record, rev in records:
                 identity(guest, h, record, rev)
         assert visible

@@ -6,6 +6,7 @@ from zlib import crc32
 
 import unicorn as uc
 from cx_guest.boot import BASE
+from cx_guest.launcher import host_profiles
 from cx_guest.splash import lookup
 from guest_about import (
     IDENTITY,
@@ -172,15 +173,17 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     u.mem_write(storage, struct.pack("<4I", 0, 80 << 20, 21 << 20, 94 << 20))
     if cx:
         put(IDENTITY[cx] - 4, ((~revision & 0xFFFF) << 16) | revision)
-    cases = (
-        [
-            (0x10, 0x103B1860, "CX", "4.5.0.1180"),
-            (0x0F, 0x102F11A0, "CX CAS", "3.1.0.392"),
-            (0x0F, 0x103B1E60, "CX CAS", "4.5.0.1180"),
-        ]
+    products = (
+        {"PN_BOARD_CX": 0x10, "PN_BOARD_CX_CAS": 0x0F}
         if cx
-        else [(0x11, 0x102DC6B0, "CM-C CAS", "3.1.0.392"), (0x12, 0x102DBF20, "CM-C", "3.1.0.392")]
+        else {"PN_BOARD_CM": 0x12, "PN_BOARD_CM_CAS": 0x11}
     )
+    cases = [
+        (products[board], int(word, 16), name, release)
+        for word, board, name, release in host_profiles()
+        if board in products
+    ]
+    assert {case[0] for case in cases} == set(products.values())
     model = MODEL_CALL[cx]
     for product, sig, name, release in cases:
         u.mem_write(IDENTITY[cx], _record(product, sig))
@@ -210,11 +213,13 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
             node[0x41] ^= 1
         assert text(call(model, stop=model + 4)) == name.split()[0]
         call(get(PANEL_POINTER[cx]))
-        values = ("TI-Nspire™ " + name, release, "64 MiB" if cx else "32 MiB", "80 MiB", "已启用")
+        values = ("TI-Nspire™ " + name, "64 MiB" if cx else "32 MiB", "80 MiB", "已启用")
         assert all(v in panels[-1] for v in values) and "!" not in panels[-1]
+        assert panels[-1].splitlines()[1].split() == ["宿主系统", release], (hex(sig), panels[-1])
         assert panels[-1].splitlines()[2].endswith("6.4.0.74 " + edition)
         version = 0x072B0384
         call(get(PANEL_POINTER[cx]))
+        assert panels[-1].splitlines()[1].split() == ["宿主系统", release]
         assert panels[-1].splitlines()[2].endswith("7.4.3.900 " + edition)
         version = 0x0628004A
     if cx:

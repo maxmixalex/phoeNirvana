@@ -1,4 +1,4 @@
-"""Create a local Firebird CX II installer flash. The initial flash contains no installed OS."""
+"""Prepare a Firebird CX II installer, or boot a matching installed NAND without changing it."""
 
 import argparse
 import json
@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from cx_guest.package import Update
+from guest_ndless import R2023
 
 PAGE = 2048
 RAW_PAGE = PAGE + 64
@@ -182,17 +183,28 @@ def create(
         os.link(flash, output)
 
 
-def check_entry(report: dict[str, object], package: Update, output: Path) -> None:
+def check_entry(
+    report: dict[str, object], package: Update, output: Path, *, installed: bool = False
+) -> None:
     """The USB sender finishes well before the stock installer accepts the OS."""
     if (
         report.get("model") != package.model
         or report.get("product") != int(package.image.product, 16) << 4
-        or report.get("os_transfer_progress") != 100
+        or (not installed and report.get("os_transfer_progress") != 100)
         or report.get("stop_reason") != "stop-pc"
         or report.get("pc") != package.image.base
         or report.get("unsupported_accesses") != 0
     ):
-        raise ValueError("stock loader did not reach the selected OS entry")
+        transfer = (
+            "installed NAND" if installed else f"USB progress {report.get('os_transfer_progress')}"
+        )
+        reason = report.get("stop_reason")
+        resets = report.get("machine_resets")
+        unsupported = report.get("unsupported_accesses")
+        raise ValueError(
+            f"stock OS entry not reached ({transfer}, stop {reason}, resets {resets}, "
+            f"unimplemented accesses {unsupported})"
+        )
     if output.stat().st_size != package.image.declared_bytes:
         raise ValueError("incorrect OS image extent")
     with output.open("rb") as entry:
@@ -203,22 +215,43 @@ def check_entry(report: dict[str, object], package: Update, output: Path) -> Non
     if reset % 4 or not package.image.base <= reset < package.image.end:
         raise ValueError("reset entry outside the OS image")
 
+    # A pre-installed NAND may contain a different OS than the supplied
+    # resource archive. Reuse native SDK release markers where available.
+    if installed and package.release in R2023:
+        slot = {"cx2": 0, "cx2-t": 1, "cx2-cas": 2}[package.model]
+        if reset != R2023[package.release][1][slot]:
+            raise ValueError("installed OS entry differs from the selected edition or release")
 
-def capture(harness: Path, package: Update, rom: Path, flash: Path, output: Path) -> None:
-    """Use the unmodified boot chain and capture only the selected OS extent.
 
-    Use private scratch, bounded diagnostics and a fresh installer flash. The
-    transfer runs against a snapshot. Never publish partial RAM as a guest.
+def capture(
+    harness: Path,
+    package: Update,
+    rom: Path,
+    flash: Path,
+    output: Path,
+    *,
+    installed: bool = False,
+) -> None:
+    """Use the stock boot chain with either the installer or an already installed raw NAND.
+
+    A persistent NAND read is independent of USB. Never send an update to an
+    installed image, enable writeback, or publish a partial entry image.
     """
     if os.path.lexists(output):
         raise FileExistsError(output)
+    if installed:
+        if flash.stat().st_size != RAW_BLOCK * BLOCKS:
+            raise ValueError("installed boot needs a raw 132 MiB Firebird NAND with spare bytes")
+        read_manuf(flash, whole=True, cas=package.image.cas, exact=package.model == "cx2-t")
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         base = Path(folder).resolve()
         ready = base / "ready.snp"
         image = base / "entry.bin"
         report = base / "summary.json"
+        incomplete = False
 
         def run(*args: str) -> dict[str, object]:
+            nonlocal incomplete
             cmd = [
                 str(harness.resolve()),
                 "--model",
@@ -229,52 +262,72 @@ def capture(harness: Path, package: Update, rom: Path, flash: Path, output: Path
                 *args,
             ]
             report.unlink(missing_ok=True)
-            # A bad emulator input can otherwise generate gigabytes of UART
-            # output in a page-fault loop. Only the result record is needed.
-            subprocess.run(
-                cmd, cwd=base, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
+            # A stalled device can report faults indefinitely. Keep no raw
+            # console log or device identifiers. Surface the upstream ROM
+            # warning only on failure, never infer it from the release number.
+            with subprocess.Popen(
+                cmd,
+                cwd=base,
+                env={**os.environ, "PN_NAND_READONLY": "1"},
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            ) as proc:
+                assert proc.stdout is not None
+                while line := proc.stdout.readline(4096):
+                    if b"Incomplete bootrom dump detected" in line:
+                        incomplete = True
+                if proc.wait():
+                    raise ValueError(f"Firebird stopped with status {proc.returncode}")
             summary: dict[str, object] = json.loads(report.read_bytes())
             return summary
 
-        wait = run(
-            "--boot1",
-            str(rom.resolve()),
-            "--flash",
-            str(flash.resolve()),
-            "--max-instructions",
-            "2500000000",
-            "--max-guest-us",
-            "14000000",
-            "--max-wall-seconds",
-            "240",
-            "--stop-on-fault",
-            "--snapshot-out",
-            str(ready),
-        )
-        if wait.get("stop_reason") != "guest-time-limit" or not ready.is_file():
-            raise ValueError("stock installer did not reach the transfer window")
-        observed = run(
-            "--snapshot-in",
-            str(ready),
-            "--send-os",
-            str(package.path.resolve()),
-            "--send-os-after",
-            "1000",
-            "--max-instructions",
-            "18000000000",
-            "--max-guest-us",
-            "340000000",
-            "--max-wall-seconds",
-            "900",
-            "--stop-pc",
-            hex(package.image.base),
-            "--dump",
-            hex(package.image.base),
-            hex(package.image.declared_bytes),
-            str(image),
-        )
-        check_entry(observed, package, image)
+        cold = ["--boot1", str(rom.resolve()), "--flash", str(flash.resolve())]
+        source = cold
+        try:
+            if not installed:
+                wait = run(
+                    *cold,
+                    "--max-instructions",
+                    "2500000000",
+                    "--max-guest-us",
+                    "14000000",
+                    "--max-wall-seconds",
+                    "240",
+                    "--stop-on-fault",
+                    "--snapshot-out",
+                    str(ready),
+                )
+                if wait.get("stop_reason") != "guest-time-limit" or not ready.is_file():
+                    raise ValueError(f"installer stopped before USB ({wait.get('stop_reason')})")
+                source = [
+                    "--snapshot-in",
+                    str(ready),
+                    "--send-os",
+                    str(package.path.resolve()),
+                    "--send-os-after",
+                    "1000",
+                ]
+            observed = run(
+                *source,
+                "--max-instructions",
+                "18000000000",
+                "--max-guest-us",
+                "340000000",
+                "--max-wall-seconds",
+                "900",
+                *(["--stop-on-fault"] if installed else []),
+                "--stop-pc",
+                hex(package.image.base),
+                "--dump",
+                hex(package.image.base),
+                hex(package.image.declared_bytes),
+                str(image),
+            )
+            check_entry(observed, package, image, installed=installed)
+        except ValueError as exc:
+            if incomplete:
+                raise ValueError(f"{exc}. Firebird reports an incomplete Boot ROM.") from exc
+            raise
         image.chmod(0o600)
         os.link(image, output)
 
@@ -289,36 +342,53 @@ def main() -> None:
     inputs.add_argument(
         "--nand", type=Path, help="matching CX II NAND (128/132 MiB), only block 0 is read"
     )
+    inputs.add_argument(
+        "--installed",
+        action="store_true",
+        help="read an existing 132 MiB NAND instead of creating flash or transferring an update",
+    )
     inputs.add_argument("--captivate", action="store_true", help="model a CapTIvate CX II touchpad")
     p.add_argument("--boot1", type=Path, help="local CX II ROM for an original boot")
     p.add_argument(
         "--capture",
         type=Path,
-        help="install through simulated USB and save the private OS entry image to this new file",
+        help="save the original OS entry to this new file, after a stock USB install or installed boot",
     )
     p.add_argument("update", type=Path)
-    p.add_argument("output", type=Path)
+    p.add_argument(
+        "flash", type=Path, help="new installer flash, or existing NAND with --installed"
+    )
     args = p.parse_args()
-    if args.capture and (not args.boot1 or not (args.manuf or args.nand)):
-        p.error("--capture requires --boot1 and a matching --manuf or --nand")
+    if args.installed and not args.capture:
+        p.error("--installed requires --boot1 and --capture")
+    if args.capture and (not args.boot1 or not (args.installed or args.manuf or args.nand)):
+        p.error("--capture requires --boot1 and a matching --manuf, --nand or --installed")
     if args.capture and (
-        os.path.lexists(args.capture) or args.capture.resolve() == args.output.resolve()
+        os.path.lexists(args.capture) or args.capture.resolve() == args.flash.resolve()
     ):
         p.error("--capture requires a separate new file")
     if args.boot1 and not args.boot1.is_file():
         p.error("expected a local CX II ROM")
     try:
         package = Update(args.update)
-        create(
-            args.harness,
-            package,
-            args.output,
-            args.manuf,
-            nand=args.nand,
-            captivate=args.captivate,
-        )
+        if not args.installed:
+            create(
+                args.harness,
+                package,
+                args.flash,
+                args.manuf,
+                nand=args.nand,
+                captivate=args.captivate,
+            )
         if args.capture:
-            capture(args.harness, package, args.boot1, args.output, args.capture)
+            capture(
+                args.harness,
+                package,
+                args.boot1,
+                args.flash,
+                args.capture,
+                installed=args.installed,
+            )
             print(f"{package.model} {package.version} original OS entry saved to {args.capture}")
             return
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
@@ -337,7 +407,7 @@ def main() -> None:
                     "--boot1",
                     str(args.boot1.resolve()),
                     "--flash",
-                    str(args.output.resolve()),
+                    str(args.flash.resolve()),
                 ]
             )
         )

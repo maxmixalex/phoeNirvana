@@ -16,7 +16,8 @@
 
 #if defined(PN_UNIFIED) && defined(PNL_CX_EXACT_ABI)
 uint32_t pnl_live_rel_entry(unsigned index) {
-    return index < 27 ? pnl_native()->rel[index] : 0;
+    const struct pnl_live_layout *layout = pnl_native();
+    return layout && index < 27 ? pnl_operation(primary_rel, layout->v_rel_base, index) : 0;
 }
 #endif
 
@@ -51,7 +52,7 @@ int32_t __attribute__((noinline)) pnl_live_mount(void) {
            ("REL","A","fx000",0);
 }
 static int cpu_profile(const struct pnl_live_cpu *c) {
-    return (c->cpsr&0x3fu)==0x13u&&c->control==0x5107fu&&
+    return pnl_native() && (c->cpsr&0x3fu)==0x13u&&c->control==0x5107fu&&
         c->ttbr==pnl_native()->v_ttbr&&c->dacr==3u;
 }
 static int table_word(uint32_t address,uint32_t *word) {
@@ -122,7 +123,22 @@ static int custom_mutex(struct pnl_live_context *c,uint32_t m) {
     return semaphore(c,m+16);
 }
 static int code_identity(struct pnl_live_context *c) {
-#ifdef PN_UNIFIED
+#if defined(PN_UNIFIED) && defined(PNL_CX_EXACT_ABI)
+    const uint32_t os = *(const volatile uint32_t *)0x10000020u;
+    if (os != primary_cx.os) {
+        const struct pnl_cx_release *release = pnl_find_release(os);
+        if (!release) return fail(c, PNL_LIVE_CODE, os);
+        const struct pnl_live_layout *v = &release->live;
+        const uint32_t entries[] = {v->v_native_preemption, v->v_native_unmount,
+            v->v_native_mount, v->v_log_close, v->v_log_request, v->v_log_worker};
+        /* Early firmware has no background logging task. */
+        for (unsigned i = 0; i < (v->v_log_close ? 6u : 3u); ++i)
+            if (!span(entries[i], 32, RAM_BASE, IDENTITY_END) ||
+                pn_platform_identity_crc32((const void *)entries[i], 32) != release->code_crc[i])
+                return fail(c, PNL_LIVE_CODE, entries[i]);
+        return 0;
+    }
+#elif defined(PN_UNIFIED)
     if (pnl_native() == &peer_layout) {
         /* These windows are within the immutable identity map checked above.
          * Retain the same spans without shipping a second copy of stock code. */
@@ -209,8 +225,8 @@ static int task(struct pnl_live_context *c) {
 }
 int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
                          uint32_t same_owner,uint32_t check_code) {
-    const uint32_t *ops=pnl_native()->rel;
-    const uint32_t *device_ops=pnl_native()->fx;
+    const struct pnl_live_layout *layout = pnl_native();
+    if (!layout) return PNL_LIVE_CODE;
     uint32_t table,entries,count,tm,lm,sm,drive,volume,dt,held=0;
     if(!c||attached>1u||same_owner>2u||check_code>1u)return PNL_LIVE_ARGUMENT;
     c->error=0;c->detail=0;
@@ -229,7 +245,7 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
 #ifdef PNL_LOG_CLOSE
             /* The initial CX observation must check the native callbacks,
              * volume and locks before the logger can make a VFS call. */
-            if(attached && !same_owner && check_code && c->stage==1) {
+            if(pnl_native()->v_log_close && attached && !same_owner && check_code && c->stage==1) {
                 held=pnl_native()->v_files+16u*i;
             } else
 #endif
@@ -245,9 +261,11 @@ int32_t pnl_live_validate(struct pnl_live_context *c,uint32_t attached,
         word(c,pnl_native()->v_mounts+8)!=pnl_native()->v_device||half(c,pnl_native()->v_mounts+20)||half(c,pnl_native()->v_mounts+22)!=1u||
         word(c,pnl_native()->v_mounts+32)!=0x78660041u||word(c,pnl_native()->v_mounts+36)!=0x00303030u||c->error)
         return fail(c,PNL_LIVE_MOUNT,pnl_native()->v_mounts);
-    for(uint32_t i=0;i<27;i++)if(word(c,pnl_native()->v_drivers+0x14u+4u*i)!=ops[i])
+    for(uint32_t i=0;i<27;i++)if(word(c,pnl_native()->v_drivers+0x14u+4u*i)!=
+        pnl_operation(primary_rel, layout->v_rel_base, i))
         return fail(c,PNL_LIVE_CODE,pnl_native()->v_drivers+0x14u+4u*i);
-    for(uint32_t i=0;i<5;i++)if(word(c,pnl_native()->v_device+4u*i)!=device_ops[i])
+    for(uint32_t i=0;i<5;i++)if(word(c,pnl_native()->v_device+4u*i)!=
+        pnl_operation(primary_fx, layout->v_fx_base, i))
         return fail(c,PNL_LIVE_CODE,pnl_native()->v_device+4u*i);
     if(word(c,pnl_native()->v_drivers+12)!=attached||word(c,pnl_native()->v_device+28)!=attached||
         word(c,pnl_native()->v_mounts+12)!=attached||word(c,pnl_native()->v_mounts+16)!=attached||
@@ -316,7 +334,7 @@ int32_t pnl_live_begin(struct pnl_live_context *c) {
     pnl_live_interrupts(0xc0u);c->stage=1;
     status=pnl_live_validate(c,1,0,1);
 #ifdef PNL_LOG_CLOSE
-    if(status==PNL_LIVE_HANDLES && c->drive && span(c->detail,16,pnl_native()->v_files,pnl_native()->v_files+160u)) {
+    if(pnl_native()->v_log_close && status==PNL_LIVE_HANDLES && c->drive && span(c->detail,16,pnl_native()->v_files,pnl_native()->v_files+160u)) {
         c->error=0;
         c->log_worker=logger_owner(c);
         if(c->log_worker)status=0;
@@ -338,7 +356,7 @@ int32_t pnl_live_begin(struct pnl_live_context *c) {
         pnl_live_interrupts(0);
         ((void(*)(void))pnl_native()->v_log_close)();
         pnl_live_interrupts(0xc0u);
-        c->log_paused=word(c,pnl_native()->v_log_state+0x1c)==1u;
+        c->log_paused=word(c,pnl_native()->v_log_closed)==1u;
         if(!c->log_paused) {
             restore_scheduling(c);
             return fail(c,PNL_LIVE_LOGGER,c->log_worker);

@@ -67,6 +67,7 @@ def exercise(harness: Path, work: Path) -> None:
     for args, expected in [
         ([], [0xEC, 0xA1, 0x01, 0x15, 0xA1EC]),
         (["--nand-read-id", "0x98a18015"], [0x98, 0xA1, 0x80, 0x15, 0x1580A198]),
+        (["--nand-read-id", "0xc8a18015"], [0xC8, 0xA1, 0x80, 0x15, 0x1580A1C8]),
     ]:
         run(
             "--payload",
@@ -123,6 +124,34 @@ def exercise(harness: Path, work: Path) -> None:
     if frame != (work / "restored.ppm").read_bytes():
         raise ValueError("snapshot did not preserve the frame")
     run("--snapshot-in", "snap", "--observe-only", model="cm-cas", expect=2)
+
+    # Row panels scan the same clipped cursor horizontally. Independently
+    # put a red pixel at x=15 in the word covering pixels 14 and 15 on row 6.
+    for model, features in (("cm-cas", 5), ("cx", 5), ("cx-cas", 0x85)):
+        run(
+            "--payload",
+            "payload",
+            "--max-instructions",
+            "64",
+            "--features",
+            hex(features),
+            "--frame",
+            "landscape.ppm",
+            "--set32",
+            str(0x10020000 + 2 * (320 * 6 + 14)),
+            "0xf8000000",
+            model=model,
+        )
+        pixels = (work / "landscape.ppm").read_bytes().removeprefix(b"P6\n320 240\n255\n")
+        for x, y, rgb in [
+            (15, 6, "ff0000"),
+            (9, 31, "0000ff"),
+            (10, 31, "000000"),
+            (9, 32, "00ff00"),
+        ]:
+            offset = (x + 320 * y) * 3
+            if pixels[offset : offset + 3].hex() != rgb:
+                raise ValueError(f"{model} {features:#x}: unexpected row pixel at {x}, {y}")
     run("--payload", "rom", "--max-instructions", "4", "--summary", "cm.json", model="cm-cas")
     cm = json.loads((work / "cm.json").read_bytes())
     if cm["ram_mib"] != 32 or cm["cm_identity_profile"]["user_lo_900a0028"] != 2:
@@ -193,7 +222,7 @@ def main() -> None:
     parser.add_argument("harness", type=Path)
     with tempfile.TemporaryDirectory() as workspace:
         exercise(parser.parse_args().harness.resolve(), Path(workspace))
-    print("CX HW-W, snapshot, CM isolation and CX II reset passed.")
+    print("CX row and column panels, READID, snapshot, CM isolation and CX II reset passed.")
 
 
 if __name__ == "__main__":

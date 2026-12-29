@@ -21,12 +21,20 @@ static int distinct(const void* a, uint32_t an, const void* b, uint32_t bn) {
     return a && b && x <= UINTPTR_MAX - an && y <= UINTPTR_MAX - bn && (x + an <= y || y + bn <= x);
 }
 static uint32_t signature_product(uint32_t s) {
+    /* The fixed CM power slot only runs after CM host selection. Do not
+     * copy all CX versions into this small, address-stable service. */
+#if defined(PN_CM31_SERVICE) || defined(PN_CM_ONLY)
+#define PN_MATCH(board) (PN_BOARD_MODEL(board) == 2u ? (board) : 0)
+#else
+#define PN_MATCH(board) (board)
+#endif
     switch (s) {
 #define PN_PRODUCT(sig, board, ...)                                                                \
     case sig:                                                                                      \
-        return board;
+        return PN_MATCH(board);
         PN_STOCK_PROFILES(PN_PRODUCT)
 #undef PN_PRODUCT
+#undef PN_MATCH
     default:
         return 0;
     }

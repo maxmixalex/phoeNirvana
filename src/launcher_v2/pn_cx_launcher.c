@@ -10,6 +10,9 @@
 #include "disk_setup.h"
 #include "pn_compressed.h"
 #include "pn_cx_flat.h"
+#ifdef PN_UNIFIED
+#include "pn_cx_host.h"
+#endif
 #include "pn_cx_nest.h"
 #include "pn_cx_record.h"
 #include "pn_cx_storage.h"
@@ -219,8 +222,7 @@ static int handoff(struct cx_transfer* t, unsigned bytes, uint8_t* work, const c
     lcd->valid = PN_LCD_BOOT_VALID_CLCD;
     if (!active_frame(t, fb))
         rc = -54;
-    else if (!(cx_read_stock(*(const volatile uint32_t*)0x10000020u, &power, 0) & CX_STOCK_POWER) ||
-             cx_capture_adc(&b->adc))
+    else if (cx_capture_adc(&b->adc, &power))
         rc = -55;
     else if (power.battery.low_flag)
         rc = -56;
@@ -299,7 +301,11 @@ int pn_cx_status(int rc, uint32_t detail) {
 }
 
 static int pn_cx_stock_signature(uint32_t signature) {
+#ifdef PN_UNIFIED
+    return pn_cx_lookup(signature) != 0;
+#else
     return signature == PNL_STOCK_SELECTION || signature == 0x103b1e60u;
+#endif
 }
 int pn_cx_host(uint32_t signature) {
     if (!pn_cx_stock_signature(signature))

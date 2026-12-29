@@ -271,11 +271,11 @@ int pncx_cursor_shape(const struct pncx_scanout* s, const uint8_t* tile, enum pn
 }
 
 /* CX II stores 32-pixel cursor tiles with (u,v) increasing up and right.
- * A HW-W CX instead scans down and right. Clip at the logical screen edges
- * before handing the tile to the hardware. A null tile only moves a cursor. */
+ * Convert to logical x,y. The same cursor path handles A/J rows and W columns.
+ * A null tile only moves a cursor. */
 int pncx_cx2_cursor(const struct pncx_scanout* s, const struct pncx_cx2_pointer* p,
                     const uint8_t* tile) {
-    if (!p || !live(s) || s->stride != HEIGHT)
+    if (!p || !live(s))
         return 0;
     volatile uint32_t* r = s->lcd;
     unsigned u = p->xy & 4095u, v = (p->xy >> 16) & 4095u;

@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DISPLAY = ROOT / "src/boot_display"
 CXD = ROOT / "src/cx64_boot"
+# PL111 timing captured from stock 4.5.0 on the Napoca and CXCR models.
+ROWS = (0x2531004C, 0x110300EF, 0x013F3800, 0)
 COLUMNS = (0x2632014C, 0x0402093F, 0x00EF7800, 0)
 
 
@@ -96,18 +98,23 @@ def packed(pixels: list[int], order: int) -> bytes:
     return struct.pack("<76800H", *pixels)
 
 
-def run(harness: Path, out: Path, order: int, guest: list[int] | None) -> None:
+def run(
+    harness: Path, out: Path, order: int, guest: list[int] | None, features: int = 0x185
+) -> None:
     if guest is not None:
         (out / "guest.rgb").write_bytes(packed(guest, order))
     extra = ["--load", "0x10610000", "cursor.bin"] if guest is None else []
-    base = "0x12fb5000" if order == 1 else "0x10800000"
+    columns = features == 0x185
+    base = "0x12fb5000" if order == int(columns) else "0x10800000"
     subprocess.run(
         [
             str(harness.resolve()),
             "--model",
             "cx",
+            "--features",
+            hex(features),
             "--cx-asic",
-            "0x10000101",
+            "0x10000101" if columns else "0x101",
             "--payload",
             "model.bin",
             "--load",
@@ -264,17 +271,20 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as d:
         out = Path(d)
         build(args.compiler, out, bool(args.cx2_snapshot))
-        (out / "profile.bin").write_bytes(lcd_profile(COLUMNS))
-        (out / "stock.rgb").write_bytes(packed(frame(args.stock_ppm), 1))
+        stock = frame(args.stock_ppm)
         if args.cx2_snapshot:
             capture(args.harness, args.cx2_snapshot, out, args.motion)
-            run(args.harness, out, 0, None)
+        guest = None if args.cx2_snapshot else frame(args.guest_ppm)
+        for features in (5, 0x85, 0x185):
+            columns = features == 0x185
+            (out / "profile.bin").write_bytes(lcd_profile(COLUMNS if columns else ROWS))
+            (out / "stock.rgb").write_bytes(packed(stock, int(columns)))
+            for order in (0,) if guest is None else (1, 0, 2):
+                run(args.harness, out, order, guest, features)
+        if guest is None:
             return
-        guest = frame(args.guest_ppm)
-        for order in (1, 0, 2):
-            run(args.harness, out, order, guest)
     print(
-        "CX decoder, three first-frame layouts, VCOMP release, partial updates and cursor passed."
+        "CX A/J/W decoder, three first-frame layouts, VCOMP release, partial updates and cursor passed."
     )
 
 

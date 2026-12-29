@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,18 +110,40 @@ def compile_case(directory: Path, phase: str, seed: Path | None = None) -> Path:
     return binary
 
 
-def run(harness: Path, work: Path, *args: str | Path, stop: int = 0, delta: bool = False) -> None:
+@dataclass(frozen=True)
+class Desktop:
+    pc: int = GUI_PC
+    model: str = "cx"
+    asic: int = 0x10000101
+    features: int | None = None
+    directory: Path | None = None
+
+
+DEFAULT_DESKTOP = Desktop()
+
+
+def run(
+    harness: Path,
+    work: Path,
+    *args: str | Path,
+    stop: int = 0,
+    delta: bool = False,
+    desktop: Desktop = DEFAULT_DESKTOP,
+) -> None:
     env = os.environ.copy()
     if delta:
         env.update(PN_NAND_AUDIT=str(work / "nand.log"), PN_NAND_DELTA=str(work / "changes"))
     summary = work / "summary.json"
-    command: list[str | Path] = [harness, "--model", "cx", "--cx-asic", "0x10000101"]
+    command: list[str | Path] = [harness, "--model", desktop.model, "--cx-asic", hex(desktop.asic)]
+    if desktop.features is not None:
+        command.extend(["--features", hex(desktop.features)])
     if args[0] != "--boot1":
         command.append("--snapshot-in")
     with (work / "uart.log").open("wb") as out:
         subprocess.run(
             [*command, *args, "--summary", summary, *(["--stop-pc", hex(stop)] if stop else [])],
             env=env,
+            cwd=desktop.directory,
             stdout=out,
             stderr=None,
             check=True,
@@ -137,7 +160,12 @@ def run(harness: Path, work: Path, *args: str | Path, stop: int = 0, delta: bool
 
 
 def prepare(
-    harness: Path, work: Path, snapshot: Path, seed: Path | None = None
+    harness: Path,
+    work: Path,
+    snapshot: Path,
+    seed: Path | None = None,
+    *,
+    desktop: Desktop = DEFAULT_DESKTOP,
 ) -> tuple[Path, Path]:
     task, ram = work / "gui.snp", work / "ram"
     run(
@@ -164,7 +192,8 @@ def prepare(
         ram,
         "--snapshot-out",
         task,
-        stop=GUI_PC,
+        stop=desktop.pc,
+        desktop=desktop,
     )
     with ram.open("rb") as f:
         f.seek(START - 0x10000000)

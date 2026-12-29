@@ -38,10 +38,9 @@ void __attribute__((section(".entry"), noreturn)) start(enum pncx_pixels order) 
     /* Emulate what stock hands off. Only this fixture starts the timer
      * and panel. The decoder must leave their configuration alone. */
     *(volatile uint32_t*)0x900d0028u = 0x80;
-    r[0] = 0x2632014c;
-    r[1] = 0x0402093f;
-    r[2] = 0x00ef7800;
-    r[3] = 0;
+    const uint32_t* timing = (const uint32_t*)0xa400fc30u;
+    for (unsigned i = 0; i < 4; i++)
+        r[i] = timing[i];
     r[4] = r[5] = 0x13fb5000u;
     r[6] = 0x92d;
     pnda_move_input(0x12000000u, 196611u);
@@ -49,7 +48,8 @@ void __attribute__((section(".entry"), noreturn)) start(enum pncx_pixels order) 
     pnda_progress(PN_STAGE_LZMA, 1, 2);
     CHECK(pnda_handoff());
     CHECK(r[4] == (uint32_t)OLD && r[5] == r[4] && r[6] == 0x92d);
-    const uint16_t* source = order == PNCX_COLUMNS ? NEW : RGB;
+    unsigned columns = pncx_stride(r) == 240;
+    const uint16_t* source = order == (columns ? PNCX_COLUMNS : PNCX_ROWS) ? NEW : RGB;
     CHECK(pncx_first_frame(&screen, r, OLD, (uint32_t)NEW, NEW, source, order, 0));
     CHECK(!pncx_first_frame(&screen, r, OLD, (uint32_t)NEW, NEW, NEW, PNCX_COLUMNS, 0));
     CHECK(!next_compare(&screen) && screen.previous == (uint32_t)OLD);
@@ -91,8 +91,11 @@ void __attribute__((section(".entry"), noreturn)) start(enum pncx_pixels order) 
     r[0xc0c / 4] = 0xff00ff;
     r[0xc00 / 4] = 1;
     CHECK(pncx_cursor(&screen, 15, 19, tile, PNCX_ROTATED));
-    CHECK(pncx_cursor(&screen, -4, 6, 0, PNCX_ROTATED));
-    CHECK(r[0xc00 / 4] == 0x11 && r[0xc10 / 4] == 6 && r[0xc14 / 4] == 0x400);
+    /* Move the CX II cursor to (-4, 6) without changing the active tile. */
+    struct pncx_cx2_pointer move = {.control = 1, .xy = 202, .clip = 0x400};
+    CHECK(pncx_cx2_cursor(&screen, &move, 0));
+    CHECK(r[0xc00 / 4] == 0x11 && r[0xc10 / 4] == (columns ? 6u : 6u << 16) &&
+          r[0xc14 / 4] == (columns ? 0x400u : 4u));
     finish(0);
 #endif
 }

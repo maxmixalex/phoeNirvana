@@ -14,8 +14,8 @@
 #include "pn_stage_record.h"
 #define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define LIMIT 2000000u
-#ifndef PN_DRIVER_TOSHIBA_A1
-#define PN_DRIVER_TOSHIBA_A1 0
+#ifndef PN_DRIVER_CX_A1
+#define PN_DRIVER_CX_A1 0
 #endif
 static void drain(void) {
     uint32_t zero = 0;
@@ -99,7 +99,7 @@ static int nand_identity(struct pn_quiesce_diagnostic *diagnostic) {
     /* No reset/program/erase is needed for this identity read. Restore
      * STATUS before returning to the caller or proceeding to shutdown. */
     if (!nand_idle(diagnostic)) return 0;
-    if (!pn_nand_matches_layout(diagnostic->nand_id, PN_DRIVER_TOSHIBA_A1)) {
+    if (!pn_nand_matches_layout(diagnostic->nand_id, PN_DRIVER_CX_A1)) {
         diagnostic->reason = PN_QREASON_NAND_ID;
         return 0;
     }

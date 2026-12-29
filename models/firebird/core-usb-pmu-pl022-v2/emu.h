@@ -106,6 +106,7 @@ typedef struct emu_snapshot {
 bool snapshot_read(const emu_snapshot *snapshot, void *dest, int size);
 bool snapshot_write(emu_snapshot *snapshot, const void *src, int size);
 
+void emu_check_rom_dump(void);
 bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapshot);
 void emu_loop(bool reset);
 bool emu_suspend(const char *file);

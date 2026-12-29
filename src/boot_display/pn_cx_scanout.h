@@ -53,7 +53,7 @@ int pncx_cursor(const struct pncx_scanout* out, int x, int y, const uint8_t* til
 int pncx_cursor_shape(const struct pncx_scanout* out, const uint8_t* tile, enum pncx_pixels order);
 /* Capture these scalars together from the guest display owner. The caller
  * supplies the selected 256-byte tile for first use or a tile/palette change.
- * A move may reuse the last uploaded tile. Supports HW-W destinations. */
+ * A move may reuse the last uploaded tile. Supports both first-generation scans. */
 struct pncx_cx2_pointer {
     uint32_t control, config, xy, clip, palette[2];
 };

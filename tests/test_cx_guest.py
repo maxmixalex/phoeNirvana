@@ -10,7 +10,7 @@ from pathlib import Path
 from cx_guest.factory import blank, container
 from cx_guest.package import RESOURCES, Package, Update
 from grow_disk import CX_PREFIX, B, grow, word
-from prepare_cx2 import check_entry, create
+from prepare_cx2 import BLOCKS, RAW_BLOCK, capture, check_entry, create, model_block
 from si34_launcher_handoff.disk_family import pack
 
 
@@ -140,6 +140,81 @@ class Guest(unittest.TestCase):
             entry.write_bytes(data)
             with self.assertRaises(ValueError):
                 check_entry(report, update, entry)
+
+    def test_installed_nand_without_usb_or_writeback(self) -> None:
+        # Synthetic Firebird stand-in. An installed NAND is already provisioned.
+        self.files["TI-Nspire.dat"] = b"5000000"
+        self.path.write_bytes(nested(self.files))
+        update = Update(self.path)
+        flash = self.root / "installed.raw"
+        with flash.open("wb") as target:
+            target.write(model_block()[:2048])
+            target.truncate(RAW_BLOCK * BLOCKS)
+        rom = self.root / "boot1"
+        rom.touch()
+        entry = self.root / "entry"
+        harness = self.root / "model"
+        harness.write_text(
+            """#!/usr/bin/env python3
+import json, os, struct, sys
+from pathlib import Path
+a = sys.argv
+assert os.environ['PN_NAND_READONLY'] == '1'
+assert '--boot1' in a and '--flash' in a and '--send-os' not in a and '--save-flash' not in a
+assert '--snapshot-in' not in a and '--load' not in a
+target = Path(a[a.index('--dump')+3])
+reset = 0x10429EC0 if Path(a[a.index('--boot1')+1]).stat().st_size == 0 else 0x1042AEE0
+with target.open('wb') as f:
+    f.write(struct.pack('<9I', *([0xE59FF018] * 8), reset))
+    f.truncate(5000000)
+Path(a[a.index('--summary')+1]).write_text(json.dumps(dict(
+    model='cx2', product=0x1D0, stop_reason='stop-pc', pc=0x10000000,
+    os_transfer_progress=-2, unsupported_accesses=0,
+)))
+"""
+        )
+        harness.chmod(0o700)
+        capture(harness, update, rom, flash, entry, installed=True)
+        self.assertEqual(entry.stat().st_size, 5000000)
+        with self.assertRaises(FileExistsError):
+            capture(harness, update, rom, flash, entry, installed=True)
+        entry.unlink()
+        rom.write_bytes(b"other edition")
+        with self.assertRaisesRegex(ValueError, "edition or release"):
+            capture(harness, update, rom, flash, entry, installed=True)
+        self.assertFalse(entry.exists())
+        with flash.open("r+b") as target:
+            target.truncate(128 << 20)
+        with self.assertRaisesRegex(ValueError, "132 MiB"):
+            capture(harness, update, rom, flash, entry, installed=True)
+
+    def test_boot_warning_and_transfer_status_survive_failure(self) -> None:
+        harness = self.root / "test"
+        harness.write_text(
+            """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+a = sys.argv
+print("Incomplete bootrom dump detected: Booting will fail.")
+print("device serial: private")
+if '--snapshot-out' in a:
+    Path(a[a.index('--snapshot-out')+1]).touch()
+else:
+    assert '--snapshot-in' in a and '--send-os' in a
+Path(a[a.index('--summary')+1]).write_text(json.dumps(dict(
+    model='cx2', product=0x1D0, stop_reason='guest-time-limit', pc=0x10001234,
+    os_transfer_progress=100, unsupported_accesses=0, machine_resets=1,
+)))
+"""
+        )
+        harness.chmod(0o700)
+        raw = self.root / "unused"
+        target = self.root / "partial"
+        with self.assertRaisesRegex(ValueError, "USB progress 100") as caught:
+            capture(harness, Update(self.path), raw, raw, target)
+        self.assertIn("incomplete Boot ROM", str(caught.exception))
+        self.assertNotIn("private", str(caught.exception))
+        self.assertFalse(target.exists())
 
     def test_wrong_class_or_truncation(self) -> None:
         for data in [b"# TI-Nspire.tcc2\n6.40.74", b"", b"# TI-Nspire.tco2\n6.20.333"]:

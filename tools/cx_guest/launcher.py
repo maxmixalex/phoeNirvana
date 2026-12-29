@@ -310,9 +310,8 @@ def build(
             CM / "src/quiesce.c",
             compiler,
             "cx-",
-            # The CX storage service includes both Toshiba and Samsung A1
-            # descriptors. The CM table lacks Toshiba A1.
-            "-DPN_DRIVER_TOSHIBA_A1=1",
+            # Only the CX service carries both 98/A1 and C8/A1 descriptors.
+            "-DPN_DRIVER_CX_A1=1",
             "-include",
             str(SRC / "cx64_boot/pn_cx64_decode.h"),
         )

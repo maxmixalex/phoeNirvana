@@ -82,7 +82,6 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
     def read(at: int) -> int:
         return int.from_bytes(cpu.mem_read(at, 4), "little")
 
-    store(0x900A0000, 0x10000101)
     store(PMU + 0x18, 0x123410, 0, 0x405010)
     store(ADC + 8, 0x02345678)
     pending = 0
@@ -124,10 +123,20 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
         assert cpu.reg_read(arm.UC_ARM_REG_PC) == RETURN
         assert cpu.reg_read(arm.UC_ARM_REG_CPSR) & 0xFF == 0x13
         assert cpu.reg_read(arm.UC_ARM_REG_SP) == STACK + 4080
-        assert (read(PMU + 24), read(PMU + 32), read(ADC + 8)) == (0x123410, 0x405010, enable)
+        assert (read(PMU + 24), read(PMU + 32), read(ADC + 8)) == (
+            0x123410,
+            0x405010,
+            enable,
+        )
         return read(REQUEST + 8), read(REQUEST + 12)
 
-    assert issue(1)[0] == 0
+    # Board capability and ASIC high byte are independent observations.
+    # The first-generation conversion block has low 24 bits 0x101.
+    store(0x900A0000, 0x102)
+    assert issue(1)[0] == 0xFFFFFFFA and not channels
+    for asic in (0x101, 0x10000101):
+        store(0x900A0000, asic)
+        assert issue(1)[0] == 0
     for pin, ch in ((1, 0), (3, 2), (6, 5), (7, 6)):
         samples[:] = [3, 1025] + [900] * 8
         assert issue(1001, pin) == (0, 900)
@@ -145,21 +154,43 @@ def test_driver(code: bytes, reports: tuple[Path, ...] = ()) -> None:
         assert status == 0 and mv == 3000 + (scaled if delta >= 0 else -scaled)
         values.append(mv)
     assert values[0] > values[1]
-    # Low supply switches to ADC3. A failed update must not corrupt the
-    # previous scale. A subsequent high VSYS returns to the nominal reference.
-    samples[:] = [440] * 10 + [nominal + 2] * 10 + [440] * 10
-    status, mv = issue(1002, 3)
-    assert status == 0 and mv < 3400 and read(STATE + 8) == nominal + 2
-    assert channels == [2] * 10 + [3] * 10 + [2] * 10
-    samples[:] = [440] * 10 + [0] * 10
-    assert issue(1002, 3) == (0xFFFFFFFA, 0xFFFFFFFF) and read(STATE + 8) == nominal + 2
-    assert references == [nominal + 2] * 20
-    samples[:] = [440] * 10 + [nominal + 3] * 10 + [440] * 2
-    assert issue(1002, 3) == (0xFFFFFFFA, 0xFFFFFFFF) and read(STATE + 8) == nominal + 2
-    assert references == [nominal + 2] * 23
-    samples[:] = [930] * 10
-    status, mv = issue(1002, 3)
-    assert status == 0 and mv > 3400 and read(STATE + 8) == nominal
+    features, policy = struct.unpack_from("<HH", code, STATE - PROBE)
+    if policy == 1:
+        for pin in (3, 6, 7):
+            samples[:] = [440] * 10
+            assert issue(1002, pin) == (0, 2838) and read(STATE + 8) == ref == 1
+            assert channels == [pin - 1] * 10
+    elif policy == 2:
+        # 3.9.1/4.0.0 use a percentage, only on reference-equipped hardware.
+        uses_reference = bool(features & 0x80)
+        for observed in (80, 78):
+            samples[:] = [440] * 10 + ([observed] * 10 if uses_reference else [])
+            status, mv = issue(1002, 3)
+            assert status == 0 and 0 < mv < 3400
+            assert channels == [2] * 10 + ([3] * 10 if uses_reference else [])
+            assert read(STATE + 8) == (103 if uses_reference and observed > 78 else 100)
+            if uses_reference:
+                old = read(STATE + 8)
+                samples[:] = [440] * 10 + [80] * 4
+                assert issue(1002, 3) == (0xFFFFFFFA, 0xFFFFFFFF)
+                assert read(STATE + 8) == old
+    else:
+        assert policy == 0
+        # Low supply switches to ADC3. A failed update must not corrupt the
+        # previous scale. A subsequent high VSYS returns to the nominal reference.
+        samples[:] = [440] * 10 + [nominal + 2] * 10 + [440] * 10
+        status, mv = issue(1002, 3)
+        assert status == 0 and mv < 3400 and read(STATE + 8) == nominal + 2
+        assert channels == [2] * 10 + [3] * 10 + [2] * 10
+        samples[:] = [440] * 10 + [0] * 10
+        assert issue(1002, 3) == (0xFFFFFFFA, 0xFFFFFFFF) and read(STATE + 8) == nominal + 2
+        assert references == [nominal + 2] * 20
+        samples[:] = [440] * 10 + [nominal + 3] * 10 + [440] * 2
+        assert issue(1002, 3) == (0xFFFFFFFA, 0xFFFFFFFF) and read(STATE + 8) == nominal + 2
+        assert references == [nominal + 2] * 23
+        samples[:] = [930] * 10
+        status, mv = issue(1002, 3)
+        assert status == 0 and mv > 3400 and read(STATE + 8) == nominal
     # The stock ADC acknowledges the conversion bit, leaving bit 1 set on
     # each channel. A fresh conversion must still work and retain those flags.
     pending = 0x02222222

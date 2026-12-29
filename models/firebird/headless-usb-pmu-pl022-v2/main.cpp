@@ -892,6 +892,7 @@ static void help() {
          "  --max-instructions N default 1000000\n"
          "  --trace FILE         JSONL instructions and physical MMIO\n"
          "  --trace-limit N      instruction trace limit, default 100000\n"
+         "  --stock-jit            speed up stock Boot1 / OS captures, disables instruction history\n"
          "  --no-instruction-tail  omit the 256-instruction register ring (observation only)\n"
          "  --trace-start N      first instruction index to log, default 0\n"
          "  --io-trace-limit N   MMIO records to keep, default 200000; bad-access always logged\n"
@@ -911,6 +912,7 @@ static void help() {
 int main(int argc, char **argv) {
     const char *model = nullptr, *payload = nullptr, *boot1 = nullptr, *flash = nullptr, *trace_path = nullptr, *summary_path = nullptr;
     const char *create_flash = nullptr, *preload[4] = {}, *osloader = nullptr;
+    bool stock_jit = false;
     const char *snapshot_in = nullptr, *snapshot_out = nullptr, *save_flash = nullptr;
     const char *frame_path = nullptr, *lcd_path = nullptr;
     const char *identity_profile = nullptr;
@@ -979,6 +981,7 @@ int main(int argc, char **argv) {
             if (row >= KEYPAD_ROWS || col >= KEYPAD_COLS || pressed > 1) { fprintf(stderr, "Invalid timed keypad event\n"); return 2; }
             timed_key_events.push_back({at, int(row), int(col), bool(pressed), false});
         }
+        else if (arg == "--stock-jit") stock_jit = true;
         else if (arg == "--no-instruction-tail") record_instruction_tail = false;
         else if (arg == "--rtc-epoch") { scheduler_rtc = true; rtc_epoch = number(next()); }
         else if (arg == "--max-wall-seconds") wall_seconds = count_number(next());
@@ -1107,6 +1110,22 @@ int main(int argc, char **argv) {
         return 0;
     }
     do_translate = false;
+    if (stock_jit) {
+        if (!(snapshot_in || (boot1 && flash)) || payload || !loads.empty() || !stores.empty() ||
+            !registers.empty() || observe_only) {
+            fprintf(stderr, "--stock-jit requires a stock boot or snapshot without injected state\n");
+            return 2;
+        }
+#ifdef NO_TRANSLATION
+        fprintf(stderr, "This build has no JIT\n");
+        return 2;
+#else
+        // emu_start initializes translation when restoring a snapshot.
+        record_instruction_tail = false;
+        do_translate = snapshot_in || translate_init();
+        if (!do_translate) { fprintf(stderr, "JIT unavailable\n"); return 2; }
+#endif
+    }
     print_on_warn = true;
     debug_on_warn = false;
     std::string temporary_flash;
@@ -1171,6 +1190,7 @@ int main(int argc, char **argv) {
     memset(mem_areas[0].ptr, 0xff, mem_areas[0].size);
     for (uint32_t i = 0; i < mem_areas[0].size; i += 4) RAM_FLAGS(mem_areas[0].ptr + i) = RF_READ_ONLY;
     if (boot1 && !load_file(0, boot1)) return 2;
+    if (boot1) emu_check_rom_dump();
     path_boot1 = boot1 ? boot1 : "";
     path_flash = flash;
     }

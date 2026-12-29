@@ -29,6 +29,22 @@ _OS_WORDS = {
     0x102DC6B0: ("cm-cas", "3.1.0.392"),
     0x102F0A10: ("cx", "3.1.0.392"),
     0x102F11A0: ("cx-cas", "3.1.0.392"),
+    0x10375620: ("cx", "3.6.0.550"),
+    0x10376090: ("cx-cas", "3.6.0.550"),
+    0x1037C760: ("cx", "3.9.0.463"),
+    0x1037CCC0: ("cx-cas", "3.9.0.461"),
+    0x1037D160: ("cx", "3.9.1.38"),
+    0x1037D6C0: ("cx-cas", "3.9.1.38"),
+    0x10386E70: ("cx", "4.0.0.235"),
+    0x103873B0: ("cx-cas", "4.0.0.235"),
+    0x1038C290: ("cx", "4.0.3.29"),
+    0x1038C7D0: ("cx-cas", "4.0.3.29"),
+    0x1039C7A0: ("cx", "4.2.0.532"),
+    0x1039CD20: ("cx-cas", "4.2.0.532"),
+    0x103A3100: ("cx", "4.3.0.702"),
+    0x103A3690: ("cx-cas", "4.3.0.702"),
+    0x103A9F50: ("cx", "4.4.0.532"),
+    0x103AA4E0: ("cx-cas", "4.4.0.532"),
     0x103B1860: ("cx", "4.5.0.1180"),
     0x103B1E60: ("cx-cas", "4.5.0.1180"),
     0x103B27D0: ("cx", "4.5.1.12"),
@@ -99,7 +115,9 @@ def inspect_board(source: Path | bytes) -> Board:
     logsize = (sdram & 7) + ((sdram >> 3) & 7)
     if logsize > 4:
         raise ValueError("invalid SDRAM geometry")
-    generation = {0x005: "A", 0x085: "J", 0x185: "W"}.get(features & 0x185, "unknown")
+    # These identify families, not a printed revision. An unknown feature
+    # word must not silently turn into an A/J/W board in an offline report.
+    generation = {0x005: "A", 0x085: "J", 0x185: "W"}.get(features, "unknown")
     return Board(
         _PRODUCTS[product],
         product,

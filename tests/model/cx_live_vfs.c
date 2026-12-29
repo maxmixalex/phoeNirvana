@@ -29,8 +29,14 @@ void __attribute__((section(".entry"))) start(void) {
     static const char name[] = "A:\\documents\\pn-live-test.tns";
     typedef int32_t (*open_file)(uint16_t, const char*, uint16_t, uint16_t);
     typedef int32_t (*close_file)(int32_t);
+#ifdef PN_UNIFIED
+    extern uint32_t pnl_live_rel_entry(unsigned);
+    open_file open = (open_file)pnl_live_rel_entry(4);
+    close_file close = (close_file)pnl_live_rel_entry(8);
+#else
     open_file open = (open_file)PN_STOCK31_OPEN;
     close_file close = (close_file)PN_STOCK31_CLOSE;
+#endif
     /* A regular file in the model must prevent detach, even with the
      * stock debug stream active. Its owner must still be able to close. */
     result.status = -1;

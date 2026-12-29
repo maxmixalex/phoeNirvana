@@ -44,6 +44,7 @@ def capture(live: Path, out: Path) -> bytes:
     cpu.reg_write(arm.UC_ARM_REG_SP, 0x120F0000)
     cpu.reg_write(arm.UC_ARM_REG_LR, 0x120FF000)
     cpu.reg_write(arm.UC_ARM_REG_R0, 0x120E0000)
+    cpu.reg_write(arm.UC_ARM_REG_R1, 0x120E1000)
     cpu.emu_start(0x12000000, 0x120FF000, count=8000)
     if cpu.reg_read(arm.UC_ARM_REG_PC) != 0x120FF000 or cpu.reg_read(arm.UC_ARM_REG_R0):
         raise ValueError("stock calibration unavailable")

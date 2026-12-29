@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "pn_cx_storage.h"
+#ifdef PN_UNIFIED
+#include "pn_cx_host.h"
+#endif
 #include "gateway.h"
 #include "pnsc_transaction.h"
 #include "../stock_container/pn_sparse.h"
@@ -51,10 +54,11 @@ static int inspect(const char* launcher, const char* name, uint8_t* scratch,
 static int media_ready(void) {
     uint32_t interface = PNR31_NTM_INTERFACE, sample = PNR31_NAND_SAMPLE;
 #ifdef PN_UNIFIED
-    if (*(const volatile uint32_t*)0x10000020u == 0x103b1e60u) {
-        interface = 0x113ef5a4u;
-        sample = 0x10461c70u;
-    }
+    const struct pn_cx_host_info* host = pn_cx_lookup(*(const volatile uint32_t*)0x10000020u);
+    if (!host)
+        return 0;
+    interface = host->ntm;
+    sample = host->sample;
 #endif
     const uint32_t* bus = (const uint32_t*)interface;
     if (bus[0] != PNR31_CONTROLLER || bus[1] != PNR31_APERTURE || (bus[2] & 65535u) != 1 ||

@@ -18,8 +18,9 @@ struct adc_state {
 __attribute__((section(".cx.state"))) struct adc_state cx_adc;
 
 ENTRY("probe") int cx_adc_probe(void) {
-    return (cx_adc.source.features & 0x85) == 0x85 && cx_adc.source.calibration.nominal &&
-           cx_adc.source.calibration.reference && (WORD(0x900a0000) & 0xffffff) == 0x101;
+    return cx_adc_features(cx_adc.source.features) && cx_adc.source.policy <= CX_ADC_PERCENT &&
+           cx_adc.source.calibration.nominal && cx_adc.source.calibration.reference &&
+           (WORD(0x900a0000) & 0xffffff) == 0x101;
 }
 
 /* The task's ADC service already serializes a request. Mask IRQ and FIQ
@@ -92,6 +93,24 @@ static int sample(unsigned ch, int32_t* raw) {
  * Commit a new scale only if both are available and the result is valid. */
 static int voltage(unsigned ch, int32_t raw, int32_t* value) {
     struct cx_calibration* c = &cx_adc.source.calibration;
+    if (cx_adc.source.policy == CX_ADC_DIRECT && ch != 0) {
+        /* The original BattMon doubles raw VSYS and both port channels
+         * directly. Only the pack uses the factory transfer function. */
+        *value = (raw * 6450 + 500) / 1000;
+        return CX_OK;
+    }
+    if (cx_adc.source.policy == CX_ADC_PERCENT && ch == 2) {
+        /* 3.9.1 and 4.0.0 normalize to a percentage each measurement
+         * cycle. Only boards with the reference input measure ADC3. */
+        int32_t reference = 0;
+        if ((cx_adc.source.features & 0x80u) && sample(3, &reference))
+            return CX_MISSING;
+        uint32_t candidate = reference > 78 ? (uint32_t)reference * 100 / 77 : 100;
+        if (cx_adc_scaled(c, 2, raw, candidate, value))
+            return CX_MISSING;
+        c->reference = candidate;
+        return CX_OK;
+    }
     if (ch != 2)
         return cx_adc_voltage(c, ch, raw, value);
     /* Interrupts are enabled between conversions. The last good reference

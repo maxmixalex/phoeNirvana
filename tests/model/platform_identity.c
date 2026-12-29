@@ -40,6 +40,13 @@ int main(void) {
     assert(pn_nand_matches_layout(0xeca10015u, 1));
     assert(pn_nand_matches_layout(0xeca10115u, 1));
     assert(pn_nand_matches_layout(0x98a18015u, 1));
+    assert(pn_nand_matches_layout(0xc8a18015u, 1));
+    assert(pn_nand_matches_layout(0xc8a10015u, 1));
+    assert(!pn_nand_matches_layout(0xc8a18015u, 0));
+    assert(!pn_nand_matches_layout(0xc8a18415u, 1)); /* MLC */
+    assert(!pn_nand_matches_layout(0xc8a18011u, 1)); /* smaller spare */
+    assert(!pn_nand_matches_layout(0xc8a18025u, 1)); /* larger erase block */
+    assert(!pn_nand_matches_layout(0xc8f18015u, 1)); /* different device */
     assert(!pn_nand_matches_layout(0x98a18415u, 1)); /* MLC */
     assert(!pn_nand_matches_layout(0x98aa8015u, 1)); /* 256 MiB */
     assert(!pn_nand_matches_layout(0x98a18025u, 1)); /* 256 KiB block */

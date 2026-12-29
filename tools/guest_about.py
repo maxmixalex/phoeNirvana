@@ -41,11 +41,16 @@ UI = {
 }
 
 
-def _profiles() -> str:
-    """Reuse the launcher's stock catalog. USB names have no trademark or -C."""
+def _profiles(cx: bool) -> str:
+    """Link only the host family served by this power and display module."""
     versions = []
     models = {}
+    # Host family and guest edition are independent. A CX running a CAS
+    # guest still needs both CX and CX CAS stock names, never CM versions.
+    family = "PN_BOARD_CX" if cx else "PN_BOARD_CM"
     for sig, board, model, release in host_profiles():
+        if board.removesuffix("_CAS") != family:
+            continue
         versions.append(f'case {sig}u: return u"{release}";')
         models[board] = model
     labels = [f'case {board}: return u"TI-Nspire™ {model}";' for board, model in models.items()]
@@ -66,6 +71,33 @@ def _profiles() -> str:
     )
 
 
+def identity_validator(image: bytes | bytearray, cx: bool) -> int:
+    """Locate the linked PNPI routine in either the input or rebuilt power slot."""
+    lo, hi = (0x1536000, 0x1537FBC) if cx else (0x16FC000, 0x16FE000)
+    # The stock catalog can change the distance to the literal pool. Match
+    # the ARM prologue and follow the actual loads of the two PNPI words.
+    head = struct.pack("<II", 0xE92D4070, 0xE2504000)
+    tag = struct.pack("<II", 0x49504E50, 0x00400001)
+    entry = image.find(head, lo, hi)
+    pool = image.find(tag, lo, hi)
+    if (
+        entry < lo
+        or (entry | pool) & 3
+        or pool < entry + 48
+        or image.count(head, lo, hi) != 1
+        or image.count(tag, lo, hi) != 1
+    ):
+        raise ValueError("unexpected platform identity validator")
+    literals = [
+        pc + 8 + (word & 0xFFF)
+        for pc in range(entry + 8, entry + 48, 4)
+        if (word := struct.unpack_from("<I", image, pc)[0]) & 0xFFFF0000 == 0xE59F0000
+    ]
+    if literals[:2] != [pool, pool + 4]:
+        raise ValueError("platform identity literals do not match the validator")
+    return BASE + entry
+
+
 def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ...] = ()) -> None:
     """Keep the existing native menu dispatcher, locale page, disk and Ndless imports."""
     at = PNUI[cx] - BASE
@@ -73,23 +105,11 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
         raise ValueError("unexpected Settings page")
     if not cx and struct.unpack_from("<I", image, 0x116FC9D4 - BASE)[0] + 16 != IDENTITY[cx]:
         raise ValueError("unexpected CM power capture destination")
-    # Reapplying the shared edits to a release must resolve the same entry
-    # selected by the power ELF. Restrict the lookup to its own fixed slot.
-    lo, hi = (0x1536000, 0x1537FBC) if cx else (0x16FC000, 0x16FE000)
-    tag = struct.pack("<II", 0x49504E50, 0x00400001)
-    validator = image.find(tag, lo, hi) - 0x114
-    if (
-        validator < lo
-        or validator & 3
-        or image.count(tag, lo, hi) != 1
-        or struct.unpack_from("<II", image, validator) != (0xE92D4070, 0xE2504000)
-    ):
-        raise ValueError("unexpected platform identity validator")
     start, end = REGIONS[cx]
     extra_start, extra_end = STORAGE[cx]
     source = ROOT / "src/lifecycle"
     imports = {name: pair[cx] for name, pair in UI.items()}
-    imports["pn_platform_identity_valid"] = BASE + validator
+    imports["pn_platform_identity_valid"] = identity_validator(image, cx)
     imports["pnui_storage_ops"] = PNUI[cx] + 4096 - 12
     flags = [f"-Wl,--defsym={name}={address:#x}" for name, address in imports.items()]
     flags.append(
@@ -97,7 +117,7 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
         if cx
         else "-Wl,--defsym=pncm31_service_identity_c=0x1171300c"
     )
-    (out / "pnui_profiles.inc").write_text(_profiles(), encoding="utf-8")
+    (out / "pnui_profiles.inc").write_text(_profiles(cx), encoding="utf-8")
     elf = out / ("about-noncas.elf" if cx else "about-cas.elf")
     binary = elf.with_suffix(".bin")
     script = elf.with_suffix(".ld")

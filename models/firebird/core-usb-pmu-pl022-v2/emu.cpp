@@ -197,6 +197,14 @@ bool snapshot_write(emu_snapshot *snapshot, const void *src, int size)
     return gzwrite((gzFile)snapshot->stream_handle, src, size) == size;
 }
 
+void emu_check_rom_dump()
+{
+    const uint8_t *rom = mem_areas[0].ptr;
+    // Warn if the CX II bootrom is missing the key area
+    if (emulate_cx2 && std::all_of(rom + 0x27800, rom + 0x28000, [](uint8_t b) { return b == 0; }))
+        gui_debug_printf("Incomplete bootrom dump detected: Booting will fail.\nThere is currently no public way to perform a complete readout.\n");
+}
+
 bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapshot_file)
 {
     gui_busy_raii gui_busy;
@@ -328,9 +336,7 @@ bool emu_start(unsigned int port_gdb, unsigned int port_rdbg, const char *snapsh
     (void)fread(rom, 1, 0x80000, f);
     fclose(f);
 
-    // Warn if the CX II bootrom is missing the key area
-    if (emulate_cx2 && std::all_of(rom + 0x27800, rom + 0x28000, [](uint8_t b) { return b == 0; }))
-        gui_debug_printf("Incomplete bootrom dump detected: Booting will fail.\nThere is currently no public way to perform a complete readout.\n");
+    emu_check_rom_dump();
 
 #ifndef NO_TRANSLATION
     if(!translate_init())

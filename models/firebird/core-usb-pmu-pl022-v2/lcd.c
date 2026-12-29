@@ -168,11 +168,7 @@ static void lcd_draw_cursor(uint16_t *buffer)
     cursor_palette_cache[1] = rgb888_to_rgb565(lcd.cursor_palette[1]);
 
     const bool portrait = (features & FEATURE_HWW) == FEATURE_HWW;
-    if(!portrait && (lcd.cursor_config & 0b110000))
-    {
-        gui_debug_printf("Cursor index != 0 not implemented");
-        return;
-    }
+    const bool landscape = emulate_cx && !emulate_cx2 && !portrait;
 
     const uint8_t srcx = lcd.cursor_clip & 0x3F,
                   srcy = (lcd.cursor_clip >> 8) & 0x3F;
@@ -183,15 +179,16 @@ static void lcd_draw_cursor(uint16_t *buffer)
     const uint8_t cs = 32 << (lcd.cursor_config & 0b1); // 32 or 64
 
     // In 32x32 mode the PL111 can select one of four cursor RAM banks.
-    const size_t bank = portrait && cs == 32 ? ((lcd.cursor_control >> 4) & 3) * 1024 : 0;
+    const size_t bank = cs == 32 ? ((lcd.cursor_control >> 4) & 3) * 1024 : 0;
 
     for(int cy = srcy; cy < cs; cy++)
         for(int cx = srcx; cx < cs; cx++)
         {
-            // HW-W uses the same transpose as lcd_cx_w_draw_frame().
-            uint16_t x = cy - srcy + dsty;
-            uint16_t row = cx - srcx + dstx;
-            uint16_t y = portrait ? row : 239 - row;
+            // First-generation CLCD coordinates are in physical scan order.
+            // CM and pre-W CX use rows. HW-W transposes, CX II also flips Y.
+            uint16_t u = cx - srcx + dstx, v = cy - srcy + dsty;
+            uint16_t x = landscape ? u : v;
+            uint16_t y = landscape ? v : (portrait ? u : 239 - u);
             if(x < 320 && y < 240)
                 lcd_draw_cursorpx(buffer, bank + cy*cs+cx, y*320+x);
         }
