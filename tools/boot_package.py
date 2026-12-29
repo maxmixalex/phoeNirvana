@@ -12,6 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import install_manifest
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
+from guest_ndless import bind_ndless, profile_label
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
 from vbf_regions import install_regions
@@ -22,13 +23,16 @@ ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
 HOST_TAG = b"PNHOST02"
 GUEST_TAG = b"PNGUES05"
+LARGE_GUEST_TAG = b"PNGUES06"
 # Physical offsets of the common prefix and compressed suffix, and the
 # compressed suffix length. Profiles and PNCZ headers retain their positions.
 SPANS = struct.Struct("<III")
 HOST_SLOTS = 12
-RUNTIME_SLOTS = 32
+SMALL_SLOTS = 32
+RUNTIME_SLOTS = 3 * SMALL_SLOTS
 INDEX_BYTES = 16 + HOST_SLOTS * ENTRY.size
-GUEST_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
+GUEST_BYTES = 16 + SMALL_SLOTS * ENTRY.size
+LARGE_GUEST_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
 
 
 class Binding(NamedTuple):
@@ -89,6 +93,9 @@ def bundle(
             raise ValueError("expected a host directory")
     elif tag != GUEST_TAG or len(profiles) != len(rows):
         raise ValueError("expected one profile for each guest slot")
+    elif len(rows) > SMALL_SLOTS:
+        # Retain byte-identical PNGUES05 for every catalog that fits W60.
+        tag, size = LARGE_GUEST_TAG, LARGE_GUEST_BYTES
     data = bytearray()
     index = bytearray(tag)
     seen = set()
@@ -140,13 +147,19 @@ def bundle(
     return bytes(index + struct.pack("<I", crc32(index)) + data)
 
 
-def catalog_mode(data: bytes) -> int:
-    if len(data) < GUEST_BYTES or data[:8] != GUEST_TAG:
+def guest_directory(data: bytes) -> tuple[int, int]:
+    """Return the checked directory length and build mode, excluding any payload."""
+    size = {GUEST_TAG: GUEST_BYTES, LARGE_GUEST_TAG: LARGE_GUEST_BYTES}.get(data[:8])
+    if size is None or len(data) < size:
         raise ValueError("guest catalog format mismatch")
-    mode, checksum = struct.unpack_from("<II", data, GUEST_BYTES - 8)
-    if mode not in (0, 1) or crc32(data[: GUEST_BYTES - 4]) != checksum:
+    mode, checksum = struct.unpack_from("<II", data, size - 8)
+    if mode not in (0, 1) or crc32(data[: size - 4]) != checksum:
         raise ValueError("invalid guest directory")
-    return int(mode)
+    return size, mode
+
+
+def catalog_mode(data: bytes) -> int:
+    return guest_directory(data)[1]
 
 
 def resolve_runtime(
@@ -154,20 +167,16 @@ def resolve_runtime(
 ) -> tuple[bytes, bytes, int]:
     """Select the same resident and guest as the handheld, in any directory order."""
 
-    def slots(data: bytes, tag: bytes) -> list[tuple[int, int, int, int]]:
-        size = INDEX_BYTES if tag == HOST_TAG else GUEST_BYTES
-        if len(data) < size or data[:8] != tag:
-            raise ValueError("invalid runtime directory")
-        return list(ENTRY.iter_unpack(data[8 : size - 8]))
-
-    catalog_mode(guest)
-    residents = slots(host, HOST_TAG)
+    directory_bytes, _ = guest_directory(guest)
+    if len(host) < INDEX_BYTES or host[:8] != HOST_TAG:
+        raise ValueError("invalid runtime directory")
+    residents = list(ENTRY.iter_unpack(host[8 : INDEX_BYTES - 8]))
     pairs = []
-    for product, pos, length, split_at in slots(guest, GUEST_TAG):
+    for product, pos, length, split_at in ENTRY.iter_unpack(guest[8 : directory_bytes - 8]):
         if not (
             product == key
             and key
-            and GUEST_BYTES + 4 + PROFILE.size <= pos < 16 << 20
+            and directory_bytes + 4 + PROFILE.size <= pos < 16 << 20
             and 128 < length < 8 << 20
             and pos + 128 + SPANS.size <= len(guest)
             and 0 < split_at < length - 128
@@ -201,7 +210,7 @@ def resolve_runtime(
             if (
                 own < lead
                 or local + own > len(guest)
-                or min(a, b) < GUEST_BYTES
+                or min(a, b) < directory_bytes
                 or a + split_at > len(guest)
                 or b + packed > len(guest)
             ):
@@ -295,7 +304,7 @@ def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False
             or struct.unpack_from("<I", header, 108)[0] != family
         ):
             raise ValueError("runtime header does not match host family")
-        label = (version + (" Non-CAS" if key >> 24 == 0x1D else " CAS")).encode("ascii")
+        label = profile_label(version, key >> 24 == 0x1E)
         profiles.append(PROFILE.pack(family, identity, label))
         guests.append((key, header + prefix + suffix, len(prefix)))
     host_bytes = bundle(HOST_TAG, [(k, v, 0) for k, v in sorted(residents.items())])
@@ -394,12 +403,13 @@ def prepare(
         symbols = load_symbols(inputs / "relocations", name, key, identity)
         link_return(target, out, name, symbols, bool(cx))
         bind_edition(target, bool(cx), key)
+        version = "6.4.0.74"
+        bind_ndless(target, bool(cx), version, key >> 24 == 0x1E)
         header, tail = runtime(main, bytes(target), bool(cx), shared=common)
         prefix, host, suffix = split(tail)
         section = install_manifest(
             (source / "resources.zip").read_bytes(), bool(cx), python_libraries=True
         )
-        version = "6.4.0.74"
         path = files / "os" / (name + ".pnos.tns")
         path.write_bytes(pnos(key, main, undo, identity, section, 3 if cx else 1))
         bindings.append(Binding(1 if cx else 2, version, path, header, prefix, host, suffix))
@@ -452,6 +462,7 @@ def prepare(
             linked = bytearray(image)
             link_return(linked, out, stem, symbols, family == 1)
             bind_edition(linked, family == 1, key)
+            bind_ndless(linked, family == 1, version, key >> 24 == 0x1E)
             header, tail = runtime(body, bytes(linked), family == 1, inverse=extra, shared=common)
             prefix, host, suffix = split(tail)
             bindings.append(Binding(family, version, path, header, prefix, host, suffix))
@@ -499,7 +510,7 @@ if __name__ == "__main__":
         base = args.guests_for
         prior = base / "files/runtime/guest.pnrt.tns"
         with prior.open("rb") as stream:
-            if catalog_mode(stream.read(GUEST_BYTES)) != int(args.debug_allow_cas):
+            if catalog_mode(stream.read(LARGE_GUEST_BYTES)) != int(args.debug_allow_cas):
                 raise ValueError("standard and debug catalogs cannot be mixed")
         host = Path("files/runtime/host.pnrt.tns")
         if (args.output / host).read_bytes() != (base / host).read_bytes():

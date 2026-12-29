@@ -65,19 +65,20 @@ def _field(data: bytes, pos: int, limit: int) -> tuple[int, int, int]:
     return tag & 0xFFF0, pos, pos + size
 
 
-def _check_model(block: bytes, *, cas: bool) -> None:
+def _check_model(block: bytes, *, cas: bool, exact: bool) -> None:
     """Check the two model inputs Firebird looks up on page zero."""
     tag, pos, end = _field(block, 0, len(block))
     if tag != 0x5000:
         raise ValueError("expected a CX II manufacturing area")
     if end > PAGE:
         raise ValueError("CX II model fields exceed page zero")
+    expected = b"\x00\x1e" if exact else b"\x00\x1c" if cas else b"\x00\x1d"
     product = hardware = False
     while pos < end:
         tag, start, pos = _field(block, pos, end)
         if tag == 0x5100:
-            if product or block[start:pos] != (b"\x00\x1c" if cas else b"\x00\x1d"):
-                edition = "CAS" if cas else "non-CAS"
+            if product or block[start:pos] != expected:
+                edition = "Exact" if exact else "CAS" if cas else "non-CAS"
                 raise ValueError(f"expected one CX II {edition} product field")
             product = True
         elif tag == 0x5400:
@@ -88,7 +89,9 @@ def _check_model(block: bytes, *, cas: bool) -> None:
         raise ValueError("missing CX II product or hardware flags on the first page")
 
 
-def read_manuf(source: Path, *, whole: bool = False, cas: bool = False) -> bytes:
+def read_manuf(
+    source: Path, *, whole: bool = False, cas: bool = False, exact: bool = False
+) -> bytes:
     """Read only block zero of a local dump. Ignore spare bytes and all other blocks."""
     with source.open("rb") as src:
         size = os.fstat(src.fileno()).st_size
@@ -105,7 +108,9 @@ def read_manuf(source: Path, *, whole: bool = False, cas: bool = False) -> bytes
             raise ValueError("expected a 128/132 KiB CX II block or 128/132 MiB NAND image")
     if len(block) != BLOCK:
         raise ValueError("short CX II manufacturing block")
-    _check_model(block, cas=cas)
+    if cas and exact:
+        raise ValueError("CAS and Exact are different products")
+    _check_model(block, cas=cas, exact=exact)
     return block
 
 
@@ -129,11 +134,14 @@ def create(
         flash = base / "install.img"
         source = manuf or nand
         cas = package.model == "cx2-cas"
+        exact = package.model == "cx2-t"
+        if exact and not source:
+            raise ValueError("CX II-T Exact requires a matching local manufacturing area")
         if cas and not source:
             raise ValueError("CX II CAS requires a matching local manufacturing area")
         manuf = base / "manuf.img"
         manuf.write_bytes(
-            read_manuf(source, whole=nand is not None, cas=cas)
+            read_manuf(source, whole=nand is not None, cas=cas, exact=exact)
             if source
             else model_block(captivate=captivate)
         )

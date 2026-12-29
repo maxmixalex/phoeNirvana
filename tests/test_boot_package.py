@@ -23,6 +23,7 @@ from boot_package import (
     RUNTIME_SLOTS,
     Binding,
     bundle,
+    guest_directory,
     pnos,
     publish,
     resolve_runtime,
@@ -99,6 +100,56 @@ class Package(unittest.TestCase):
                 self.assertIn("Cannot load target OS", result.stderr)
                 self.assertEqual(before, disk.read_bytes())
             self.assertEqual(bundle(GUEST_TAG, rows, profiles), payload)
+
+    def test_small_and_extended_catalogs_on_one_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            exe = compile_manager(work, real=True)
+            rt = work / "documents/runtime"
+            folder = work / "documents/os"
+            rt.mkdir(parents=True)
+            folder.mkdir()
+            (rt / "host.pnrt.tns").write_bytes(bundle(HOST_TAG, [(2, b"host", 0)]))
+            guests = rt / "guest.pnrt.tns"
+
+            def menu(keys: str) -> str:
+                return subprocess.run(
+                    [exe, work, "ok", keys],
+                    env={**system.environ, "PN_TRACE": "1"},
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                ).stderr
+
+            rows, profiles = [], []
+            body = b"guest" * 4
+            for i in range(RUNTIME_SLOTS):
+                version = f"6.4.0.{100 + i}"
+                key = CM + i
+                (folder / f"{i}.pnos.tns").write_bytes(
+                    pnos(key, body, b"", digest(body), b"manifest", 0)
+                )
+                rows.append((key, bytes(128) + b"leadend", 4))
+                profiles.append(PROFILE.pack(2, digest(body), (version + " CAS").encode()))
+                if i + 1 not in (32, 33, 72, RUNTIME_SLOTS):
+                    continue
+                data = bundle(GUEST_TAG, rows, profiles)
+                size = 528 if i < 32 else 1552
+                self.assertEqual(data[:8], b"PNGUES05" if i < 32 else b"PNGUES06")
+                self.assertEqual(guest_directory(data), (size, 0))
+                self.assertEqual(ENTRY.unpack_from(data, 8)[1], size + 4 + 4 + PROFILE.size)
+                guests.write_bytes(data)
+                self.assertEqual(menu("g20x").count("\nOS "), i + 1)
+                self.assertIn("Virtual Disk Size", menu(f"1test;[{version}]x"))
+            # Damage a slot on each page. No partially checked rows may escape.
+            for at in (12, 524, 1036):
+                damaged = bytearray(guests.read_bytes())
+                damaged[at] ^= 1
+                guests.write_bytes(damaged)
+                with self.assertRaises(ValueError):
+                    guest_directory(bytes(damaged))
+                self.assertNotIn("\nOS ", menu("g20x"))
+                guests.write_bytes(data)
 
     def test_storage_builders_agree(self) -> None:
         for writable, flags in [(False, 10), (True, 0x55E)]:

@@ -5,7 +5,7 @@ from pathlib import Path
 from struct import pack
 
 from boot_layers import expand
-from boot_package import ENTRY, HOST_SLOTS, OS, PROFILE, RUNTIME_SLOTS, unpack
+from boot_package import ENTRY, HOST_SLOTS, OS, PROFILE, guest_directory, unpack
 from elftools.elf.elffile import ELFFile
 from resident_fast import CM_LOOPS, CX_LOOPS
 from resident_pages import private_pages
@@ -64,8 +64,8 @@ def resident_code(files: Path, launcher: bytes) -> int:
     index = (files / "runtime/guest.pnrt.tns").read_bytes()
     kernels: dict[str, bytes] = {}
     families = set()
-    for i in range(RUNTIME_SLOTS):
-        key, pos, _, _ = ENTRY.unpack_from(index, 8 + i * ENTRY.size)
+    size, _ = guest_directory(index)
+    for key, pos, _, _ in ENTRY.iter_unpack(index[8 : size - 8]):
         if not key:
             continue
         family, identity, _ = PROFILE.unpack_from(index, pos - PROFILE.size)

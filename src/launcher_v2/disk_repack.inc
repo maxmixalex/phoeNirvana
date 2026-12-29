@@ -37,35 +37,24 @@ static int bd_plan_sparse(struct bd_job* j, struct sp_map* out) {
     out->crc = sp_sum(out);
     return 1;
 }
-static int bd_stream_disk(struct bd_job* j, const struct sp_map* out) {
-    sp_mark(j->temp, out != 0);
+#include "disk_compact.inc"
+/* Sparse to fixed needs every byte of the final volume. Stream the fully
+ * materialized target without rewriting the original sparse source. */
+static int bd_stream_disk(struct bd_job* j) {
+    sp_mark(j->temp, 0);
     if (!bd_raw_write(j->output, j->temp, SP_HEAD))
         return 0;
-    if (out && (!bd_raw_write(j->output, out, SP_TABLE) || !bd_raw_write(j->output, out, SP_TABLE)))
-        return 0;
-    unsigned done = out ? SP_DATA : SP_HEAD;
-    for (unsigned k = 0; k < j->sectors / 32; ++k) {
-        if (out && !out->slot[k])
-            continue;
-        /* REL sector zero lives in the prefix. The very last block has
-         * only 31 logical sectors and one sector of sparse padding. */
-        unsigned n = k + 1 == j->sectors / 32 ? SP_BLOCK - BD_SEC : SP_BLOCK;
-        if (!bd_read(j, BD_HDR + 1 + 32 * k, n / BD_SEC, j->temp))
-            return 0;
-        if (out && n < SP_BLOCK) {
-            memset(j->temp + n, 0, BD_SEC);
-            n = SP_BLOCK;
-        }
-        if (!bd_raw_write(j->output, j->temp, n))
+    unsigned done = SP_HEAD;
+    while (done < j->ui->total_bytes) {
+        unsigned left = j->ui->total_bytes - done;
+        unsigned n = left < SP_BLOCK ? left : SP_BLOCK;
+        if (!bd_read(j, done / BD_SEC, n / BD_SEC, j->temp) || !bd_raw_write(j->output, j->temp, n))
             return 0;
         done += n;
         j->ui->draw(j->ui, 1, done);
     }
-    return done == j->ui->total_bytes;
+    return 1;
 }
-/* The host has no hole punch or safe truncate. Stream a single replacement
- * file, requiring only the resulting physical footprint plus host reserve.
- * Until publication the old file is always live or recoverable by name. */
 static int pn_repack(struct pn_disk_progress* ui, const struct pn_record* r,
                      const struct pnnest_handoff* host, int sparse) {
     char tmp[128], old[128];
@@ -93,11 +82,11 @@ static int pn_repack(struct pn_disk_progress* ui, const struct pn_record* r,
     }
     if (!bd_clean_prefix(j, r) || (out && !bd_plan_sparse(j, out)))
         goto finish;
-    unsigned total = out ? sp_end(out) : disk_bytes(r->slot);
-    if (out && r->sparse && total >= r->physical) {
-        result = 2;
+    if (out) {
+        result = bd_in_place(j, r, host, out);
         goto finish;
     }
+    unsigned total = disk_bytes(r->slot);
     if (pnnest_disk_space31(host, total + SP_KEEP)) {
         result = -2;
         goto finish;
@@ -108,9 +97,9 @@ static int pn_repack(struct pn_disk_progress* ui, const struct pn_record* r,
     ui->buffer = j->temp;
     ui->size = sizeof(j->temp);
     ui->total_bytes = total;
-    ui->operation = sparse && r->sparse ? PN_RECLAIM : PN_CONVERT;
+    ui->operation = PN_CONVERT;
     ui->draw(ui, 0, 0);
-    int ok = bd_stream_disk(j, out);
+    int ok = bd_stream_disk(j);
     if (pn_fclose(j->output))
         ok = 0;
     if (pn_fclose(j->input))

@@ -5,6 +5,7 @@
 #include "disk_ui.h"
 #include "disk_font.private.h"
 #include "disk_setup.h"
+#include "boot_package.h"
 #include "pn_boot_logo.h"
 #include "pn_launcher_animation.h"
 
@@ -756,7 +757,8 @@ static void update_list(struct pnla_state* a, const char* const* items, struct l
 int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
                  const char* detail, const char* const* items, unsigned count,
                  struct pn_disk_progress* ui) {
-    if (!a || !a->render.active || !keys || !ui || count > 33)
+    if (!a || !a->render.active || !keys || !ui ||
+        count > (system_list(ui->mode) ? PN_RUNTIME_SLOTS : 33u))
         return -1;
     int systems = ui->mode == PN_MENU_SYSTEMS, busy = ui->mode == PN_MENU_BUSY;
     if (!count && !systems && !busy)

@@ -742,6 +742,10 @@ static bool load_file_cx2(uint8_t *nand_data, struct nand_metrics nand_metrics, 
     return ret;
 }
 
+uint32_t flash_default_sdram_config(bool large_sdram) {
+    return large_sdram ? 0xFC018012u : 0xFE018011u;
+}
+
 bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned int product, unsigned int features, bool large_sdram, uint8_t **nand_data_ptr, size_t *size, const char *osloader) {
     assert(nand_data_ptr);
     assert(size);
@@ -764,10 +768,10 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
             ret = load_file_cx2(nand_data, nand_metrics, 0, 1, preload_file[0]);
         else
             ret = false; // Manuf is required
-        if (ret && product == 0x1D0) {
+        if (ret && product >= 0x1C0 && product <= 0x1E0) {
             auto field = FieldParser(nand_data, 2048, true).subField(0x5100);
             if (!field.isValid() || field.sizeOfData() != 2 ||
-                field.data()[0] != 0 || field.data()[1] != 0x1D)
+                field.data()[0] != 0 || field.data()[1] != (product >> 4))
                 return false;
         }
         if(ret && preload_file[1]) // Bootloader
@@ -840,7 +844,7 @@ bool flash_create_new(bool flag_large_nand, const char **preload_file, unsigned 
                 manuf->ext.offset_filesys  = 0x400000;
             }
             manuf->ext.config_clocks = 0x561002; // 132 MHz
-            manuf->ext.config_sdram = large_sdram ? 0xFC018012 : 0xFE018011;
+            manuf->ext.config_sdram = flash_default_sdram_config(large_sdram);
             manuf->ext.lcd_spi_count = 0;
             manuf->ext.lcd_light_min = 0x11A;
             manuf->ext.lcd_light_max = 0x1CE;

@@ -49,6 +49,29 @@ int pnnest_rel31_scan(const char* directory, pnnest_rel31_visit visit, void* own
 int pn_fseek(FILE* f, long at, int origin) {
     return fseek(f, at, origin);
 }
+int pn_file_size(const char* p) {
+    char file[4096];
+    struct stat st;
+    path(file, p);
+    return stat(file, &st) ? -1 : (int)st.st_size;
+}
+int pn_shrink_file(const char* p, unsigned before, unsigned after) {
+    char file[4096];
+    path(file, p);
+    int size = pn_file_size(p);
+    const char* cut = getenv("PN_CUT");
+    if (getenv("PN_NO_TRUNCATE") || after > before || (size != (int)before && size != (int)after))
+        return -1;
+    int fd = open(file, O_RDWR);
+    if (fd < 0)
+        return -1;
+    int rc = ftruncate(fd, after);
+    if (close(fd))
+        return -1;
+    if (!rc && cut && !strcmp(cut, "trim") && strstr(p, "/trimming."))
+        _Exit(102);
+    return rc;
+}
 int pn_unlink(const char* p) {
     char file[4096];
     path(file, p);
@@ -66,9 +89,27 @@ uint32_t pn_fwrite(const void* p, uint32_t a, uint32_t b, FILE* f) {
     const char* cap = getenv("PN_FAIL_WRITE_AFTER");
     if (cap && bytes_written + a * b > strtoul(cap, NULL, 10))
         return 0;
+    const char* cut = getenv("PN_CUT");
+    if (cut && a * b >= 16 &&
+        ((!strcmp(cut, "torn-plan") && strstr(active, "/pack.pnvd.tns")) ||
+         (!strcmp(cut, "torn-redo") && strstr(active, "/pack.pnvd.tns") && bytes_written > 280000 &&
+          a * b > 2048) ||
+         (!strcmp(cut, "torn-block") && strstr(active, "/packing.pnvd.tns") && a * b > 4096) ||
+         (!strcmp(cut, "torn-map") && strstr(active, "/packing.pnvd.tns") && ftell(f) == 24576))) {
+        fwrite(p, 1, a * b / 2, f);
+        fflush(f);
+        _Exit(103);
+    }
     uint32_t n = host_write(p, a, b, f);
     bytes_written += n * a;
-    const char* cut = getenv("PN_CUT");
+    if (cut && !strcmp(cut, "redo") && strstr(active, "/pack.pnvd.tns") && bytes_written > 160000) {
+        fflush(f);
+        _Exit(99);
+    }
+    if (cut && !strcmp(cut, "pack-write") && strstr(active, "/packing.pnvd.tns")) {
+        fflush(f);
+        _Exit(100);
+    }
     if (cut && !strcmp(cut, "mid-update") && strstr(active, "/updating.pnvd.tns")) {
         fflush(f);
         _Exit(96);
@@ -81,6 +122,10 @@ int pn_rename(const char* src, const char* dst) {
         _Exit(95);
     int rc = host_rename(src, dst);
     if (!rc && cut) {
+        if (!strcmp(cut, "packing") && strstr(dst, "/packing.pnvd.tns"))
+            _Exit(98);
+        if (!strcmp(cut, "packed") && strstr(dst, "/trimming.pnvd.tns"))
+            _Exit(101);
         if (!strcmp(cut, "rollback") && strstr(dst, "/rollback.pnvd.tns"))
             _Exit(91);
         if (!strcmp(cut, "publish") && strstr(src, "/partial.pnvd.tns"))
@@ -140,7 +185,10 @@ int pn_catalog_probe(const struct pn_os_catalog* index, const char* p, struct pn
 static const char* buttons;
 static int menu(struct pn_disk_progress* ui, const char* title, const char* detail,
                 const char* const* items, unsigned count) {
-    if (!ui || !title || !detail || count > 33 || irq_mask != 7)
+    if (!ui || !title || !detail ||
+        count > ((ui->mode == PN_MENU_SYSTEMS || ui->mode == PN_MENU_PICK_SYSTEM) ? PN_RUNTIME_SLOTS
+                                                                                  : 33u) ||
+        irq_mask != 7)
         abort();
     if (getenv("PN_TRACE")) {
         fprintf(stderr, "%s | %s | %s | %u | %u\n", title, detail, buttons, ui->cursor,

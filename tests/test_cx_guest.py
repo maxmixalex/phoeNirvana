@@ -63,7 +63,11 @@ class Guest(unittest.TestCase):
     def test_original_cx2_updates(self) -> None:
         # Older releases and CAS can boot in the stock simulator independently
         # of the old handheld disk factory and the compressed PNOS bindings.
-        for suffix, product, model in (("tcc2", "1C", "cx2-cas"), ("tco2", "1D", "cx2")):
+        for suffix, product, model in (
+            ("tcc2", "1C", "cx2-cas"),
+            ("tco2", "1D", "cx2"),
+            ("tct2", "1E", "cx2-t"),
+        ):
             for version in ("6.20.333", "6.30.119", "6.40.74"):
                 header = self.files["TI-Nspire.hdr"].replace(
                     b"\x80\x2e\x00\x076.40.74",
@@ -71,6 +75,8 @@ class Guest(unittest.TestCase):
                 )
                 if product == "1C":
                     header = header.replace(b"1D", b"1C").replace(b"\xe1\x00", b"\xe1\x01")
+                if product == "1E":
+                    header = header.replace(b"1D", b"1E").replace(b"\xe1\x00", b"\xe1\x02")
                 files = dict(self.files)
                 files["manifest.txt"] = f"# TI-Nspire.{suffix}\n{version}\n".encode()
                 files["TI-Nspire.hdr"] = header
@@ -78,9 +84,33 @@ class Guest(unittest.TestCase):
                 update = Update(self.path)
                 self.assertEqual((update.version, update.model), (version, model))
                 self.assertIn("phoe-os." + suffix, update.resources())
-                if suffix == "tcc2" or version != "6.40.74":
+                if suffix != "tco2" or version != "6.40.74":
                     with self.assertRaises(ValueError):
                         Package(self.path)
+
+    def test_unpadded_cx2_version(self) -> None:
+        # 6.0.3.374 has no padding after its final field and supplies a
+        # short numeric version before the spelling used in the manifest.
+        header = self.files["TI-Nspire.hdr"][:-1].replace(
+            b"6.40.74", b"6.3.374\x80\x2e\x00\x086.03.374"
+        )
+        self.files["manifest.txt"] = b"# TI-Nspire.tco2\r\n6.03.374\r\n"
+        self.files["TI-Nspire.hdr"] = header
+        self.path.write_bytes(nested(self.files))
+        self.assertEqual(Update(self.path).version, "6.03.374")
+        for bad in (header[:-1], header.replace(b"6.3.374", b"6.4.374")):
+            self.files["TI-Nspire.hdr"] = bad
+            self.path.write_bytes(nested(self.files))
+            with self.assertRaises(ValueError):
+                Update(self.path)
+
+    def test_early_cx2_dotted_version(self) -> None:
+        self.files["manifest.txt"] = b"# TI-Nspire.tco2\r\n5.00.1683\r\n"
+        self.files["TI-Nspire.hdr"] = self.files["TI-Nspire.hdr"].replace(
+            b"\x076.40.74", b"\x085.0.1683\x80\x2e\x00\x0a5.0.0.1683"
+        )
+        self.path.write_bytes(nested(self.files))
+        self.assertEqual(Update(self.path).version, "5.00.1683")
 
     def test_transfer_is_not_an_os_entry(self) -> None:
         update = Update(self.path)

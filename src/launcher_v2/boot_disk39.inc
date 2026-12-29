@@ -45,7 +45,7 @@ static unsigned bd_crc(const uint8_t* p, unsigned n) {
     return pncp_crc32_extend(0, p, n);
 }
 static int bd_slot(const uint8_t* h, int cx) {
-    const uint8_t (*ids)[32] = pn_disk_id;
+    const uint8_t(*ids)[32] = pn_disk_id;
 #ifdef PN_UNIFIED
     if (cx)
         ids = pn_cx_disk_id;
@@ -132,6 +132,7 @@ static int bd_discard(const char* name, int cx, unsigned id, int complete) {
 }
 #include "boot_update.inc"
 static int bd_expand_recover(const char* path, int cx, struct pn_record* r);
+static int bd_resume_pack(const char* path, int cx, struct pn_record* r);
 static int pn_record_read(const char* path, int cx, struct pn_record* r) {
     int missing;
     char old[128], tmp[128];
@@ -155,6 +156,9 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
         return 0;
     if (!absent(tmp))
         return bd_expand_recover(path, cx, r);
+    if ((bd_sibling(path, tmp, "packing.pnvd.tns") && !absent(tmp)) ||
+        (bd_sibling(path, tmp, "trimming.pnvd.tns") && !absent(tmp)))
+        return bd_resume_pack(path, cx, r);
     if (!bd_sibling(path, old, "rollback.pnvd.tns") || !bd_inspect(old, cx, r, 1, &missing) ||
         !absent(path) || pn_rename(old, path))
         return 0;
@@ -505,7 +509,7 @@ static int bd_mark(struct bd_install* u, unsigned lba, int claim) {
         u->free--;
     } else {
         u->j->edit->released[lba >> 3] |= (uint8_t)(1u << (lba & 7));
-        *b &= (uint8_t)~(3u << shift);
+        *b &= (uint8_t) ~(3u << shift);
         u->used--;
         u->free++;
     }

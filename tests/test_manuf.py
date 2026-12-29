@@ -70,6 +70,13 @@ class Manuf(unittest.TestCase):
         wrong = model_header().replace(b"\x00\x1d", b"\x00\x1c")
         self.source.write_bytes(logical(wrong))
         self.assertEqual(read_manuf(self.source, cas=True), logical(wrong))
+        exact = wrong.replace(b"\x00\x1c", b"\x00\x1e", 1)
+        self.source.write_bytes(logical(exact))
+        self.assertEqual(read_manuf(self.source, exact=True), logical(exact))
+        with self.assertRaises(ValueError):
+            read_manuf(self.source)
+        with self.assertRaises(ValueError):
+            read_manuf(self.source, cas=True)
         output = self.source.with_name("output.img")
         package = Mock(spec=Package)
         with self.assertRaisesRegex(ValueError, "non-CAS"):

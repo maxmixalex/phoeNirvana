@@ -839,7 +839,7 @@ static bool load_file(uint32_t address, const std::string &path) {
 
 static void help() {
     puts("phoe-harness: Firebird interpreter with explicit USB/PMU gate validation profile\n"
-         "  --model cm|cm-cas|cx|cx-cas|cx2|cx2-cas\n"
+         "  --model cm|cm-cas|cx|cx-cas|cx2|cx2-cas|cx2-t\n"
          "  --cm-identity-profile baseline-cm-cas|observed-cm-cas-20261205 (cm-cas only)\n"
          "  --payload FILE       raw decrypted code/data\n"
          "  --load-address N     default 0x10000000\n"
@@ -1029,7 +1029,7 @@ int main(int argc, char **argv) {
     }
     if (!model || (!payload && loads.empty() && !boot1 && !create_flash && !snapshot_in)) { help(); return 2; }
     const bool cx = !strcmp(model, "cx") || !strcmp(model, "cx-cas");
-    const bool cx2 = !strcmp(model, "cx2") || !strcmp(model, "cx2-cas");
+    const bool cx2 = !strcmp(model, "cx2") || !strcmp(model, "cx2-cas") || !strcmp(model, "cx2-t");
     if (have_cx_asic && (!cx || (pn_cx_asic & 0xffffffu) != 0x101u)) {
         fprintf(stderr, "Expected a first-generation CX silicon word and --model cx\n");
         return 2;
@@ -1081,6 +1081,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(model, "cm")) { product = 0x120; ram_mib = 32; asic_user_flags = 2; }
     else if (!strcmp(model, "cm-cas")) { product = 0x110; ram_mib = 32; asic_user_flags = 3; }
     else if (!strcmp(model, "cx2")) { product = 0x1D0; ram_mib = 64; asic_user_flags = 0; }
+    else if (!strcmp(model, "cx2-t")) { product = 0x1E0; ram_mib = 64; asic_user_flags = 2; }
     else if (!strcmp(model, "cx2-cas")) { product = 0x1C0; ram_mib = 64; asic_user_flags = 1; }
     else { fprintf(stderr, "Unknown model %s\n", model); return 2; }
     features = cx ? FEATURE_HWW : (cx2 ? 0 : FEATURE_CX);
@@ -1157,6 +1158,15 @@ int main(int argc, char **argv) {
     sched.items[SCHED_THROTTLE].clock = CLOCK_27M;
     sched.items[SCHED_THROTTLE].proc = io_timer_event;
     memory_reset();
+    /* A direct first-generation RAM entry skips Boot1's SDRAM setup.
+     * Use the same geometry as flash_create_new. A reset value of zero
+     * otherwise reports just 4 MiB and puts the guard page inside OS code.
+     * BootROM and snapshot boots own the controller state themselves. */
+    if (!boot1 && !cx2 && have_entry && entry == 0x10000000u) {
+        const uint32_t geometry = flash_default_sdram_config(ram_mib == 64) & 0x00FFFFFFu;
+        memctl_cx_write_word(0x8FFF000Cu, geometry);
+        memctl_cx_write_word(0x8FFF0004u, 0); // go
+    }
     pn_phase_reset();
     memset(mem_areas[0].ptr, 0xff, mem_areas[0].size);
     for (uint32_t i = 0; i < mem_areas[0].size; i += 4) RAM_FLAGS(mem_areas[0].ptr + i) = RF_READ_ONLY;

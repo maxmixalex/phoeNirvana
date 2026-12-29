@@ -86,7 +86,31 @@ class Sparse(unittest.TestCase):
                 with disk.open("r+b") as stream:
                     stream.seek(24576 + 199 * 65536)
                     stream.write(b"deleted")
-                play(sparse, PN_STOCK_BYTES="6000000")
+                fixed_data = disk.read_bytes()
+                self.assertIn("Disk unchanged", play(sparse, PN_NO_TRUNCATE="1"))
+                self.assertIn("Not enough space", play(sparse, PN_STOCK_BYTES="100000"))
+                self.assertEqual(disk.read_bytes(), fixed_data)
+                play(sparse, 103, PN_CUT="torn-plan")
+                self.assertEqual(disk.read_bytes(), fixed_data)
+                for name, status in [
+                    ("torn-redo", 103),
+                    ("torn-block", 103),
+                    ("torn-map", 103),
+                    ("packing", 98),
+                    ("redo", 99),
+                    ("pack-write", 100),
+                    ("packed", 101),
+                    ("trim", 102),
+                ]:
+                    disk.write_bytes(fixed_data)
+                    play(sparse, status, PN_CUT=name, PN_STOCK_BYTES="155648")
+                    self.assertFalse(disk.exists() or tmp.exists() or old.exists())
+                    self.assertEqual((folder / "pack.pnvd.tns").stat().st_size, 144 * 1024)
+                    play("1", 1)
+                    self.assertEqual(disk.read_bytes(), original)
+                    self.assertFalse((folder / "pack.pnvd.tns").exists())
+                disk.write_bytes(fixed_data)
+                play(sparse, PN_STOCK_BYTES="155648")
                 self.assertEqual(disk.read_bytes(), original)
                 self.assertIn("No free blocks", play(reclaim))
                 bloated = bytearray(original + bytes([0xCC]) * 65536)
@@ -97,10 +121,32 @@ class Sparse(unittest.TestCase):
                     crc = zlib.crc32(bloated[bank : bank + 4092])
                     struct.pack_into("<I", bloated, bank + 4092, crc)
                 disk.write_bytes(bloated)
-                play(reclaim, PN_FAIL_WRITE_AFTER="200000")
+                play(reclaim, PN_FAIL_WRITE_AFTER="8100")
                 self.assertEqual(disk.read_bytes(), bloated)
-                play(reclaim, PN_STOCK_BYTES="6000000")
+                # Release a tail-only hole with less than one block free.
+                play(reclaim, PN_STOCK_BYTES="16384", PN_FAIL_WRITE_AFTER="24000")
                 self.assertEqual(disk.read_bytes(), original)
+                # Exchange the first live physical slot and the unused one.
+                # Recovery must refill slot 1 from the last live block.
+                for bank in (24576, 28672):
+                    struct.pack_into("<H", bloated, bank + 8, used + 1)
+                    struct.pack_into("<H", bloated, bank + 8 + 199 * 2, 1)
+                    struct.pack_into(
+                        "<I", bloated, bank + 4092, zlib.crc32(bloated[bank : bank + 4092])
+                    )
+                bloated[32768:98304], bloated[-65536:] = bloated[-65536:], bloated[32768:98304]
+                for name, status in [
+                    ("torn-block", 103),
+                    ("torn-map", 103),
+                    ("pack-write", 100),
+                    ("packed", 101),
+                    ("trim", 102),
+                ]:
+                    disk.write_bytes(bloated)
+                    play(reclaim, status, PN_STOCK_BYTES="16384", PN_CUT=name)
+                    self.assertEqual((folder / "pack.pnvd.tns").stat().st_size, 12288)
+                    play("1", 1)
+                    self.assertEqual(disk.read_bytes(), original)
 
     def test_resident_and_manager(self) -> None:
         with tempfile.TemporaryDirectory() as name:

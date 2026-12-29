@@ -17,7 +17,15 @@ class Update:
 
     @property
     def model(self) -> str:
-        return "cx2-cas" if self.image.cas else "cx2"
+        return {"1C": "cx2-cas", "1D": "cx2", "1E": "cx2-t"}[self.image.product]
+
+    @property
+    def release(self) -> str:
+        """Handheld version, including the maintenance digit (6.03 = 6.0.3)."""
+        version = re.fullmatch(r"([0-9]+)\.([0-9])([0-9])\.([0-9]+)", self.version)
+        if not version:
+            raise ValueError("unexpected CX II version")
+        return ".".join(version.groups())
 
     def __init__(self, source: Path):
         self.path = source
@@ -32,7 +40,7 @@ class Update:
             if len(header) < 2:
                 raise ValueError("truncated CX II manifest")
             self.image = inspect(z)
-            suffix = b"tcc2" if self.image.cas else b"tco2"
+            suffix = self.image.suffix.encode("ascii")
             self.version = header[1].strip().decode("ascii")
             if self.image.version != self.version or not re.fullmatch(
                 rb"#\s*TI-Nspire\." + suffix + rb"\s*", header[0]
@@ -67,7 +75,7 @@ class Update:
                 entry.create_system = 3
                 entry.external_attr = 0o100444 << 16
                 out.writestr(entry, data)
-        name = "phoe-os.tcc2" if self.image.cas else "phoe-os.tco2"
+        name = "phoe-os." + self.image.suffix
         return {name: stream.getvalue(), "phoe-embed.zip": members["embedresources.zip"]}
 
 
@@ -76,5 +84,5 @@ class Package(Update):
 
     def __init__(self, source: Path):
         super().__init__(source)
-        if self.image.cas or self.version != "6.40.74":
+        if self.image.product != "1D" or self.version != "6.40.74":
             raise ValueError("this factory expects CX II non-CAS 6.4.0.74")

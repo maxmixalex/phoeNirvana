@@ -1,38 +1,46 @@
 /* SPDX-License-Identifier: MIT
- * Both guest panels read the same resident snapshot on open. Keep the native
- * Status strings, controls and ownership. No I/O or space probing from UI.
+ * Keep each line in its own native Status widget. Existing scroll, layout,
+ * string ownership and the guest's first two storage values are unchanged.
  */
 #include "../stock_container/pn_storage_info.h"
 
 #define PN_STORAGE_CODE __attribute__((section(".storage.code"), noinline))
 
 struct pnui_disk_text {
-    const uint16_t *os, *disk, *sparse, *limit, *used, *free, *host;
+    const uint16_t *os, *sparse, *guest_free, *sparse_free, *host_free;
 };
 
-/* Same order as PNUI->text. '%' is one number with its unit. Translators can
- * place the value either before or after the label without a printf runtime. */
+/* Same order as the guest's locale table. */
 static const struct pnui_disk_text pnui_labels[] = {
-    {u"Host OS", u"Host Disk Size", u"Sparse", u"% Max", u"% Used", u"% free", u"Host: %"},
-    {u"Værts-OS", u"Værtsdisk", u"Dynamisk", u"maks. %", u"% brugt", u"% ledig", u"Vært: %"},
-    {u"Host-OS", u"Host-Speicher", u"Dynamisch", u"max. %", u"% belegt", u"% frei", u"Host: %"},
-    {u"SO anfitrión", u"Disco anfitrión", u"Dinámico", u"máx. %", u"% en uso", u"% libres",
-     u"Anfitrión: %"},
-    {u"Isäntä-OS", u"Isäntälevy", u"Dynaaminen", u"enint. %", u"% käytetty", u"% vapaana",
-     u"Isäntä: %"},
-    {u"OS hôte", u"Disque hôte", u"Dynamique", u"% max.", u"% utilisés", u"% libres", u"Hôte : %"},
-    {u"SO host", u"Disco host", u"Dinamico", u"max %", u"% usati", u"% liberi", u"Host: %"},
-    {u"Host-OS", u"Hostschijf", u"Dynamisch", u"max. %", u"% gebruikt", u"% vrij", u"Host: %"},
-    {u"Verts-OS", u"Vertsdisk", u"Dynamisk", u"maks %", u"% brukt", u"% ledig", u"Vert: %"},
-    {u"SO anfitrião", u"Disco anfitrião", u"Dinâmico", u"máx. %", u"% usados", u"% livres",
-     u"Anfitrião: %"},
-    {u"Värd-OS", u"Värddisk", u"Dynamisk", u"max %", u"% använt", u"% ledigt", u"Värd: %"},
-    {u"宿主系统", u"宿主磁盘容量", u"稀疏", u"上限 %", u"已用 %", u"剩余 %", u"宿主剩余 %"},
-    {u"宿主系統", u"宿主磁碟容量", u"稀疏", u"上限 %", u"已用 %", u"剩餘 %", u"宿主剩餘 %"},
+    {u"Host OS", u"Sparse", u"Storage Available", u"Sparse Disk Available", u"Host Disk Available"},
+    {u"Værts-OS", u"Dynamisk", u"Ledig plads", u"Ledig på dynamisk disk", u"Ledig på værtsdisk"},
+    {u"Host-OS", u"Dynamisch", u"Speicher frei", u"Dynamischer Speicher frei",
+     u"Host-Speicher frei"},
+    {u"SO anfitrión", u"Dinámico", u"Espacio libre", u"Libre en disco dinámico",
+     u"Libre en anfitrión"},
+    {u"Isäntä-OS", u"Dynaaminen", u"Vapaata tilaa", u"Dynaamisella vapaana", u"Isännällä vapaana"},
+    {u"OS hôte", u"Dynamique", u"Espace libre", u"Disque dynamique libre", u"Disque hôte libre"},
+    {u"SO host", u"Dinamico", u"Spazio libero", u"Disco dinamico libero", u"Disco host libero"},
+    {u"Host-OS", u"Dynamisch", u"Vrije ruimte", u"Vrij op dynamische schijf",
+     u"Vrij op hostschijf"},
+    {u"Verts-OS", u"Dynamisk", u"Ledig plass", u"Ledig på dynamisk disk", u"Ledig på vertsdisken"},
+    {u"SO anfitrião", u"Dinâmico", u"Espaço livre", u"Livre no disco dinâmico",
+     u"Livre no anfitrião"},
+    {u"Värd-OS", u"Dynamisk", u"Ledigt utrymme", u"Ledigt på dynamisk disk",
+     u"Ledigt på värddisken"},
+    {u"宿主系统", u"稀疏", u"可用存储空间", u"稀疏盘可用空间", u"宿主磁盘可用空间"},
+    {u"宿主系統", u"稀疏", u"可用儲存空間", u"稀疏磁碟可用空間", u"宿主磁碟可用空間"},
 };
 _Static_assert(sizeof(pnui_labels) / sizeof(*pnui_labels) ==
                    sizeof(PNUI->text) / sizeof(*PNUI->text),
                "storage translations must cover all native UI languages");
+
+/* Bound once from the selected guest's native Status code. */
+extern const struct pnui_storage_ops {
+    unsigned (*free_bytes)(void);
+    void* (*new_row)(void*);
+    void (*set_row)(void*, const uint16_t*);
+} pnui_storage_ops;
 
 static PN_STORAGE_CODE const struct pnui_disk_text* pnui_disk_labels(const struct pnui_text* t) {
     for (unsigned i = 1; i < sizeof(pnui_labels) / sizeof(*pnui_labels); ++i)
@@ -41,9 +49,14 @@ static PN_STORAGE_CODE const struct pnui_disk_text* pnui_disk_labels(const struc
     return pnui_labels;
 }
 
-/* Unsigned bytes -> 0..4096 MiB, rounded to hundredths. No floating point,
- * division support library, or distinction between special disk presets. */
-static PN_STORAGE_CODE uint16_t* pnui_bytes(uint16_t* w, uint32_t bytes) {
+static PN_STORAGE_CODE uint16_t* pnui_append(uint16_t* w, const uint16_t* s) {
+    while (*s)
+        *w++ = *s++;
+    return w;
+}
+
+/* The guest calls 1048576 bytes MB. About uses MiB. */
+static PN_STORAGE_CODE void pnui_bytes(uint16_t* w, uint32_t bytes, const uint16_t* unit) {
     unsigned whole = bytes >> 20;
     unsigned part = ((bytes & 0xfffffu) * 100u + 0x80000u) >> 20;
     if (part == 100) {
@@ -65,89 +78,113 @@ static PN_STORAGE_CODE uint16_t* pnui_bytes(uint16_t* w, uint32_t bytes) {
         if (digit || w != first || i == 3)
             *w++ = '0' + digit;
     }
-    for (const uint16_t* s = PNUI_STRING(PNUI->unit); *s;)
-        *w++ = *s++;
-    return w;
+    *pnui_append(w, unit) = 0;
 }
 
-/* At most two sizes (11 UTF-16 units each), one qualifier and a label.
- * The native Status page gives each of its two formatted lines 128 units. */
-static PN_STORAGE_CODE void pnui_detail(uint16_t out[48], uint32_t primary, const uint16_t* kind,
-                                        const uint16_t* format, uint32_t detail) {
-    uint16_t* w = primary ? pnui_bytes(out, primary) : out;
+__attribute__((used)) static PN_STORAGE_CODE void pnui_qualify(uint16_t* row) {
+    if (!PN_STORAGE_INFO->sparse)
+        return;
+    const uint16_t* kind = pnui_disk_labels(localized())->sparse;
+    unsigned n = 0, len = 0;
+    while (n < 128 && row[n])
+        ++n;
+    while (kind[len])
+        ++len;
+    if (n + len + 3 >= 128)
+        return;
+    uint16_t* w = row + n;
     *w++ = ' ';
     *w++ = '(';
-    if (kind) {
-        while (*kind)
-            *w++ = *kind++;
-        *w++ = ',';
-        *w++ = ' ';
-    }
-    for (; *format; ++format) {
-        if (*format == '%')
-            w = pnui_bytes(w, detail);
-        else
-            *w++ = *format;
-    }
+    w = pnui_append(w, kind);
     *w++ = ')';
     *w = 0;
 }
 
-static PN_STORAGE_CODE void pnui_disk_rows(const struct pnui_disk_text* t, unsigned sectors,
-                                           uint16_t out[2][48], const uint16_t** values) {
-    const volatile struct pn_storage_info* info = PN_STORAGE_INFO;
-    uint32_t physical = info->physical_bytes, total = info->host_total_bytes;
-    uint32_t free = info->host_free_bytes;
-    if (info->sparse && physical && sectors && sectors < (1u << 21)) {
-        pnui_detail(out[0], physical, t->sparse, t->limit, sectors << 11);
+/* Both panels compare raw byte counts, independently of the extra margin
+ * reserved by file-transfer admission. Never infer free space from PNVD size. */
+static PN_STORAGE_CODE const uint16_t* pnui_host(uint16_t* host, unsigned guest,
+                                                 const uint16_t* available, const uint16_t* unit) {
+    uint32_t total = PN_STORAGE_INFO->host_total_bytes, free = PN_STORAGE_INFO->host_free_bytes;
+    if (!total || free > total) {
+        host[0] = 0x2014;
+        host[1] = 0;
+        return host;
+    }
+    pnui_bytes(host, free, unit);
+    return free < guest ? host : available;
+}
+
+static PN_STORAGE_CODE void pnui_disk_rows(unsigned sectors, uint16_t out[3][32],
+                                           const uint16_t** values) {
+    const uint16_t* unit = PNUI_STRING(PNUI->unit);
+    if (sectors && sectors < (1u << 21)) {
+        pnui_bytes(out[0], sectors << 11, unit);
+        pnui_qualify(out[0]);
         values[0] = out[0];
     }
-    if (total && free <= total) {
-        pnui_detail(out[1], total, NULL, t->free, free);
-        values[1] = out[1];
-    }
+    unsigned guest = pnui_storage_ops.free_bytes();
+    pnui_bytes(out[1], guest, unit);
+    values[1] = out[1];
+    values[2] = pnui_host(out[2], guest, out[1], unit);
+    values[3] = out[2];
 }
 
-__attribute__((used)) static PN_STORAGE_CODE void pnui_status(uint16_t* row, unsigned available) {
-    const volatile struct pn_storage_info* info = PN_STORAGE_INFO;
-    const struct pnui_disk_text* t = pnui_disk_labels(localized());
-    uint16_t tail[48];
-    if (available) {
-        uint32_t total = info->host_total_bytes, free = info->host_free_bytes;
-        if (!total || free > total)
-            return;
-        pnui_detail(tail, 0, NULL, t->host, free);
-    } else {
-        uint32_t physical = info->physical_bytes;
-        if (!info->sparse || !physical)
-            return;
-        pnui_detail(tail, 0, t->sparse, t->used, physical);
-    }
-    unsigned n = 0, len = 0;
-    while (n < 128 && row[n])
-        ++n;
-    while (tail[len])
-        ++len;
-    if (n + len < 128)
-        for (unsigned i = 0; i <= len; ++i)
-            row[n + i] = tail[i];
+static PN_STORAGE_CODE void pnui_row(void* parent, const uint16_t* key, const uint16_t* value) {
+    void* row = pnui_storage_ops.new_row(parent);
+    if (!row)
+        return;
+    uint16_t text[64];
+    uint16_t* w = pnui_append(text, key);
+    *w++ = ':';
+    *w++ = ' ';
+    *pnui_append(w, value) = 0;
+    pnui_storage_ops.set_row(row, text);
 }
 
-/* Replace only MOV r1,r5 / MOV r1,r4 directly before the two native row
- * setters. r0 is their widget. r4/r5 still belong to the native destructor. */
+__attribute__((used)) static PN_STORAGE_CODE void pnui_available(void* row, const uint16_t* label,
+                                                                 void* parent, unsigned guest,
+                                                                 const uint16_t* number) {
+    pnui_storage_ops.set_row(row, label);
+    const struct pnui_text* lang = localized();
+    const struct pnui_disk_text* t = pnui_disk_labels(lang);
+    /* The stock formatter leaves the number alone in r7. The original row
+     * template supplies its unit. Match the native precision exactly when
+     * the virtual volume limits growth, but compare the unrounded bytes. */
+    uint16_t host[16], available[16];
+    const uint16_t* unit = lang->locale[0] == 'f' && lang->locale[1] == 'r' ? u"\u00a0Mo" : u" MB";
+    unsigned i = 0;
+    while (number && i < 12 && number[i]) {
+        available[i] = number[i];
+        ++i;
+    }
+    if (!i || i == 12)
+        pnui_bytes(available, guest, unit);
+    else
+        *pnui_append(available + i, unit) = 0;
+    const uint16_t* effective = pnui_host(host, guest, available, unit);
+    if (PN_STORAGE_INFO->sparse)
+        pnui_row(parent, t->sparse_free, effective);
+    pnui_row(parent, t->host_free, host);
+}
+
+/* The native formatter keeps its parent in r8
+ * and the two owned labels in r5/r4. Its stack frame has two padding words
+ * beyond the single outgoing stack argument. Keep the original free count in
+ * one of them, so opening Status never asks the filesystem a second time. */
 __asm__(".pushsection .storage.hooks,\"ax\",%progbits\n"
         ".arm\n"
-        ".global pnui_capacity, pnui_available\n"
+        ".global pnui_capacity, pnui_more, pnui_capture\n"
         "pnui_capacity: push {r0,lr}\n"
         "mov r0,r5\n"
-        "mov r1,#0\n"
-        "bl pnui_status\n"
+        "bl pnui_qualify\n"
         "mov r1,r5\n"
         "pop {r0,pc}\n"
-        "pnui_available: push {r0,lr}\n"
-        "mov r0,r4\n"
-        "mov r1,#1\n"
-        "bl pnui_status\n"
-        "mov r1,r4\n"
-        "pop {r0,pc}\n"
+        "pnui_more: mov r2,r8\n"
+        "ldr r3,[sp,#4]\n"
+        "push {r7,lr}\n"
+        "bl pnui_available\n"
+        "pop {r7,pc}\n"
+        "pnui_capture: mov r4,r0\n"
+        "str r0,[sp,#4]\n"
+        "bx lr\n"
         ".popsection\n");

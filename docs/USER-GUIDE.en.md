@@ -1,10 +1,10 @@
-# phoeNirvana W60 on CM and CX
+# phoeNirvana W61 on CM and CX
 
 This is a development build. Back up your records and keep the previous release.
 
 **Only Create New Boot Record appears after updating** — Keep `boot/` intact. Check the launcher SHA under [Scratchpad] → About phoeNirvana. If the old launcher is still running, exit and replace just `launcher.tns` in the original folder. Keep both `host.pnrt.tns` and the matching `guest.pnrt.tns` in `runtime/`. Records reappear automatically when their OS packages are recognized.
 
-Keep `boot/` and back up your documents on the original OS. From W54 through W59, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep both `boot/` and `os/`. Additional guests using the same host interface and file format need only the guest runtime and new PNOS. Keep standard and debug files separate. Choose the source of your files yourself. The launcher checks compatibility and data integrity. From earlier versions, copy the launcher and both runtime files from the full package.
+Back up important documents on your computer. From W54 through W60, replace `launcher.tns`, `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. Keep `boot/` and `os/`. Choose either the standard or debug set. A new guest using the same catalog format and host interface needs only a new PNOS and guest runtime.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -47,9 +47,12 @@ Select item 6 during creation. The progress bar counts the actual system and fil
 
 - **[Menu] → Properties → Disk size** shows the actual file size and limit.
 - **[Menu] → [4]** opens **Virtual Disk...** or **Sparse Disk...**. Select **Convert to Sparse...** or **Convert to Fixed...** to keep the same OS, limit and files. **Reclaim Free Space...** releases whole unused blocks.
-- The host must have room for the replacement file alongside the original, plus at least 512 KiB and filesystem overhead. Converting to fixed requires room for the full capacity. Move unused OS packages to your computer if needed.
+- **Reclaim Free Space** moves only live blocks beyond the new end of the file. Allow about 12 KiB for the journal. Deleting a small file may leave no whole 64 KiB block to release.
+- **Convert to Sparse** works in place with a 144 KiB journal. A nearly full disk may also need up to 10 KiB for maps and alignment. Allow additional space for the host filesystem.
+- **Convert to Fixed** still needs room for a second full-size disk until the conversion finishes.
+- Wait for the menu to return. If power fails, leave all files in the record directory and reopen the same launcher. It uses the files beginning with `pack`, `packing` and `trimming` to resume.
 
-In the guest, **[5] → [A]** shows the host OS, disk usage and host capacity and free space. **[5] → [4]** includes sparse usage under Storage Capacity and host free space under Storage Available. Do not add the two free space figures.
+Check **[5] → [4] Status** or **[5] → [A] About phoeNirvana**. Sparse Disk Available is the smaller of Storage Available and Host Disk Available. For example, a guest with 25.9 MB free on a host with 3 MB free will show 3 MB on that line. Fixed disks omit the line.
 
 WebTILP sees how much the guest can currently accept. Sparse disks reserve 1 MiB of host space for metadata and final writes when growth is constrained. A file that exceeds the current budget is refused before it opens. Earlier files from a batch remain on disk. The TI low-storage notice uses the same budget. Other warnings may take priority.
 
@@ -61,7 +64,7 @@ Back up the record on your PC. Copy the target PNOS into `os/`. If space is tigh
 
 Wait for the menu before booting. Allow about 8 MiB of host workspace when changing the OS on a sparse disk. The temporary log protects the system files being replaced. A fixed disk with unused space can stage most of the resources in place. After an interruption keep all files and reopen the launcher. Stop if recovery fails. Older systems may not open newer documents.
 
-Guest **[5] → [A]** shows the selected edition. The optional guest Ndless resource is for 6.4.
+The supplied Ndless r2023 resource has been used on hardware with guest OS 6.4. OS 6.2 uses the same resource but app startup still needs a hardware test. On 6.3, Ndless shows **N/A** and stays inactive. Leave the resource in place for a later return to 6.2 or 6.4.
 
 **If return stalls** and you see `RETURN STOPPED`, photograph the code and press the rear Reset once. If only the clock appears, try [Esc] once. If the screen stays stuck for several minutes and no save or transfer is in progress, press Reset once. Recent edits may be lost. Cancel any repair or format prompts and keep the disk.
 

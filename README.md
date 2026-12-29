@@ -2,9 +2,9 @@
 
 phoeNirvana boots a guest system in RAM and keeps its documents on a separate virtual disk. The original system stays installed. The guest runs on the same CPU and uses a resident storage service.
 
-**W60 is an experimental build.** One launcher discovers OS packages under `os/`. The host adapters cover first-generation CM and CM-C CAS on 3.1.0.392, and CX and CX CAS on 4.5.0.1180. The guest catalog contains 6.2.0.333, 6.3.0.119 and 6.4.0.74 in both editions. W60 has been exercised offline. Model coverage and physical tests are tracked separately.
+**W61 is an experimental build.** One launcher discovers OS packages under `os/`. The host adapters cover first-generation CM and CM-C CAS on 3.1.0.392, and CX and CX CAS on 4.5.0.1180. The guest catalog contains 6.2.0.333, 6.3.0.119 and 6.4.0.74 in both editions. W61 has been exercised offline. [Disk maintenance and compatibility](docs/development/W61.md) distinguishes package inspection, emulation and device results. Model coverage and physical tests are tracked separately.
 
-Keep `boot/` when updating. From W54 through W59, replace the launcher and both runtime files. Additional guests using the same host interface and catalog format need only a new PNOS and an updated guest catalog. Choose your own source for these files. Choose fixed or sparse storage with a limit of 16, 32, 48, 64 or 80 MiB. Sparse disks grow in 64 KiB blocks on first write. Use [Menu] → [4] to convert an existing disk or reclaim unused sparse blocks. The guest reports host free space and uses it to limit incoming transfers. OS changes reuse the existing disk.
+Keep `boot/` when updating. From W54 through W60, replace the launcher and both runtime files. Additional guests using the same host interface and catalog format need only a new PNOS and an updated guest catalog. Choose your own source for these files. Choose fixed or sparse storage with a limit of 16, 32, 48, 64 or 80 MiB. Sparse disks grow in 64 KiB blocks on first write. Use [Menu] → [4] to convert an existing disk or reclaim unused sparse blocks. Reclaiming sparse storage and converting a fixed disk to sparse now work in place. The guest reports virtual, host and effective free space. OS changes reuse the existing disk.
 
 ## Using an existing private package
 

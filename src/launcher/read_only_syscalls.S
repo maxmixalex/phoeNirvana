@@ -29,6 +29,12 @@ syscall pn_unlink,19
 syscall pn_rename,20
 syscall pn_errno_addr,61
 syscall pn_touchpad_read,75
+#ifdef PN_UNIFIED
+/* Public Ndless PCFD operations, distinct from stdio FILE pointers. */
+syscall pn_nu_open,90
+syscall pn_nu_close,91
+syscall pn_nu_truncate,92
+#endif
 /* Three-button dialogs have six stacked arguments. Preserve their
  * positions at SP while Ndless owns r4 and lr. */
 .global pn_choice3

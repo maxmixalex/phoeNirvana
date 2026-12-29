@@ -65,7 +65,7 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         return int.from_bytes(u.mem_read(address, 4), "little")
 
     def text(address: int) -> str:
-        return bytes(u.mem_read(address, 656)).decode("utf-16-le", "replace").split("\0")[0]
+        return bytes(u.mem_read(address, 1024)).decode("utf-16-le", "replace").split("\0")[0]
 
     # Exercise the callback selected by the actual registration literal.
     # Only the original serial producer is simulated here.
@@ -88,10 +88,28 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
 
     node[0x62:0x7E] = identifier(0)
 
+    free_bytes, new_row, set_row = struct.unpack("<3I", u.mem_read(PNUI[cx] + 4096 - 12, 12))
+    guest_available = 8 << 20
+    cells: list[str] = []
+    queries: list[int] = []
+
     def native(cpu: uc.Uc, pc: int, size: int, data: object) -> None:
         a, b, c = (cpu.reg_read(arm.UC_ARM_REG_R0 + i) for i in range(3))
         result = 0
-        if pc == provider:
+        if pc == free_bytes:
+            queries.append(pc)
+            result = guest_available
+        elif pc == new_row:
+            assert a == 0x7BBB
+            result = 0x1BBB + len(cells)
+        elif pc == set_row:
+            assert a == 0x1BBB + len(cells)
+            cells.append(text(b))
+        elif pc == UI["png_gc"][cx]:
+            result = 1
+        elif pc == UI["png_width"][cx]:
+            result = 24  # maximum padding
+        elif pc == provider:
             assert not cx and BASE <= a < 0x12000000 and BASE <= b < 0x12000000
             put(a, product)
             put(b, revision)
@@ -117,6 +135,10 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
 
     for target in (
         lang,
+        free_bytes,
+        new_row,
+        set_row,
+        UI["png_width"][cx],
         original,
         provider,
         UI["pn_native_version"][cx],
@@ -209,24 +231,46 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
     call(get(PANEL_POINTER[cx]))
     assert panels[-1].count("—") == 3 and "80 MiB" in panels[-1]
 
-    # Run the two branch sites on the original widget ABI. The native code
-    # retains and eventually frees its own 128-unit buffers.
+    # The native formatter allocates two 128-unit strings. Its free-space
+    # sample must survive the original calls without issuing another query.
     site = image.index(STATUS_ROWS[4:36]) + BASE - 4
-    row, sentinel = 0x18001200, b"\xaa" * 8
+    row, amount, sentinel = 0x18001200, 0x18001400, b"\xaa" * 8
 
-    def status(value: str, *, available: bool = False) -> str:
-        code = site + (36 if available else 0)
+    def status(value: str) -> str:
         u.mem_write(row, (value + "\0").encode("utf-16-le").ljust(256, b"\xff") + sentinel)
-        reg = arm.UC_ARM_REG_R4 if available else arm.UC_ARM_REG_R5
-        u.reg_write(reg, row)
-        assert call(code, 0x1BBB, stop=code + 4) == 0x1BBB
-        assert u.reg_read(reg) == row and u.reg_read(arm.UC_ARM_REG_R1) == row
+        u.reg_write(arm.UC_ARM_REG_R5, row)
+        assert call(site, 0x1BBB, stop=site + 4) == 0x1BBB
+        assert u.reg_read(arm.UC_ARM_REG_R5) == row and u.reg_read(arm.UC_ARM_REG_R1) == row
         assert u.mem_read(row + 256, len(sentinel)) == sentinel
         return text(row)
 
-    assert status("80 MB") == "80 MB"
-    assert status("8 MB", available=True) == "8 MB (宿主剩余 21 MiB)"
-    u.mem_write(storage, struct.pack("<4I", 1, 105 << 18, 1 << 19, 94 << 20))
+    def available(value: str) -> list[str]:
+        sample = len(queries)
+        cells.clear()
+        u.mem_write(
+            row,
+            ("Storage Available: " + value + "\0").encode("utf-16-le").ljust(256, b"\xff")
+            + sentinel,
+        )
+        u.mem_write(amount, (value + "\0").encode("utf-16-le"))
+        call(site - 244, guest_available, stop=site - 240)
+        assert u.reg_read(arm.UC_ARM_REG_R4) == guest_available
+        u.reg_write(arm.UC_ARM_REG_R4, row)
+        u.reg_write(arm.UC_ARM_REG_R7, amount)
+        u.reg_write(arm.UC_ARM_REG_R8, 0x7BBB)
+        call(site + 36, 0x1BBB, stop=site + 44)
+        assert u.reg_read(arm.UC_ARM_REG_R4) == row
+        assert u.reg_read(arm.UC_ARM_REG_R7) == amount
+        assert u.reg_read(arm.UC_ARM_REG_R8) == 0x7BBB
+        assert u.mem_read(row + 256, len(sentinel)) == sentinel
+        assert cells[0] == "Storage Available: " + value and len(queries) == sample
+        return cells[1:]
+
+    assert status("80.0 MB") == "80.0 MB"
+    assert available("8.0") == ["宿主磁盘可用空间: 21 MB"]
+    # The budget is intentionally zero here: the displayed raw minimum
+    # must not subtract transfer headroom or use on-disk file length.
+    u.mem_write(storage, struct.pack("<5I", 1, 105 << 18, 1 << 19, 94 << 20, 0))
     for i in range(13):
         entry = page + 42 + i * 18
         lang_id = bytes(u.mem_read(entry, 6))
@@ -234,24 +278,34 @@ def check_identity(image: bytes, cx: bool, out: Path) -> None:
         title = text(page + int.from_bytes(u.mem_read(entry + 10, 2), "little")).split(".")[0]
         call(get(PANEL_POINTER[cx]))
         rows = panels[-1].splitlines()
-        assert len(rows) == 9 and "26.25 MiB" in rows[4] and "80 MiB" in rows[4]
-        assert "94 MiB" in rows[5] and "0.50 MiB" in rows[5]
-        assert "26.25 MiB" in status("80 MB") and "0.50 MiB" in status("8 MB", available=True)
+        assert len(rows) == 11 and "80 MiB (" in rows[4] and rows[5].endswith("8 MiB")
+        assert rows[6].endswith("0.50 MiB") and rows[7].endswith("0.50 MiB")
+        extra = available("8.0")
+        unit = "\u00a0Mo" if lang_id.startswith(b"fr") else " MB"
+        assert len(extra) == 2 and all(x.endswith("0.50" + unit) for x in extra)
         if lang_id.startswith(b"en"):
-            assert (
-                "Host OS" in rows[1]
-                and "Host Disk Size" in rows[5]
-                and "Original OS" not in rows[1]
-            )
-            assert rows[4].endswith("26.25 MiB (Sparse, 80 MiB Max)")
-            assert rows[5].endswith("94 MiB (0.50 MiB free)")
-            assert status("80 MB") == "80 MB (Sparse, 26.25 MiB Used)"
-            assert status("8 MB", available=True) == "8 MB (Host: 0.50 MiB)"
+            assert "Host OS" in rows[1] and "Original OS" not in rows[1]
+            assert rows[4].endswith("80 MiB (Sparse)")
+            assert rows[6].startswith("Sparse Disk Available")
+            assert rows[7].startswith("Host Disk Available")
+            assert status("80.0 MB") == "80.0 MB (Sparse)"
+            assert extra == ["Sparse Disk Available: 0.50 MB", "Host Disk Available: 0.50 MB"]
+            put(storage + 8, 46473216)
+            guest_available = 27160576
+            assert available("25.9") == [
+                "Sparse Disk Available: 25.9 MB",
+                "Host Disk Available: 44.32 MB",
+            ]
+            call(get(PANEL_POINTER[cx]))
+            assert all(line.endswith("25.90 MiB") for line in panels[-1].splitlines()[5:7])
+            guest_available = 8 << 20
+            put(storage + 8, 1 << 19)
         if lang_id.startswith(b"zh_CN"):
-            assert "宿主系统" in rows[1] and "宿主磁盘容量" in rows[5]
-            assert status("80 MB") == "80 MB (稀疏, 已用 26.25 MiB)"
+            assert "宿主系统" in rows[1] and "宿主磁盘可用空间" in rows[7]
+            assert status("80.0 MB") == "80.0 MB (稀疏)"
+            assert extra == ["稀疏盘可用空间: 0.50 MB", "宿主磁盘可用空间: 0.50 MB"]
     assert status("x" * 127) == "x" * 127
     put(storage + 8, 0)
-    assert "0 MiB" in status("8 MB", available=True)
+    assert all(v.endswith("0 MB") for v in available("8.0"))
     put(storage + 12, 0)
-    assert status("8 MB", available=True) == "8 MB"
+    assert all(v.endswith("—") for v in available("8.0"))

@@ -189,7 +189,7 @@ int pn_disk_remember(struct pn_disk_progress* ui) {
 
 /* Bound transient menu data. No directory contents survive the host handoff. */
 #define MAX_RECORDS 32u
-#define MAX_OS 16u
+#define MAX_OS PN_RUNTIME_SLOTS
 #define NAME_LEN (PN_DISK_STEM + 1)
 #define DISK_FILE "disk.pnvd.tns"
 struct system_image {
@@ -207,6 +207,8 @@ struct browser {
     struct preference note;
     char boot[128], os[128];
     struct system_image images[MAX_OS];
+    /* Reuse these rows in the selector and Settings, never on the stock stack. */
+    const char* choices[MAX_OS];
     /* OS enumeration finishes before any disks are visited. */
     union {
         struct pn_os_catalog catalog;
@@ -431,13 +433,11 @@ static int choose_size(struct browser* b) {
     }
 }
 static int choose_os(struct browser* b, const char* title, int except) {
-    unsigned n = 0, map[MAX_OS];
-    const char* items[MAX_OS];
+    unsigned n = 0;
+    const char** items = b->choices;
     for (unsigned i = 0; i < b->systems; i++)
-        if ((int)i != except) {
-            map[n] = i;
+        if ((int)i != except)
             items[n++] = b->images[i].info.label;
-        }
     if (!n)
         return alert(b, title,
                      except < 0 ? "Place a supported PNOS in os/."
@@ -447,7 +447,7 @@ static int choose_os(struct browser* b, const char* title, int except) {
     ui->mode = PN_MENU_PICK_SYSTEM;
     int rc = ui->menu(ui, title, "", items, n);
     ui->mode = previous;
-    return rc > 0 ? (int)map[rc - 1] + 1 : rc;
+    return rc > 0 && except >= 0 && rc > except ? rc + 1 : rc;
 }
 static int edit_name(struct browser* b, const char* title, char* stem, char dir[128]) {
     struct pn_disk_progress* ui = b->ui;
@@ -758,10 +758,15 @@ static int properties(struct browser* b, const struct instance* d) {
     hex_word(id, d->disk.id);
     if (!join(root, sizeof root, b->boot, d->name))
         return alert(b, "Properties", "Invalid record path.");
+    /* The publisher marks unavailable optional services in the unused
+     * tail after the profile label. Old profiles have zero padding. */
+    const char* label = b->images[d->os].info.label;
+    int na = !label[25] && label[26] == 1;
     int missing = 0;
-    PN_FILE* f =
-        join(path, sizeof path, root, "ndless/ndless_resources.tns") ? current(path, &missing) : 0;
-    const char* ndless = f ? "Present" : missing ? "Absent" : "Unknown";
+    PN_FILE* f = !na && join(path, sizeof path, root, "ndless/ndless_resources.tns")
+                     ? current(path, &missing)
+                     : 0;
+    const char* ndless = na ? "N/A" : f ? "Present" : missing ? "Absent" : "Unknown";
     if (f)
         pn_fclose(f);
     const char* rows[12];
@@ -771,7 +776,7 @@ static int properties(struct browser* b, const struct instance* d) {
     rows[3] = b->images[d->os].info.label;
     rows[4] = "Disk size";
     rows[5] = size;
-    rows[6] = "Ndless file";
+    rows[6] = na ? "Ndless" : "Ndless file";
     rows[7] = ndless;
     rows[8] = "Last boot";
     rows[9] = d->disk.id == b->note.last ? "Yes" : "No";
@@ -820,7 +825,7 @@ static int global_settings(struct browser* b) {
                     return -1;
             }
         } else if (rc == 2) {
-            const char* systems[MAX_OS];
+            const char** systems = b->choices;
             for (unsigned i = 0; i < b->systems; ++i)
                 systems[i] = b->images[i].info.label;
             ui->mode = PN_MENU_SYSTEMS;
@@ -960,10 +965,14 @@ static int disk_options(struct browser* b, const struct instance* d) {
     rc = pn_repack(b->ui, &d->disk, b->host, reclaim || !sparse);
     if (rc == 2)
         return alert(b, title, "No free blocks to reclaim.");
+    if (rc == -4)
+        return alert(b, title, "Host cannot shorten files. Disk unchanged.");
     if (rc == -2)
-        return alert(b, "Storage", "Not enough space for a temporary copy.");
+        return alert(b, "Storage",
+                     (reclaim || !sparse) ? "Not enough space for the journal."
+                                          : "Not enough space for a temporary copy.");
     if (rc == -3)
-        return stop(b->ui, "Reopen launcher to restore the disk.");
+        return stop(b->ui, "Reopen launcher to finish disk maintenance.");
     if (!rc)
         return alert(b, title, "Could not copy disk. Disk unchanged.");
     return 1;
@@ -1088,7 +1097,7 @@ static int manager(struct browser* b) {
             continue;
         struct pn_os_info* info = &b->images[b->known++].info;
         info->os_id = id;
-        put(info->label, b->catalog.profiles[i].label);
+        memcpy(info->label, b->catalog.profiles[i].label, sizeof(info->label));
     }
     if (b->known)
         (void)pn_mkdir(b->boot, 0700);

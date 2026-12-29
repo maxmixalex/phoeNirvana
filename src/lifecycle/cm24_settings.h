@@ -69,6 +69,7 @@ const uint16_t *pnui_about_model(void) {
 
 #ifdef PNUI_LINKED
 #include "guest_storage.h"
+#include "../native_app/pn_ndless_boot.h"
 PN_STORAGE_CODE
 #endif
 static const uint16_t *pnui_mib(uint16_t size[9], unsigned mib) {
@@ -99,7 +100,7 @@ static void pnui_show(void *parent) {
 #ifdef PNUI_LINKED
     const struct pn_platform_identity *id=pn_guest_identity();
     const struct pnui_disk_text *labels=pnui_disk_labels(t);
-    uint16_t ram[9],version[16],storage[2][48];
+    uint16_t ram[9],version[16],storage[3][32];
 #elif defined(PN_CX_UI_PAGE)
     /* The CX launcher admitted only the exact non-CAS host before loading
      * this profile. Never call the CM board-service entry on a CX. */
@@ -109,8 +110,8 @@ static void pnui_show(void *parent) {
 #endif
     uint32_t phase=*(volatile const uint32_t *)(uintptr_t)PNUI->phase;
     uint32_t disk=*(volatile const uint32_t *)(uintptr_t)PNUI->sectors;
-    #ifdef PNUI_LINKED
-    uint16_t title[32],body[424];
+#ifdef PNUI_LINKED
+    uint16_t title[32],body[512];
 #else
     uint16_t title[32],body[328];
 #endif
@@ -125,34 +126,33 @@ static void pnui_show(void *parent) {
         id?pnui_device(id->manufacturing_product):unknown,
         id?pnui_stock(id->original_OS_signature):unknown,pnui_version(version,unknown),
         id?pnui_mib(ram,id->ram_profile_bytes>>20):unknown,
-        unknown, /* Virtual and host disk rows filled from the same snapshot below. */
+        unknown,unknown,unknown, /* Disk rows filled below. */
 #else
         PNUI_STRING(known?PNUI->model:PNUI->unknown),
         PNUI_STRING(known?PNUI->stock:PNUI->unknown),PNUI_STRING(PNUI->guest),PNUI_STRING(known?PNUI->ram:PNUI->unknown),
 #endif
         unknown,PNUI_STRING(phase==4u?t->on:t->off),PNUI_STRING(PNUI->build)
     };
-    /* The active FAT volume reports 2 KiB sectors. Format the mounted size,
-     * independent of the capacities offered by any particular launcher. */
-    uint16_t size[9];
-    if(!(disk&511u))values[4]=pnui_mib(size,disk>>9);
     const uint16_t *keys=PNUI_STRING(t->fields);
 #ifdef PNUI_LINKED
-    pnui_disk_rows(labels,disk,storage,values+4);
+    pnui_disk_rows(disk,storage,values+4);
+    if(phase==PNND_UNAVAILABLE)values[8]=u"N/A";
     uint32_t gc=png_gc();
 #else
+    uint16_t size[9];
+    if(!(disk&511u))values[4]=pnui_mib(size,disk>>9);
     uint32_t gc=FN(uint32_t (*)(void),PNUI_GC)();
 #endif
     for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
 #ifdef PNUI_LINKED
-        /* The seed owns five packed labels. Advance past its old host label
-         * without using it and insert a new live host storage row. */
+        /* The native locale block still owns Handheld, Guest OS, Disk and Build. */
+        if(i==6&&!PN_STORAGE_INFO->sparse)continue;
         if(i==1){
             while(*keys)++keys;
             ++keys;
         }
-        s=i==1?labels->os:i==3?PNUI_STRING(PNUI->ram_name):i==5?labels->disk:
-            i==6?PNUI_STRING(PNUI->ndless):keys;
+        s=i==1?labels->os:i==3?PNUI_STRING(PNUI->ram_name):i==5?labels->guest_free:
+            i==6?labels->sparse_free:i==7?labels->host_free:i==8?PNUI_STRING(PNUI->ndless):keys;
 #else
         s=i==3?PNUI_STRING(PNUI->ram_name):i==5?PNUI_STRING(PNUI->ndless):keys;
 #endif
@@ -165,9 +165,12 @@ static void pnui_show(void *parent) {
         int width=gc?FN(int (*)(uint32_t,int,const uint16_t *,int,int),PNUI_WIDTH)
                     (gc,10,key,0,s-key):100;
 #endif
-        /* Native face 10 advances four pixels per ASCII space. Saturate
-         * unsupported metrics; the builder budgets 18 spaces per row. */
+        /* Face 10 advances four pixels per ASCII space. */
+#ifdef PNUI_LINKED
+        unsigned pad=(width>=24&&width<128)?(132u-(unsigned)width)/4u:1u;
+#else
         unsigned pad=(width>=24&&width<94)?(97u-(unsigned)width)/4u:1u;
+#endif
         while(pad--)*w++=' ';
         for(s=values[i];*s;)*w++=*s++;
 #ifdef PNUI_LINKED

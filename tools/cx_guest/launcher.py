@@ -363,6 +363,7 @@ def build(
             SRC / "power/cm31_service_handoff.c",
             SRC / "power/cm31_launcher_capture.c",
             APP / "disk_setup.c",
+            APP / "disk_shrink.c",
             APP / "disk_grow.c",
             APP / "disk_ui.c",
             APP / "boot_package.c",

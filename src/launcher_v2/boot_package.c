@@ -19,21 +19,26 @@ _Static_assert(sizeof(struct os) == 128, "PNOS header");
 struct part {
     uint32_t id, off, n, prefix;
 };
+/* Stream the directory in the original 32-slot working set. Only the
+ * final page carries the trailer. The CRC covers all pages and mode. */
+enum { PAGE_SLOTS = 32 };
 struct index {
     char magic[8];
-    struct part parts[PN_RUNTIME_SLOTS];
+    struct part parts[PAGE_SLOTS];
     uint32_t mode, crc;
 };
 enum { HOST_SLOTS = 12, HOST_BYTES = 16 + HOST_SLOTS * sizeof(struct part) };
 _Static_assert(sizeof(struct index) == 528, "Runtime directory");
+_Static_assert(PN_RUNTIME_SLOTS == 3 * PAGE_SLOTS, "PNGUES06 directory");
 #define GUEST_TAG "PNGUES05"
+#define LARGE_GUEST_TAG "PNGUES06"
 _Static_assert(sizeof(struct pn_runtime_profile) == 64, "Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
     struct os os;
     char guest[128], host[128];
     struct part g, h;
-    uint32_t checksum;
+    uint32_t checksum, directory_bytes;
 };
 #if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
 #define CATALOG_MODE 1u
@@ -122,24 +127,43 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     void* f = pn_fopen(p->guest, "rb");
     if (!f)
         return 0;
-    int ok = pn_fread(&index, 1, sizeof(index), f) == sizeof(index);
-    if (ok && (!same8(index.magic, GUEST_TAG) || index.mode != CATALOG_MODE)) {
+    int ok = pn_fread(index.magic, 1, 8, f) == 8;
+    unsigned slots = PAGE_SLOTS;
+    if (ok && same8(index.magic, LARGE_GUEST_TAG))
+        slots = PN_RUNTIME_SLOTS;
+    else if (ok && !same8(index.magic, GUEST_TAG)) {
         if (catalog)
             catalog->issue = PN_CATALOG_MISMATCH;
         ok = 0;
     }
-    if (ok && index.crc != pncp_crc32_extend(0, &index, sizeof(index) - 4))
-        ok = 0;
+    p->directory_bytes = 16 + slots * sizeof(struct part);
+    uint32_t crc = ok ? pncp_crc32_extend(0, index.magic, 8) : 0;
     unsigned count = 0;
     int unreadable = 0;
-    for (unsigned i = 0; ok && i < PN_RUNTIME_SLOTS; i++) {
-        const struct part* g = &index.parts[i];
+    for (unsigned i = 0; ok && i < slots; i++) {
+        if (!(i % PAGE_SLOTS)) {
+            int last = i + PAGE_SLOTS == slots;
+            unsigned bytes = sizeof(index.parts) + (last ? 8 : 0);
+            if ((i && pn_fseek(f, 8 + i * sizeof(struct part), 0)) ||
+                pn_fread((uint8_t*)&index + 8, 1, bytes, f) != bytes) {
+                ok = 0;
+                break;
+            }
+            crc = pncp_crc32_extend(crc, (uint8_t*)&index + 8, bytes - (last ? 4 : 0));
+            if (last && (index.mode != CATALOG_MODE || index.crc != crc)) {
+                if (catalog && index.mode != CATALOG_MODE)
+                    catalog->issue = PN_CATALOG_MISMATCH;
+                ok = 0;
+                break;
+            }
+        }
+        const struct part* g = &index.parts[i % PAGE_SLOTS];
         struct {
             uint32_t checksum;
             struct pn_runtime_profile profile;
         } row;
         if (!valid(g) || (!catalog && g->id != p->os.id) || g->n <= 128 || !g->prefix ||
-            g->prefix >= g->n - 128 || g->off < sizeof(index) + sizeof(row))
+            g->prefix >= g->n - 128 || g->off < p->directory_bytes + sizeof(row))
             continue;
         if (pn_fseek(f, g->off - sizeof(row), 0) ||
             pn_fread(&row, 1, sizeof(row), f) != sizeof(row)) {
@@ -289,8 +313,8 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
     memcpy(&expected, header + 36, sizeof(expected));
     unsigned local = g.off + 128 + sizeof(spans), tail = g.n - 128 - g.prefix;
     unsigned lead = spans.packed ? 12 : 0;
-    if (spans.prefix < sizeof(struct index) || spans.prefix >= 16u << 20 ||
-        spans.suffix < sizeof(struct index) || spans.suffix >= 16u << 20 || tail < lead ||
+    if (spans.prefix < source->directory_bytes || spans.prefix >= 16u << 20 ||
+        spans.suffix < source->directory_bytes || spans.suffix >= 16u << 20 || tail < lead ||
         spans.packed > tail - lead)
         goto end;
     if (!append(&s, path, 128,

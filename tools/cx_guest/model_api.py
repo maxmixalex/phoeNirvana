@@ -23,6 +23,9 @@ NATIVE = {
     "pn_errno_addr": 0x10430244,
     "pn_ferror": 0x10438F1C,
     "pn_touchpad_read": 0x102452D0,
+    "pn_nu_open": 0x1044360C,
+    "pn_nu_close": 0x104435B4,
+    "pn_nu_truncate": 0x104433E4,
 }
 STUB = {
     "pn_control_irqs": 0,

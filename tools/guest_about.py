@@ -90,6 +90,7 @@ def install_about(image: bytearray, cx: bool, out: Path, *, extra: tuple[str, ..
     source = ROOT / "src/lifecycle"
     imports = {name: pair[cx] for name, pair in UI.items()}
     imports["pn_platform_identity_valid"] = BASE + validator
+    imports["pnui_storage_ops"] = PNUI[cx] + 4096 - 12
     flags = [f"-Wl,--defsym={name}={address:#x}" for name, address in imports.items()]
     flags.append(
         "-Wl,--defsym=pnui_revision=0x11537fbc"
@@ -142,7 +143,11 @@ SECTIONS {{
         ["arm-none-eabi-objcopy", "-O", "binary", "-R", ".storage", elf, binary], check=True
     )
     syms = lookup(elf)
-    if (syms["pnui_capacity"], syms["pnui_available"]) != (extra_start, extra_start + 24):
+    if [syms[n] - extra_start for n in ("pnui_capacity", "pnui_more", "pnui_capture")] != [
+        0,
+        20,
+        40,
+    ]:
         raise ValueError("unexpected Status hooks")
     with elf.open("rb") as stream:
         storage = ELFFile(stream).get_section_by_name(".storage").data()
@@ -192,7 +197,7 @@ SECTIONS {{
 
 # Common 6.2-6.4 native Status layout. Match both row assignments, their
 # PC-relative calls to the same setter and the widget construction in between.
-# Only the two MOV instructions are replaced after the guest has been linked.
+# Keep all three guest pointers in the unused tail of the localized PNUI page.
 STATUS_ROWS = bytes.fromhex(
     "0510a0e1 52ffffeb 94a09fe5 000054e3 0600000a 0800a0e1 "
     "39ffffeb 000050e3 0200000a 0410a0e1 49ffffeb"
@@ -203,8 +208,36 @@ def _bind_status(image: bytearray, cx: bool) -> None:
     site = image.find(STATUS_ROWS)
     if site < 0 or site & 3 or image.find(STATUS_ROWS, site + 1) >= 0:
         raise ValueError("unknown guest Status row layout")
+
+    def native_call(offset: int) -> int:
+        if image[offset + 3] != 0xEB:
+            raise ValueError("missing native Status call")
+        return (
+            BASE
+            + offset
+            + 8
+            + int.from_bytes(image[offset : offset + 3], "little", signed=True) * 4
+        )
+
+    # Native frame is twelve bytes. Only [sp] is used by the two formatters.
+    # Retain the same free-byte sample used to create the unmodified guest row.
+    frame = bytes.fromhex("f0452de9 0cd04de2 0080a0e1")
+    saved = bytes.fromhex("011ca0e3 0040a0e1 0100a0e3")
+    if (
+        image[site - 272 : site - 260] != frame
+        or image[site - 248 : site - 236] != saved
+        or native_call(site - 12) != native_call(site + 24)
+        or native_call(site + 4) != native_call(site + 40)
+    ):
+        raise ValueError("unknown native Status arguments")
+    table = PNUI[cx] - BASE + 4096 - 12
+    if any(image[table : table + 12]):
+        raise ValueError("no room for native Status imports")
+    struct.pack_into(
+        "<3I", image, table, native_call(site - 252), native_call(site + 24), native_call(site + 4)
+    )
     entry = STORAGE[cx][0]
-    for offset, hook in ((site, entry), (site + 36, entry + 24)):
+    for offset, hook in ((site, entry), (site + 40, entry + 20), (site - 244, entry + 40)):
         struct.pack_into("<I", image, offset, branch(BASE + offset, hook, True))
 
 
