@@ -45,7 +45,7 @@ static unsigned bd_crc(const uint8_t* p, unsigned n) {
     return pncp_crc32_extend(0, p, n);
 }
 static int bd_slot(const uint8_t* h, int cx) {
-    const uint8_t(*ids)[32] = pn_disk_id;
+    const uint8_t (*ids)[32] = pn_disk_id;
 #ifdef PN_UNIFIED
     if (cx)
         ids = pn_cx_disk_id;
@@ -509,7 +509,7 @@ static int bd_mark(struct bd_install* u, unsigned lba, int claim) {
         u->free--;
     } else {
         u->j->edit->released[lba >> 3] |= (uint8_t)(1u << (lba & 7));
-        *b &= (uint8_t) ~(3u << shift);
+        *b &= (uint8_t)~(3u << shift);
         u->used--;
         u->free++;
     }
