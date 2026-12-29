@@ -1,15 +1,28 @@
 """Interrupted publication and resource reallocation through Boot Manager."""
 
+import io
 import os
 import struct
 import subprocess
 import tempfile
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from boot_disk39 import DIR, EMBED, ENTRY, FILE, HEADER, LOG, MAGIC, PACKAGE
+from boot_disk39 import (
+    DIR,
+    EMBED,
+    ENTRY,
+    FILE,
+    HEADER,
+    LOG,
+    MAGIC,
+    PACKAGE,
+    resource_key,
+    resource_manifest,
+)
 from boot_layers import CM, CX, digest
 from boot_package import GUEST_TAG, HOST_TAG, PROFILE, bundle, pnos
 
@@ -92,6 +105,41 @@ def read_rel(disk: Path, *path: str) -> tuple[int, list[int], bytes]:
             pointers = inode(word(node, 64 + group * 4)) if pages > 496 else node
             sectors.extend(word(pointers, 64 + i * 4) for i in range(min(496, pages - 496 * group)))
         return number, sectors, b"".join(page(k) for k in sectors)[:amount]
+
+
+class ResourceIndex(unittest.TestCase):
+    def test_existing_directory_keys(self) -> None:
+        for name, key in {
+            "phoe-os.tco2": 0xA5A0,
+            "phoe-os.tcc2": 0xA588,
+            "phoe-embed.zip": 0x973C,
+            "phoe-log.bin": 0xA63C,
+            "documents": 0x900B,
+            "PyLib": 0x09CC,
+            "ti_hub.tns": 0x1400,
+            "ti_image.tns": 0x5333,
+            "ti_plotlib.tns": 0x8390,
+            "ti_rover.tns": 0x6303,
+            "ti_system.tns": 0xD537,
+        }.items():
+            self.assertEqual(resource_key(name), key)
+        for bad in ("", "../x", "é", "x" * 16):
+            with self.assertRaises(ValueError):
+                resource_key(bad)
+
+    def test_exact_arithmetic_resources_have_their_own_key(self) -> None:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("embedresources.zip", b"inner")
+        data = resource_manifest(stream.getvalue(), "tct2", False)
+        magic, count, crc = HEADER.unpack_from(data)
+        self.assertEqual((magic, count), (MAGIC, 3))
+        self.assertEqual(crc, zlib.crc32(data[HEADER.size : HEADER.size + ENTRY.size * count]))
+        row = ENTRY.unpack_from(data, HEADER.size)
+        self.assertEqual((row[4], row[6].rstrip(b"\0")), (0xA5AA, b"phoe-os.tct2"))
+        self.assertEqual(data[HEADER.size + ENTRY.size * count :], stream.getvalue())
+        with self.assertRaises(ValueError):
+            resource_manifest(stream.getvalue(), "tns", False)
 
 
 class ResourceUpgrade(unittest.TestCase):

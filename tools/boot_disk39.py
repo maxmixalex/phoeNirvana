@@ -8,29 +8,42 @@ from zlib import crc32
 MAGIC = b"PNFILES1"
 ENTRY = struct.Struct("<4IHH16s")
 HEADER = struct.Struct("<8sII")
-# Directory keys used by the TI REL name lookup for these exact short names.
-PYLIB = {
-    "ti_hub.tns": 0x1400,
-    "ti_image.tns": 0x5333,
-    "ti_plotlib.tns": 0x8390,
-    "ti_rover.tns": 0x6303,
-    "ti_system.tns": 0xD537,
-}
+PYLIB = ("ti_hub.tns", "ti_image.tns", "ti_plotlib.tns", "ti_rover.tns", "ti_system.tns")
 DIR, PACKAGE, EMBED, LOG, FILE = range(5)
 
 
+def resource_key(name: str) -> int:
+    """REL directory key for the short ASCII names used by the installer."""
+    if not name or not name.isascii() or len(name) > 15:
+        raise ValueError("expected a short resource name")
+    value = 0
+    for ch in name.upper():
+        if not ch.isalnum() and ch not in "-_.":
+            raise ValueError("invalid resource name")
+        value = (((value << 1) | (value >> 15)) + (ord(ch) if ch.isalnum() else 0)) & 0xFFFF
+    return value
+
+
 def install_manifest(outer: bytes, noncas: bool, python_libraries: bool) -> bytes:
-    """Write file descriptors and their payloads, with no disk-size dependency."""
+    return resource_manifest(outer, "tco2" if noncas else "tcc2", python_libraries)
+
+
+def resource_manifest(outer: bytes, suffix: str, python_libraries: bool) -> bytes:
+    """Prepare resources independently from guest execution and PNOS identity."""
+    if suffix not in ("tco2", "tcc2", "tct2"):
+        raise ValueError("unknown resource edition")
     entries = bytearray()
     data = bytearray()
 
-    def add(kind: int, name: str, key: int, parent: int, body: bytes, at: int = -1) -> None:
+    def add(kind: int, name: str, parent: int, body: bytes, at: int = -1) -> None:
         if at == -1:
             at = len(data)
             if kind != LOG:
                 data.extend(body)
         entries.extend(
-            ENTRY.pack(kind, len(body), at, crc32(body), key, parent, name.encode("ascii"))
+            ENTRY.pack(
+                kind, len(body), at, crc32(body), resource_key(name), parent, name.encode("ascii")
+            )
         )
 
     with zipfile.ZipFile(io.BytesIO(outer)) as archive:
@@ -38,19 +51,13 @@ def install_manifest(outer: bytes, noncas: bool, python_libraries: bool) -> byte
         offset = outer.find(embed)
         if offset < 0:
             raise ValueError("embedresources.zip must be stored verbatim")
-        add(
-            PACKAGE,
-            "phoe-os.tco2" if noncas else "phoe-os.tcc2",
-            0xA5A0 if noncas else 0xA588,
-            0,
-            outer,
-        )
-        add(EMBED, "phoe-embed.zip", 0x973C, 0, embed, offset)
-        add(LOG, "phoe-log.bin", 0xA63C, 0, b"\xff" * (2 << 20))
+        add(PACKAGE, "phoe-os." + suffix, 0, outer)
+        add(EMBED, "phoe-embed.zip", 0, embed, offset)
+        add(LOG, "phoe-log.bin", 0, b"\xff" * (2 << 20))
         if python_libraries:
-            add(DIR, "documents", 0x900B, 0, b"")
-            add(DIR, "PyLib", 0x09CC, 4, b"")
+            add(DIR, "documents", 0, b"")
+            add(DIR, "PyLib", 4, b"")
             with zipfile.ZipFile(io.BytesIO(archive.read("resources.zip"))) as resources:
-                for name, key in PYLIB.items():
-                    add(FILE, name, key, 5, resources.read("documents/PyLib/" + name))
+                for name in PYLIB:
+                    add(FILE, name, 5, resources.read("documents/PyLib/" + name))
     return HEADER.pack(MAGIC, len(entries) // ENTRY.size, crc32(entries)) + entries + data
