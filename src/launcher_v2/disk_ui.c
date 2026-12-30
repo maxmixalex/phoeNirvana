@@ -527,8 +527,12 @@ static struct layout list_layout(unsigned count, unsigned mode, unsigned cursor,
     }
     return (struct layout){rows, top, line, start, shown};
 }
+static const char* missing_os(const struct pn_disk_progress* ui, unsigned k) {
+    return ui->mode == PN_MENU_BOOT && ui->missing_os ? ui->missing_os[k] : 0;
+}
 static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y, unsigned line,
-                     int highlight, unsigned mode) {
+                     int highlight, const struct pn_disk_progress* ui) {
+    unsigned mode = ui->mode;
     int boot = mode == PN_MENU_BOOT;
     rect(s, 20, y, 280, line, highlight ? BLUE : PAPER);
     unsigned x = 24;
@@ -541,15 +545,23 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
         x += system_list(mode) || k >= 9 ? 35 : 28;
     }
     const char* item = items[k];
+    const char* missing = missing_os(ui, k);
     char short_name[40];
-    if (boot && extent(item, CELL) > 39 * 7) {
+    if (boot && extent(item, CELL) > (missing ? 27u : 39u) * 7) {
         unsigned n = 0, at = 0;
         while (item[n]) {
             if (item[n] == '[')
                 at = n;
             n++;
         }
-        if (at && n - at < 34) {
+        if (missing && at && at <= PN_DISK_STEM + 1) {
+            /* Reserve the badge column. Keep the full name here and
+             * the required system in the caption when focused. */
+            for (unsigned j = 0; j < at - 1; ++j)
+                short_name[j] = item[j];
+            short_name[at - 1] = 0;
+            item = short_name;
+        } else if (at && n - at < 34) {
             unsigned len = 35 - (n - at);
             for (unsigned j = 0; j < len; ++j)
                 short_name[j] = item[j];
@@ -561,25 +573,44 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
         }
     }
     text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
+    if (missing) {
+        rect(s, 218, y + 1, 78, 13, GOLD);
+        text(s, missing[0] == '/' ? "CHECK PNRT" : "OS MISSING", 222, y + 3, INK, BOLD);
+    }
 }
-static void boot_caption(Screen* s, unsigned delay) {
-    rect(s, 0, 200, 320, 14, BLUE);
+static void boot_caption(Screen* s, unsigned delay, const char* missing) {
+    rect(s, 0, 200, 320, 28, BLUE);
+    if (missing) {
+        if (missing[0] == '/')
+            center(s, missing + 1, 201, GOLD, CELL);
+        else {
+            unsigned x = (320 - extent(missing, CELL) - 12 * 7) / 2;
+            x = text(s, "Copy ", x, 201, WHITE, CELL);
+            x = text(s, missing, x, 201, GOLD, CELL);
+            text(s, " to os/", x, 201, WHITE, CELL);
+        }
+        legend(s, 6, "[Enter] [Menu]", "Options");
+    } else {
+        legend(s, 6, "[Enter]", "Boot");
+        legend(s, 94, "[Menu]", "Options");
+    }
+    legend(s, 194, "[Scratchpad]", "Setup");
     if (delay) {
         char label[] = "Booting in 00s - Any key to stop";
         decimal(label + 11, delay);
         center(s, label, 201, GOLD, CELL);
-    } else
+    } else if (!missing)
         center(s, "[Up] [Down] Move     [Tab] Next", 201, WHITE, CELL);
 }
 static void list_box(Screen* s, const char* title, const char* detail, const char* const* items,
-                     unsigned count, unsigned focus, unsigned mode, unsigned delay,
-                     const struct layout* l) {
+                     unsigned count, unsigned focus, const struct pn_disk_progress* ui,
+                     unsigned delay, const struct layout* l) {
+    unsigned mode = ui->mode;
     window_box(s, title);
     if (mode == PN_MENU_LIST && count <= 6 && *detail)
         center(s, detail, 78, INK, CELL);
     for (unsigned i = 0; i < l->shown; i++)
-        list_row(s, items, l->start + i, l->top + i * l->line, l->line, l->start + i == focus,
-                 mode);
+        list_row(s, items, l->start + i, l->top + i * l->line, l->line, l->start + i == focus, ui);
     if (mode == PN_MENU_SYSTEMS) {
         if (!count)
             center(s, detail, 122, INK, CELL);
@@ -592,10 +623,7 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
             center(s, detail, 119, INK, BOLD);
             center(s, "Boot records are hidden.", 141, INK, CELL);
         }
-        boot_caption(s, delay);
-        legend(s, 6, "[Enter]", "Boot");
-        legend(s, 94, "[Menu]", "Options");
-        legend(s, 194, "[Scratchpad]", "Setup");
+        boot_caption(s, delay, missing_os(ui, focus));
     } else {
         center(s, count > 6 && *detail ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE,
                CELL);
@@ -716,7 +744,8 @@ static unsigned input(const volatile uint16_t* keys, struct pn_arrows* pad, unsi
     return keycode ? keycode : pn_arrows_poll(pad, now);
 }
 static void update_list(struct pnla_state* a, const char* const* items, struct layout* l,
-                        unsigned old, unsigned focus, unsigned mode, int caption, unsigned delay) {
+                        unsigned old, unsigned focus, const struct pn_disk_progress* ui,
+                        int caption, unsigned delay) {
     const struct pnla_ops* ops = a->ops;
     Screen* s = &a->render;
     if (old == focus && !caption)
@@ -733,14 +762,15 @@ static void update_list(struct pnla_state* a, const char* const* items, struct l
             unsigned k = l->start + i, y = l->top + i * l->line;
             if (start == l->start && k != focus && k != old)
                 continue;
-            list_row(s, items, k, y, l->line, k == focus, mode);
+            list_row(s, items, k, y, l->line, k == focus, ui);
             if (start == l->start)
                 ops->publish(a->owner, s->pixels, s->stride, y, l->line);
         }
         if (start != l->start)
             ops->publish(a->owner, s->pixels, s->stride, l->top, l->shown * l->line);
     }
-    if (caption) {
+    const char* missing = missing_os(ui, focus);
+    if (caption || missing != missing_os(ui, old)) {
         if (delay) {
             char digits[3] = {0};
             decimal(digits, delay);
@@ -749,8 +779,8 @@ static void update_list(struct pnla_state* a, const char* const* items, struct l
             rect(s, x, 201, 14, 11, BLUE);
             text(s, digits, x, 201, GOLD, CELL);
         } else
-            boot_caption(s, 0);
-        ops->publish(a->owner, s->pixels, s->stride, 200, 14);
+            boot_caption(s, 0, missing);
+        ops->publish(a->owner, s->pixels, s->stride, 200, delay ? 14 : 28);
     }
     ops->unlock(a->owner, mask);
 }
@@ -790,7 +820,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
         center(s, items[0], 138, WHITE, CELL);
         center(s, "[Enter] Select    [Esc] Back", 216, GOLD, CELL);
     } else
-        list_box(s, title, detail, items, count, cursor, ui->mode, seconds, &l);
+        list_box(s, title, detail, items, count, cursor, ui, seconds, &l);
     finish(a, &surf);
     if (busy)
         return 0;
@@ -807,7 +837,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
                 elapsed -= 32768u;
                 if (!--seconds)
                     return cursor + 1;
-                update_list(a, items, &l, cursor, cursor, ui->mode, 1, seconds);
+                update_list(a, items, &l, cursor, cursor, ui, 1, seconds);
             }
         }
         prev = now;
@@ -859,6 +889,6 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
             cursor = cursor + 1 < count ? cursor + 1 : 0;
         else if (c <= count && c <= 9)
             cursor = c - 1;
-        update_list(a, items, &l, old, cursor, ui->mode, cancel, 0);
+        update_list(a, items, &l, old, cursor, ui, cancel, 0);
     }
 }

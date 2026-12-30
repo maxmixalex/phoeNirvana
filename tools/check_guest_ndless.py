@@ -13,7 +13,7 @@ from pathlib import Path
 import unicorn as uc
 from boot_layers import recover
 from boot_package import ENTRY, OS, PROFILE, guest_directory, unpack
-from guest_ndless import R2023, UNAVAILABLE, phase_offset, profile_label
+from guest_ndless import R2023, UNAVAILABLE, phase_offset, profile_label, sdk_slot
 from unicorn import arm_const as arm
 
 # Pin this ABI test to the reference binary, independently from any private kit.
@@ -175,14 +175,14 @@ def check(build: Path, resource: Path) -> None:
             label = labels.pop((key, identity, family))
             version = label.split(b" ", 1)[0].decode()
             cas = key >> 24 == 0x1E
-            assert label == profile_label(version, cas)
-            index = R2023[version][0] + int(cas) * 2 if version in R2023 else None
+            assert label == profile_label(version, cas, exact=key >> 24 == 0x1F)
+            index = R2023[version][0] + sdk_slot(key >> 24) if version in R2023 else None
             img = unpack(files, Path(path.name), family=family)
             assert img[32:36] == raw[32:36]
             check_gate(img, family == 1, index is None)
             cpu = fixture(img)
             if family == 1 and index is not None:
-                table = select(cpu, bind_columns(cpu, content, cas), index)
+                table = select(cpu, bind_columns(cpu, content, cas or key >> 24 == 0x1F), index)
                 check_orientation(cpu, index)
             else:
                 table = select(cpu, content, index)

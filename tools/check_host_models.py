@@ -94,7 +94,7 @@ def files_and_services(m: Machine, files: Path) -> dict[int, BytesIO]:
     contents = {
         "/phoe/" + str(p.relative_to(files)): p
         for folder in ("runtime", "os")
-        for p in (files / folder).glob("*.tns")
+        for p in (files / folder).rglob("*.tns")
     }
     opened: dict[int, BytesIO] = {}
 
@@ -103,7 +103,7 @@ def files_and_services(m: Machine, files: Path) -> dict[int, BytesIO]:
         name = services[pc]
         result = 1
         if name == "pn_fopen":
-            # Discovery briefly opens a second stream for the link bank.
+            # Keep the stream for each release adapter independent.
             # Keep cursors independent and still catch unclosed streams.
             assert m.text(b) == "rb" and len(opened) < 2
             result = 2 if 1 in opened else 1
@@ -246,7 +246,7 @@ def check(build: Path) -> None:
             with file.open("rb") as f:
                 key = OS.unpack(f.read(OS.size))[1]
             edition = key >> 24
-            assert edition in (0x1D, 0x1E)
+            assert edition in (0x1D, 0x1E, 0x1F)
             cas = edition == 0x1E
             expected = cas == h.cas or (debug and h.product == 0x10 and cas)
             m.cpu.mem_write(PATH, b"/phoe/os/" + file.name.encode() + b"\0")
@@ -257,7 +257,7 @@ def check(build: Path) -> None:
                 assert m.call(fn, *args) == expected, (fn, h, file)
                 if expected:
                     assert m.read(INFO) == key and m.text(INFO + 20).endswith(
-                        " CAS" if cas else " Non-CAS"
+                        " Exact" if edition == 0x1F else " CAS" if cas else " Non-CAS"
                     )
             if not expected:
                 continue

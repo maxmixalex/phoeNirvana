@@ -116,6 +116,32 @@ struct pn_record {
 };
 #include "boot_disk39.inc"
 
+#ifdef PN_RESIDENT_SWITCH
+#include "pn_switch_io.h"
+#include "pn_switch.h"
+static int switch_terminated(const char* path, unsigned size) {
+    for (unsigned i = 0; i < size; ++i)
+        if (!path[i])
+            return 1;
+    return 0;
+}
+/* This path is read-only. In particular, do not resume an interrupted
+ * maintenance operation or delete a rollback copy on the active mount. */
+int pn_switch_inspect(struct pn_disk_progress* ui, unsigned* slot) {
+    struct pn_record r;
+    int missing;
+    if (!ui || !slot || !pn_switch_idle() || !ui->instance_id || !ui->os_id ||
+        !switch_terminated(ui->live, sizeof(ui->live)) ||
+        !switch_terminated(ui->payload, sizeof(ui->payload)) ||
+        !bd_inspect(ui->live, ui->cx, &r, 1, &missing) || r.id != ui->instance_id ||
+        r.os_id != ui->os_id || !pn_switch_probe(ui, r.sparse) || !pn_switch_idle())
+        return 0;
+    ui->sparse = r.sparse;
+    *slot = r.slot;
+    return 1;
+}
+#endif
+
 /* A failed update can lose the new preference, never the list. */
 struct preference {
     uint32_t tag, generation, last, delay, crc;
@@ -207,7 +233,8 @@ struct browser {
     struct preference note;
     char boot[128], os[128];
     struct system_image images[MAX_OS];
-    /* Reuse these rows in the selector and Settings, never on the stock stack. */
+    /* Reuse these rows in Boot Manager, the selector and Settings. */
+    _Static_assert(MAX_OS > MAX_RECORDS, "Need room for the Create row");
     const char* choices[MAX_OS];
     /* OS enumeration finishes before any disks are visited. */
     union {
@@ -344,7 +371,7 @@ static int discover(struct browser* b, int disks) {
                 d->os = os;
                 put(d->name, name);
                 put(d->label, name);
-                put(d->label + length(name), os < b->systems ? " [" : " [! ");
+                put(d->label + length(name), " [");
                 put(d->label + length(d->label), b->images[os].info.label);
                 put(d->label + length(d->label), "]");
             } else {
@@ -382,12 +409,79 @@ static int resolve(struct browser* b, const struct instance* d) {
     if (!join(ui->live, sizeof(ui->live), b->boot, d->name) ||
         !join(ui->live, 126, ui->live, DISK_FILE))
         return 0;
-    put(ui->payload, b->images[d->os].file);
+    put(ui->payload, d->os < b->systems ? b->images[d->os].file : "");
     put(ui->disk_name, d->name);
     ui->instance_id = d->disk.id;
     ui->os_id = b->images[d->os].info.os_id;
     return 1;
 }
+#ifdef PN_RESIDENT_SWITCH
+/* Capture from the final sorted Boot Manager list. No second registry or
+ * discovery pass, and no maintenance actions under a live mount. */
+static void snapshot_choices(const struct browser* b, struct pn_switch_choices* list) {
+    _Static_assert(PN_SWITCH_ROWS == MAX_RECORDS, "shared record limit");
+    memset(list, 0, sizeof(*list));
+    list->product = b->ui->product;
+    put(list->boot, b->boot);
+    for (unsigned i = 0; i < b->count; i++) {
+        const struct instance* d = b->records + i;
+        if (d->os >= b->systems || (d->disk.sparse && !b->sparse))
+            continue;
+        const struct system_image* image = b->images + d->os;
+        struct pn_switch_choice* target = list->rows + list->count++;
+        target->instance = d->disk.id;
+        target->os = image->info.os_id;
+        put(target->record, d->name);
+        put(target->label, d->label);
+        put(target->payload, image->file);
+    }
+}
+
+int pn_switch_pick(struct pn_disk_progress* ui, const struct pn_switch_choices* list,
+                   uint32_t running) {
+    if (!ui || !ui->menu || !running || !list || !list->count || list->count > PN_SWITCH_ROWS ||
+        ui->product != list->product || !switch_terminated(list->boot, sizeof(list->boot)))
+        return 0;
+    const char* items[PN_SWITCH_ROWS];
+    unsigned char index[PN_SWITCH_ROWS];
+    unsigned count = 0, active = 0;
+    for (unsigned i = 0; i < list->count; i++) {
+        const struct pn_switch_choice* row = list->rows + i;
+        if (!row->instance || !row->os || !switch_terminated(row->record, sizeof(row->record)) ||
+            !pn_stem_ok(row->record, length(row->record)) ||
+            !switch_terminated(row->label, sizeof(row->label)) ||
+            !switch_terminated(row->payload, sizeof(row->payload)))
+            return 0;
+        for (unsigned j = 0; j < i; j++)
+            if (list->rows[j].instance == row->instance)
+                return 0;
+        if (row->instance == running) {
+            active++;
+            continue;
+        }
+        items[count] = row->label;
+        index[count++] = (unsigned char)i;
+    }
+    if (active != 1 || !count)
+        return 0;
+    ui->mode = PN_MENU_PICK_SYSTEM;
+    ui->can_back = 1;
+    ui->countdown = ui->cursor = ui->remember = 0;
+    int picked = ui->menu(ui, "Boot Manager", "Switch Operating System", items, count);
+    if (picked <= 0 || (unsigned)picked > count)
+        return 0;
+    const struct pn_switch_choice* target = list->rows + index[picked - 1];
+    if (!join(ui->live, 128, list->boot, target->record) ||
+        !join(ui->live, 126, ui->live, DISK_FILE))
+        return 0;
+    put(ui->payload, target->payload);
+    put(ui->disk_name, target->record);
+    ui->instance_id = target->instance;
+    ui->os_id = target->os;
+    return 1;
+}
+#endif
+
 static int alert(struct browser* b, const char* title, const char* desc) {
     const char* items[1];
     items[0] = "OK";
@@ -997,7 +1091,10 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
         unsigned count = b->systems ? 5 : 4;
         for (unsigned i = 0; i < count; ++i)
             menu[i] = items[map[i] - 1];
-        action = ui->menu(ui, "OS Package Missing", d->name, menu, count);
+        const char* required = b->images[d->os].file;
+        action = required[0] ? ui->menu(ui, "Check Guest Runtime", required + 1, menu, count)
+                             : ui->menu(ui, "OS Package Missing",
+                                        "Copy .pnos.tns to os/ and relaunch.", menu, count);
         if (action > 0)
             action = map[action - 1];
     } else
@@ -1095,9 +1192,22 @@ static int manager(struct browser* b) {
         uint32_t id = b->catalog.ids[i];
         if (find_os(b, id) != b->systems)
             continue;
-        struct pn_os_info* info = &b->images[b->known++].info;
+        struct system_image* absent = b->images + b->known++;
+        struct pn_os_info* info = &absent->info;
         info->os_id = id;
         memcpy(info->label, b->catalog.profiles[i].label, sizeof(info->label));
+        absent->file[0] = 0;
+        if (b->catalog.missing[i / 32] & (1u << (i % 32))) {
+            unsigned n = 0, dots = 0;
+            while (n < sizeof(info->label) && info->label[n] && info->label[n] != ' ') {
+                if (info->label[n] == '.' && ++dots == 2)
+                    break;
+                ++n;
+            }
+            put(absent->file, "/runtime/guests/");
+            memcpy(absent->file + 16, info->label, n);
+            put(absent->file + 16 + n, ".pnrt.tns");
+        }
     }
     if (b->known)
         (void)pn_mkdir(b->boot, 0700);
@@ -1112,18 +1222,26 @@ static int manager(struct browser* b) {
         ui->cursor = 0;
         ui->countdown = 0;
         for (unsigned i = 0; i < b->count; i++) {
-            items[i] = b->records[i].label;
-            if (b->records[i].disk.id == selected) {
+            const struct instance* d = b->records + i;
+            const struct system_image* image = b->images + d->os;
+            b->choices[i] = d->os < b->systems ? 0
+                            : image->file[0]   ? image->file
+                                               : image->info.label;
+            items[i] = d->label;
+            if (d->disk.id == selected) {
                 ui->cursor = i;
-                if (first && b->records[i].os < b->systems)
+                if (first && !b->choices[i])
                     ui->countdown = b->note.delay;
             }
         }
         items[b->count] = "Create New Boot Record...";
+        b->choices[b->count] = 0;
         first = 0;
         ui->mode = PN_MENU_BOOT;
+        ui->missing_os = b->choices;
         const char* detail = b->systems ? "" : issue_text(b);
         int rc = ui->menu(ui, "Boot Manager", detail, items, b->count + 1);
+        ui->missing_os = 0;
         ui->mode = PN_MENU_LIST;
         ui->countdown = 0;
         unsigned k = ui->cursor;
@@ -1194,6 +1312,13 @@ int pn_disk_select(const char* source, uint8_t* scratch, const struct pnnest_han
     b->ui = ui;
     b->host = host;
     int rc = manager(b);
+#ifdef PN_RESIDENT_SWITCH
+    if (ui->switch_choices) {
+        ui->switch_choices->count = 0;
+        if (rc >= 0)
+            snapshot_choices(b, ui->switch_choices);
+    }
+#endif
     pn_free(b);
     return rc;
 }

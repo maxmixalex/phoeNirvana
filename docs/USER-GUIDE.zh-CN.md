@@ -1,20 +1,15 @@
-# phoeNirvana W64 · 使用说明
+# phoeNirvana W65 · CM / CX 使用说明
 
-## 从旧版更新
+## 更新现有安装
 
-回到原厂，先备份重要文档。保留 `boot/` 和 `os/`。从 W54 至 W63 更新，复制或覆盖以下四个文件。
+1. 在客体主页按 [5] → [9]，等原厂系统启动。把重要记录的整个文件夹备份到电脑。保留原有的 `boot/` 和 `os/`。
+2. 选一套更新包。用一代 CX 非 CAS 运行 CAS 时选 **CX-debug**，其他情况用标准版。把 `phoe/` 里的 `launcher.tns` 和 `runtime/` 放到原启动器所在目录，允许覆盖同名文件。不要混用两套版本。
+3. 原厂空间够用时直接复制整个 `runtime/`。空间紧张时，保留 `host.pnrt.tns`、`guest.pnrt.tns` 和 `guests/` 子目录中用到的次版本。例如同时运行 5.4.0.257 和 6.4.0.74，只需 `guests/5.4.pnrt.tns` 和 `guests/6.4.pnrt.tns`。旧的 `runtime/links.pnrt.tns` 可以删除。
+4. 打开启动器。现有 W54–W64 系统包和虚拟盘可继续用，无需重装。若仍用 W39–W53 的 6.4 CAS 包，请换为完整版中的 `os/6.4.0.74-cas.pnos.tns`。
 
-- `launcher.tns`
-- `runtime/host.pnrt.tns`
-- `runtime/guest.pnrt.tns`
-- `runtime/links.pnrt.tns`
+**OS MISSING** 表示缺少该记录的系统。把所示版本和版别的 `.pnos.tns` 放回 `os/`。**CHECK PNRT** 表示适配包缺失或不匹配，按屏幕下方的路径补回同一套运行时中的文件。重新打开启动器即可。两种情况都保留磁盘，按 [Enter] 仍可管理记录。
 
-标准包和调试包二选一。如果现在用非 CAS 的 CX 跑 CAS，继续用 **CX-debug**。更新后只看见 **Create New Boot Record** 时，先看 `runtime/` 里是否漏传了新增的 `links.pnrt.tns`。不用重建磁盘。
-
-更早版本请使用完整包，复制启动器和完整的 `runtime/` 目录。用 W39 至 W53 的 6.4 CAS 文件时，另换上 `os/6.4.0.74-cas.pnos.tns`。6.4 非 CAS 文件可沿用。无需重建虚拟盘。
-在一代 CX 非 CAS 上试 CAS，选调试更新包。按 [Scratchpad] 打开 **About phoeNirvana**，显示 **Debug SHA** 即为调试版。再到 **Operating Systems** 查看列表。
-
-启动器只检查文件格式、兼容性和传输错误。请自行选择 OS 和运行文件的来源。
+W65 切换系统仍需先回原厂。直接切换尚在仿真中。
 
 ## 选系统
 
@@ -79,12 +74,14 @@
 - **Reinstall Operating System...** 用同版本系统包重装资源。**Upgrade Operating System...** 可选其他兼容版本，包括降级。
 - **Delete...** 先确认记录名，再确认要永久删除的目录。两次都选 [Yes] 会连同磁盘、文档、Ndless 和 Nest 中的文件一起删除。按 [Esc] 或 [N] 可在确认时取消。出现 **Deleting Boot Record** 后请等它回到列表。
 
-电脑上的 `phoeNirvana.html` 可选。打开后先选 `phoe/os/` 中对应的 `.pnos.tns`，再选示例和 Python 库。需补回缺失资源时提供同版同类型的原厂更新包。把生成的文件放到 `phoe/os/`。同版只显示资源较多的一份，改用精简版前先移走完整版。已有盘不会自动重装。
+完整包默认保留原厂示例和该版本自带的 Python 库。想省空间，在电脑上用 `phoeNirvana.html` 打开要传的 PNOS，取消不需要的选项并另存。保留一份原包在电脑上，手持机只放你选的那份。同版多份并存时，启动器会优先选择资源较多的一份。
+
+已经建盘的记录不会随 PNOS 自动改变。想采用新资源，先备份该记录，换上新 PNOS，再选 **Reinstall Operating System...**。旧 6.4 CAS 包想补示例，直接用 W65 完整包内的同版本文件。
 
 ## 升级和降级
 
-1. 回原厂，将这条记录的文件夹备份到电脑。复制目标 PNOS 到 `os/`。空间紧张时，先把旧 PNOS 移到电脑，保留一份备份。
-2. 选中记录按 [Menu] → **Upgrade Operating System...**，选目标版本并确认。移走旧 PNOS 后，受支持的记录会标上 `!`，选中它按 [Enter] 也能进入升级。使用旧包的其他记录要等你放回旧 PNOS 才能启动。
+1. 回原厂，将这条记录的文件夹备份到电脑。复制目标 PNOS 到 `os/`，并确认 `runtime/guests/` 里有对应次版本。空间紧张时，先把旧 PNOS 移到电脑，保留一份备份。
+2. 选中记录按 [Menu] → **Upgrade Operating System...**，选目标版本并确认。移走旧 PNOS 后，该记录会标上 **OS MISSING**，选中它按 [Enter] 也能进入升级。使用旧包的其他记录要等你放回旧 PNOS 才能启动。
 3. 等待返回列表再启动。升级会保留文档，降级后旧系统可能打不开新文档。若提示空间不足，先腾出一些空间。稀疏盘会优先复用已有空间，升级时需临时存放要替换的系统资源，建议原厂多留约 8 MiB。定长盘内空闲足够时通常只需少量临时空间。
 
 **操作中断**　保留记录目录内全部文件，重新打开启动器，让它完成恢复。不要手动删除或改名 `update`、`updating`、`expand`、`expanding` 开头的文件。如果记录仍未恢复，停止写入并保留现场。

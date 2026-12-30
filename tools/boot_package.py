@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 from zlib import crc32
 
-from boot_disk39 import install_manifest
+from boot_disk39 import stock_resources
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from guest_ndless import bind_ndless, profile_label
 from resident_fast import install_cm_poll, install_resident_fast
@@ -24,8 +24,8 @@ PROFILE = struct.Struct("<I32s28s")
 HOST_TAG = b"PNHOST02"
 GUEST_TAG = b"PNGUES05"
 LARGE_GUEST_TAG = b"PNGUES06"
-COMPACT_TAG = b"PNGUES07"
-LINK_TAG = b"PNLINK01"
+COMPACT_TAG = b"PNGUES08"
+MODULE_TAG = b"PNADPT1"
 FILE_LIMIT = 512 * 1024
 LINK = struct.Struct("<4I")
 ROW_SIZE = 4 + PROFILE.size + 128 + 12 + LINK.size
@@ -38,6 +38,9 @@ RUNTIME_SLOTS = 3 * SMALL_SLOTS
 INDEX_BYTES = 16 + HOST_SLOTS * ENTRY.size
 GUEST_BYTES = 16 + SMALL_SLOTS * ENTRY.size
 LARGE_GUEST_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
+
+
+POOL_START = LARGE_GUEST_BYTES + (4 + PROFILE.size) * RUNTIME_SLOTS
 
 
 class Binding(NamedTuple):
@@ -152,101 +155,141 @@ def bundle(
     return bytes(index + struct.pack("<I", crc32(index)) + data)
 
 
-def compact_catalog(source: bytes) -> tuple[bytes, bytes]:
-    """Lay out the fixed records first. Only a chosen binding needs its edit block."""
+def module_name(label: bytes) -> str:
+    version = label.partition(b" ")[0].decode("ascii")
+    fields = version.split(".")
+    if len(fields) != 4 or not all(f.isdigit() for f in fields):
+        raise ValueError("expected a four-part release number")
+    return ".".join(fields[:2]) + ".pnrt.tns"
+
+
+def release_catalog(source: bytes) -> tuple[bytes, dict[str, bytes]]:
+    """Index available profiles, and put executable bindings in semantic packages.
+
+    The index, unlike the adapters, is also useful without an installed OS
+    (e.g. replacing a removed system on a space-constrained handheld).
+    """
     from lz4.block import compress
 
     size, mode = guest_directory(source)
-    records = []
-    by_family: dict[int, list[bytes]] = {}
+    groups: dict[str, list[tuple[int, int, int, int, bytes, bytes, bytes, bytes]]] = {}
     for key, pos, length, cut in ENTRY.iter_unpack(source[8 : size - 8]):
         if not key:
             continue
-        family, _, _ = PROFILE.unpack_from(source, pos - PROFILE.size)
+        profile = source[pos - PROFILE.size : pos]
+        _, _, label = PROFILE.unpack(profile)
         a, b, packed = SPANS.unpack_from(source, pos + 128)
         local = pos + 128 + SPANS.size
         edits = source[local : local + length - 128 - cut - packed]
         if not 0 < len(edits) <= 65535:
             raise ValueError("guest edit block outside handheld bounds")
-        by_family.setdefault(family, []).append(edits)
-        records.append((key, pos, length, cut, family, a, b, packed, edits))
-
-    def encode(block: bytes, base: bytes) -> bytes:
-        return bytes(
-            compress(block, mode="high_compression", compression=11, store_size=False, dict=base)
+        groups.setdefault(module_name(label), []).append(
+            (key, pos, length, cut, profile, source[a : a + cut], source[b : b + packed], edits)
         )
 
-    # A dictionary is one real edit block. Choose a representative by total
-    # encoded size, with no release names, board IDs or order dependencies.
-    anchors: dict[int, bytes] = {}
-    for family, blocks in by_family.items():
-        anchors[family] = min(
-            sorted(set(blocks)),
-            key=lambda d: len(d) + sum(len(encode(x, d)) for x in blocks if x != d),
-        )
-    links = bytearray(LINK_TAG)
+    # Reserve a constant prefix. Adding an OS to the directory never moves
+    # code, dictionaries or private offsets of existing release packages.
     directory = bytearray(COMPACT_TAG)
     rows = bytearray()
     pool = bytearray()
-    base = LARGE_GUEST_BYTES + ROW_SIZE * len(records)
     offsets: dict[bytes, int] = {}
+    modules = {}
 
     def intern(data: bytes) -> int:
         if data not in offsets:
-            offsets[data] = base + len(pool)
+            offsets[data] = POOL_START + len(pool)
             pool.extend(data)
         return offsets[data]
 
-    for key, pos, length, cut, family, a, b, packed, edits in records:
-        spans = SPANS.pack(intern(source[a : a + cut]), intern(source[b : b + packed]), packed)
-        anchor = anchors[family]
-        offset = intern(anchor)
-        delta = encode(edits, anchor) if edits != anchor else b""
-        if len(delta) > 65535:
-            raise ValueError("compressed guest edit block outside handheld bounds")
-        # Keep each block within a single file, including after future additions.
-        end = (len(links) - 1) // FILE_LIMIT * FILE_LIMIT + FILE_LIMIT
-        if len(links) + len(delta) > end:
-            links.extend(bytes(end - len(links)))
-            links.extend(LINK_TAG)
-        link = LINK.pack(offset, len(anchor), len(links) if delta else len(LINK_TAG), len(delta))
-        links.extend(delta)
-        directory.extend(
-            ENTRY.pack(key, LARGE_GUEST_BYTES + len(rows) + 4 + PROFILE.size, length, cut)
+    ordered = sorted(groups, key=lambda s: tuple(map(int, s.split(".")[:2])))
+    # Train on a fixed prefix of the earliest releases. Newer packages
+    # cannot change the dictionary, even as the catalog grows.
+    seeds: dict[int, list[bytes]] = {}
+    for name in ordered:
+        for row in sorted(groups[name], key=lambda r: (r[0], PROFILE.unpack(r[4])[0])):
+            family = PROFILE.unpack(row[4])[0]
+            sample = seeds.setdefault(family, [])
+            if len(sample) < 8:
+                sample.append(row[-1])
+
+    def encode(data: bytes, dictionary: bytes) -> bytes:
+        return (
+            bytes(
+                compress(
+                    data, mode="high_compression", compression=11, store_size=False, dict=dictionary
+                )
+            )
+            if data != dictionary
+            else b""
         )
-        row = source[pos - PROFILE.size : pos + 128] + spans + link
-        rows.extend(struct.pack("<I", crc32(struct.pack("<I", key) + row)))
-        rows.extend(row)
+
+    def representative(sample: list[bytes]) -> bytes:
+        return min(
+            sample,
+            key=lambda block: len(block) + sum(len(encode(other, block)) for other in sample),
+        )
+
+    anchors = {k: representative(v) for k, v in seeds.items()}
+    for name in ordered:
+        records = sorted(groups[name], key=lambda row: (row[0], PROFILE.unpack(row[4])[0]))
+        if len(records) > RUNTIME_SLOTS:
+            raise ValueError("too many bindings in one release")
+        module = bytearray(MODULE_TAG + bytes([len(records)]))
+        directory_size = 16 + ENTRY.size * len(records)
+        parts = bytearray()
+        payload = bytearray()
+        for key, pos, length, cut, profile, prefix, suffix, edits in records:
+            family, _, _ = PROFILE.unpack(profile)
+            base = anchors[family]
+            spans = SPANS.pack(intern(prefix), intern(suffix), len(suffix))
+            delta = encode(edits, base)
+            if len(delta) > 65535:
+                raise ValueError("compressed edit block outside handheld bounds")
+            link = LINK.pack(
+                intern(base),
+                len(base),
+                directory_size + len(records) * ROW_SIZE + len(payload),
+                len(delta),
+            )
+            payload.extend(delta)
+            at = directory_size + len(parts) + 4 + PROFILE.size
+            module.extend(ENTRY.pack(key, at, length, cut))
+            body = profile + source[pos : pos + 128] + spans + link
+            parts.extend(struct.pack("<I", crc32(struct.pack("<I", key) + body)) + body)
+            # The roster carries no system-specific executable code or offsets
+            # into another file. Only the chosen adapter needs to be opened.
+            directory.extend(
+                ENTRY.pack(key, LARGE_GUEST_BYTES + len(rows) + 4 + PROFILE.size, length, cut)
+            )
+            rows.extend(struct.pack("<I", crc32(struct.pack("<I", key) + profile)) + profile)
+        module = module + struct.pack("<I", mode)
+        modules[name] = bytes(module + struct.pack("<I", crc32(module)) + parts + payload)
     directory = directory.ljust(LARGE_GUEST_BYTES - 8, b"\0") + struct.pack("<I", mode)
     directory.extend(struct.pack("<I", crc32(directory)))
-    catalog = bytes(directory + rows + pool)
-    if len(catalog) > FILE_LIMIT or len(links) > 9 * FILE_LIMIT:
-        raise ValueError(f"guest runtime exceeds layout bounds ({len(catalog)}, {len(links)})")
-    return catalog, bytes(links)
+    catalog = bytes((directory + rows).ljust(POOL_START, b"\0") + pool)
+    if max(map(len, [catalog, *modules.values()])) > FILE_LIMIT:
+        raise ValueError("runtime component exceeds 512 KiB")
+    return catalog, modules
 
 
-def decode_edits(guest: bytes, links: bytes, local: int, own: int) -> bytes:
+def decode_edits(guest: bytes, module: bytes, local: int, own: int) -> bytes:
     from lz4.block import decompress
 
-    a, n, b, m = LINK.unpack_from(guest, local)
-    bank, offset = divmod(b, FILE_LIMIT)
+    a, n, b, m = LINK.unpack_from(module, local)
     if (
         not 0 < own <= 65535
         or not 0 < n <= 65535
-        or a < LARGE_GUEST_BYTES
+        or a < POOL_START
         or a + n > len(guest)
-        or bank >= 9
-        or offset < len(LINK_TAG)
-        or offset + m > FILE_LIMIT
+        or b < guest_directory(module)[0] + module[7] * ROW_SIZE
         or m > 65535
-        or b + m > len(links)
-        or not links.startswith(LINK_TAG, bank * FILE_LIMIT)
+        or b + m > len(module)
     ):
-        raise ValueError("invalid runtime links")
+        raise ValueError("invalid adapter data")
     anchor = guest[a : a + n]
     if m:
         try:
-            data = bytes(decompress(links[b : b + m], uncompressed_size=own, dict=anchor))
+            data = bytes(decompress(module[b : b + m], uncompressed_size=own, dict=anchor))
         except RuntimeError as exc:
             raise ValueError("damaged edit block") from exc
     else:
@@ -256,6 +299,25 @@ def decode_edits(guest: bytes, links: bytes, local: int, own: int) -> bytes:
     return data
 
 
+def read_module(runtime: Path, guest: bytes, key: int, identity: bytes) -> bytes:
+    size, mode = guest_directory(guest)
+    for product, pos, _, _ in ENTRY.iter_unpack(guest[8 : size - 8]):
+        if product != key:
+            continue
+        _, match, label = PROFILE.unpack_from(guest, pos - PROFILE.size)
+        if match != identity:
+            continue
+        module = (runtime / "guests" / module_name(label)).read_bytes()
+        if (
+            not module.startswith(MODULE_TAG)
+            or catalog_mode(module) != mode
+            or len(module) > FILE_LIMIT
+        ):
+            raise ValueError("wrong release adapter")
+        return module
+    raise ValueError("OS missing from runtime catalog")
+
+
 def guest_directory(data: bytes) -> tuple[int, int]:
     """Return the checked directory length and build mode, excluding any payload."""
     size = {
@@ -263,6 +325,8 @@ def guest_directory(data: bytes) -> tuple[int, int]:
         LARGE_GUEST_TAG: LARGE_GUEST_BYTES,
         COMPACT_TAG: LARGE_GUEST_BYTES,
     }.get(data[:8])
+    if len(data) >= 8 and data.startswith(MODULE_TAG) and 0 < data[7] <= RUNTIME_SLOTS:
+        size = 16 + ENTRY.size * data[7]
     if size is None or len(data) < size:
         raise ValueError("guest catalog format mismatch")
     mode, checksum = struct.unpack_from("<II", data, size - 8)
@@ -282,12 +346,18 @@ def resolve_runtime(
     identity: bytes,
     family: int | None = None,
     *,
-    links: bytes = b"",
+    module: bytes = b"",
 ) -> tuple[bytes, bytes, int]:
     """Select the same resident and guest as the handheld, in any directory order."""
 
     directory_bytes, _ = guest_directory(guest)
     compact = guest.startswith(COMPACT_TAG)
+    shared = guest
+    if compact:
+        if not module.startswith(MODULE_TAG) or catalog_mode(module) != catalog_mode(guest):
+            raise ValueError("expected matching adapter")
+        guest = module
+        directory_bytes = guest_directory(module)[0]
     extra = LINK.size if compact else 0
     if len(host) < INDEX_BYTES or host[:8] != HOST_TAG:
         raise ValueError("invalid runtime directory")
@@ -333,19 +403,19 @@ def resolve_runtime(
             if (
                 own < lead
                 or (not compact and local + own > len(guest))
-                or min(a, b) < directory_bytes
-                or a + split_at > len(guest)
-                or b + packed > len(guest)
+                or min(a, b) < (POOL_START if compact else directory_bytes)
+                or a + split_at > len(shared)
+                or b + packed > len(shared)
             ):
                 raise ValueError("invalid shared guest span")
             edits = (
-                decode_edits(guest, links, local, own) if compact else guest[local : local + own]
+                decode_edits(shared, module, local, own) if compact else guest[local : local + own]
             )
             body = (
                 guest[pos : pos + 128]
-                + guest[a : a + split_at]
+                + shared[a : a + split_at]
                 + edits[:lead]
-                + guest[b : b + packed]
+                + shared[b : b + packed]
                 + edits[lead:]
             )
             pairs.append((host[start : start + size], body, split_at))
@@ -367,22 +437,6 @@ def cm_sram(cm: Path) -> None:
         subprocess.run(cmd, check=True, cwd=cm)
 
 
-def link_name(bank: int) -> str:
-    return f"link{bank + 1}.pnrt.tns" if bank else "links.pnrt.tns"
-
-
-def read_links(runtime: Path) -> bytes:
-    data = bytearray()
-    for bank in range(9):
-        path = runtime / link_name(bank)
-        if bank and not path.exists():
-            break
-        data.extend(path.read_bytes())
-        if len(data) % FILE_LIMIT:
-            break
-    return bytes(data)
-
-
 def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
     """Reconstruct the shipped image from the same four streams as the SRAM decoder."""
     os_file = (files / "os" / path).read_bytes()
@@ -397,7 +451,7 @@ def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
         key,
         identity,
         family,
-        links=read_links(runtime) if index.startswith(COMPACT_TAG) else b"",
+        module=read_module(runtime, index, key, identity) if index.startswith(COMPACT_TAG) else b"",
     )
     if guest[:4] != b"PNCZ" or not 0 < split < len(guest) - 128:
         raise ValueError("invalid guest runtime")
@@ -435,7 +489,11 @@ def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False
         with path.open("rb") as f:
             meta = f.read(OS.size)
         tag, key, *_, identity, checksum = OS.unpack(meta)
-        if tag != b"PNOS0001" or crc32(meta[:-4]) != checksum or key >> 24 not in (0x1D, 0x1E):
+        if (
+            tag != b"PNOS0001"
+            or crc32(meta[:-4]) != checksum
+            or key >> 24 not in (0x1D, 0x1E, 0x1F)
+        ):
             raise ValueError(f"invalid PNOS header: {path}")
         item = [version, identity.hex()]
         if catalog.setdefault(key, item) != item:
@@ -448,7 +506,7 @@ def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False
             or struct.unpack_from("<I", header, 108)[0] != family
         ):
             raise ValueError("runtime header does not match host family")
-        label = profile_label(version, key >> 24 == 0x1E)
+        label = profile_label(version, key >> 24 == 0x1E, exact=key >> 24 == 0x1F)
         profiles.append(PROFILE.pack(family, identity, label))
         guests.append((key, header + prefix + suffix, len(prefix)))
     host_bytes = bundle(HOST_TAG, [(k, v, 0) for k, v in sorted(residents.items())])
@@ -462,10 +520,11 @@ def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False
     runtime_dir.mkdir(parents=True, exist_ok=True)
     if len(host_bytes) > FILE_LIMIT:
         raise ValueError("host runtime exceeds 512 KiB")
-    if len(guest_bytes) > FILE_LIMIT:
-        guest_bytes, links = compact_catalog(guest_bytes)
-        for at in range(0, len(links), FILE_LIMIT):
-            (runtime_dir / link_name(at // FILE_LIMIT)).write_bytes(links[at : at + FILE_LIMIT])
+    guest_bytes, modules = release_catalog(guest_bytes)
+    adapters = runtime_dir / "guests"
+    adapters.mkdir(exist_ok=True)
+    for name, data in modules.items():
+        (adapters / name).write_bytes(data)
     (runtime_dir / "host.pnrt.tns").write_bytes(host_bytes)
     (runtime_dir / "guest.pnrt.tns").write_bytes(guest_bytes)
 
@@ -554,14 +613,14 @@ def prepare(
         link_return(target, out, name, symbols, bool(cx))
         bind_edition(target, bool(cx), key)
         version = "6.4.0.74"
-        bind_ndless(target, bool(cx), version, key >> 24 == 0x1E)
+        bind_ndless(target, bool(cx), version, key >> 24 == 0x1E, exact=key >> 24 == 0x1F)
         header, tail = runtime(main, bytes(target), bool(cx), shared=common)
         prefix, host, suffix = split(tail)
-        section = install_manifest(
-            (source / "resources.zip").read_bytes(), bool(cx), python_libraries=True
+        resources = stock_resources(
+            (source / "resources.zip").read_bytes(), "tco2" if cx else "tcc2"
         )
         path = files / "os" / (name + ".pnos.tns")
-        path.write_bytes(pnos(key, main, undo, identity, section, 3 if cx else 1))
+        path.write_bytes(pnos(key, main, undo, identity, resources.manifest, resources.mask))
         bindings.append(Binding(1 if cx else 2, version, path, header, prefix, host, suffix))
         print(
             name,
@@ -580,7 +639,14 @@ def prepare(
         data = path.read_bytes()
         _, key, n, inverse, *_, identity, _ = OS.unpack_from(data)
         stem = path.name.removesuffix(".pnos.tns")
-        version = stem.removesuffix("-cas")
+        edition_suffix = {0x1D: "", 0x1E: "-cas", 0x1F: "-exact"}[key >> 24]
+        version = stem.removesuffix(edition_suffix)
+        if (
+            not stem.endswith(edition_suffix)
+            or version.count(".") != 3
+            or not all(v.isdigit() for v in version.split("."))
+        ):
+            raise ValueError(f"wrong edition or release name for {stem}")
         body = data[128 : 128 + n]
         raw = recover(body, data[128 + n : 128 + n + inverse])
         if digest(raw) != identity:
@@ -612,7 +678,7 @@ def prepare(
             linked = bytearray(image)
             link_return(linked, out, stem, symbols, family == 1)
             bind_edition(linked, family == 1, key)
-            bind_ndless(linked, family == 1, version, key >> 24 == 0x1E)
+            bind_ndless(linked, family == 1, version, key >> 24 == 0x1E, exact=key >> 24 == 0x1F)
             header, tail = runtime(body, bytes(linked), family == 1, inverse=extra, shared=common)
             prefix, host, suffix = split(tail)
             bindings.append(Binding(family, version, path, header, prefix, host, suffix))
@@ -663,11 +729,14 @@ if __name__ == "__main__":
             old_catalog = stream.read(LARGE_GUEST_BYTES)
             if catalog_mode(old_catalog) != int(args.debug_allow_cas):
                 raise ValueError("standard and debug catalogs cannot be mixed")
-        if (
-            not old_catalog.startswith(COMPACT_TAG)
-            and (args.output / "files/runtime/links.pnrt.tns").is_file()
-        ):
-            raise ValueError("the first compact catalog also requires a launcher update")
+        if not old_catalog.startswith(COMPACT_TAG):
+            raise ValueError("release packages require a matching launcher format")
+        for path in (args.output / "files/runtime").rglob("*.pnrt.tns"):
+            if path.name == "host.pnrt.tns":
+                continue
+            old = base / path.relative_to(args.output)
+            if old.is_file() and old.read_bytes() == path.read_bytes():
+                path.unlink()
         host = Path("files/runtime/host.pnrt.tns")
         if (args.output / host).read_bytes() != (base / host).read_bytes():
             raise ValueError("host runtime changed, rebuild the installation")

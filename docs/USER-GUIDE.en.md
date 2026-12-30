@@ -1,10 +1,10 @@
-# phoeNirvana W64 on CM and CX
+# phoeNirvana W65 on CM and CX
 
-This is a development build. Back up your records and keep the previous release.
+Back up important records before updating. Use [5] → [9] to return to the original OS. Keep `boot/` and `os/` in place. Copy `launcher.tns` and `runtime/` from one W65 package into the existing launcher directory. Use the CX-debug package to test a CAS guest on a non-CAS CX. Use the standard package otherwise.
 
-To update from W54–W63, keep `boot/` and `os/`. Copy `launcher.tns` and all three files from `runtime/` in the same package. Choose either the standard or CX debug package.
+Keep both `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. You can save space by transferring only the files you need in `runtime/guests/`. For instance, `5.4.pnrt.tns` covers both 5.4.0.257 and 5.4.0.259 in both editions. Remove the old `runtime/links.pnrt.tns` if present. Existing W54–W64 PNOS packages and disks still work.
 
-**Only Create New Boot Record appears after updating** — Check for `host.pnrt.tns`, `guest.pnrt.tns` and the new `links.pnrt.tns` under `runtime/`. Check the launcher SHA under [Scratchpad] → About phoeNirvana. Records reappear once the launcher recognizes the installed systems.
+**OS MISSING** means the record needs its matching PNOS in `os/`. **CHECK PNRT** points to a missing or incompatible runtime file. Restore the indicated file from the same build and reopen the launcher. Neither warning removes the record. You can still use [Enter] to manage it. To switch systems on hardware, return to the original OS and open the same launcher again.
 
 Replace any 6.4 CAS PNOS from W39–W53 with `os/6.4.0.74-cas.pnos.tns`. Keep your 6.4 non-CAS PNOS and existing disks. To test CAS on a first-generation non-CAS CX, use the debug update. Look for **Debug SHA** under [Scratchpad] → **About phoeNirvana**.
 
@@ -17,7 +17,7 @@ Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are exper
 
 ## First boot
 
-1. Charge the handheld. Budget the combined size of the launcher, the complete `runtime/` folder and one OS, plus the virtual disk and space for the original OS.
+1. Charge the handheld. Budget the combined size of the launcher, the selected runtime files and one OS, plus the virtual disk and space for the original OS.
 2. Keep only the desired OS packages in `phoe/os/`. Transfer `phoe/` to My Documents on the original OS. Disconnect USB and open `launcher.tns`.
 3. In **Boot Manager**, press [Enter] on **Create New Boot Record...**. Type a name such as `main`, press [Enter], then choose an OS. For a sparse disk select **Sparse Disk...** and choose a limit. For fixed allocation choose a size directly (16, 32, 48, 64 or 80 MiB). Creation starts immediately.
 4. The list returns with the new record selected. Press [Enter] to boot, then choose your language and font size. **Return to the original OS** from the guest Home screen with **[5] → [9]** and confirm. [5] → [8] restores defaults.
@@ -44,7 +44,7 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
-The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
+W65 ships all available stock samples and Python libraries by default. The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
 ## Sparse disks
 
@@ -65,7 +65,7 @@ WebTILP sees how much the guest can currently accept. Sparse disks reserve 1 MiB
 
 ## Changing the guest OS
 
-Back up the record on your PC. Copy the target PNOS into `os/`. If space is tight, move the previous PNOS to the PC first. Select the record and choose **[Menu] → Upgrade Operating System...**. A supported record whose package is missing is marked `!`. Use [Enter] to access the same upgrade option. Restore the previous PNOS to boot other records that need it.
+Back up the record on your PC. Copy the target PNOS into `os/` and include the corresponding adapter under `runtime/guests/`. If space is tight, move the previous PNOS to the PC first. Select the record and choose **[Menu] → Upgrade Operating System...**. A supported record whose package is missing is marked **OS MISSING**. Use [Enter] to access the same upgrade option. Restore the previous PNOS to boot other records that need it.
 
 Wait for the menu before booting. Allow about 8 MiB of host workspace when changing the OS on a sparse disk. The temporary log protects the system files being replaced. A fixed disk with unused space can stage most of the resources in place. After an interruption keep all files and reopen the launcher. Stop if recovery fails. Older systems may not open newer documents.
 

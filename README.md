@@ -2,9 +2,11 @@
 
 phoeNirvana boots a guest system in RAM and keeps its documents on a separate virtual disk. The original system stays installed. The guest runs on the same CPU and uses a resident storage service.
 
-**W64 is experimental.** One launcher covers CM and CM CAS on 3.1.0.392 and eleven first-generation CX host builds in both editions. A working installation of Ndless on the host is required. The [compatibility notes](docs/development/W64.md) describe the 25 ordinary and CAS guest packages and the limits of desktop simulation. See the [board notes](docs/development/W62-hardware.md) for hardware revisions.
+**W65 is experimental.** One launcher covers CM and CM CAS on 3.1.0.392 and eleven first-generation CX host builds in both editions. A working installation of Ndless on the host is required. The [compatibility notes](docs/development/W64.md) describe the 25 ordinary and CAS guest packages and the limits of desktop simulation. See the [board notes](docs/development/W62-hardware.md) for hardware revisions.
 
-Keep `boot/` and `os/` when updating from W54–W63. Replace `launcher.tns` and copy the complete `runtime/` folder, including the new `links.pnrt.tns`. Only transfer the PNOS packages you want to use. Try older guests in their own boot records. Additional guests using the same host interface and catalog format need only a new PNOS, the guest catalog and its link data. Choose your own source for these files. Choose fixed or sparse storage with a limit of 16, 32, 48, 64 or 80 MiB. Sparse disks grow in 64 KiB blocks on first write. Use [Menu] → [4] to convert an existing disk or reclaim unused sparse blocks. Reclaiming sparse storage and converting a fixed disk to sparse now work in place. The guest reports virtual, host and effective free space. OS changes reuse the existing disk.
+When upgrading from W54–W64, keep `boot/` and `os/`. Replace `launcher.tns` and copy the matching `runtime/` directory. Each file under `runtime/guests/` covers a minor release. If you only use 6.4, keep `6.4.pnrt.tns` in that subdirectory. Keep both host and guest files in `runtime/`. You may remove the old `links.pnrt.tns`. [W65 details](docs/development/W65.md) cover the new format, optional resources and experimental switching work.
+
+Choose fixed or sparse storage with a limit of 16, 32, 48, 64 or 80 MiB. Sparse disks grow in 64 KiB blocks on first write. Use [Menu] → [4] to convert an existing disk or reclaim unused sparse blocks. Reclaiming sparse storage and converting a fixed disk to sparse now work in place. The guest reports virtual, host and effective free space. OS changes reuse the existing disk.
 
 ## Using an existing private package
 

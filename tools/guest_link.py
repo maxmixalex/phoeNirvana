@@ -135,7 +135,7 @@ def derive(
     from guest_touch51 import SKIP, bind_early
     from guest_writer import bind_writer, matches
 
-    version = stem.removesuffix("-cas")
+    version = stem.removesuffix("-cas").removesuffix("-exact")
     early_panel = version.startswith(("5.0.", "5.1.0."))
     before_python = version.startswith(("5.0.", "5.1."))
     legacy_writer = before_python or version == "5.2.0.771"
@@ -150,7 +150,10 @@ def derive(
         template = template[:0x16FB000] + welcome
     imports = {int(pc): int(symbol) for pc, symbol in operations["imports"].items()}
     cas = stem.endswith("-cas")
-    surface_shift = 0x300000 if cas else 0
+    exact = stem.endswith("-exact")
+    # Keep display surfaces clear of the larger Exact kernel. This does
+    # not opt the board into CAS behaviour.
+    surface_shift = 0x300000 if cas or exact else 0
     verify_layout(raw, symbols, stem)
     if len(template) != _TOP - BASE or len(raw) > _DISPLAY - BASE:
         raise ValueError(f"invalid RAM layout for {stem}")
@@ -163,15 +166,15 @@ def derive(
         except KeyError as error:
             raise ValueError(f"unbound CX guest import {pc:#x} in {stem}") from error
 
-    out = bytearray((_CAS_TOP if cas else _TOP) - BASE)
+    out = bytearray((_CAS_TOP if surface_shift else _TOP) - BASE)
     out[: len(raw)] = raw
     out[_EXTENSION - BASE : _TOP - BASE] = template[_EXTENSION - BASE :]
     start = move(_SURFACE) - BASE
     out[start : start + 8192] = template[_SURFACE - BASE : _SURFACE - BASE + 8192]
-    if cas:
+    if cas or exact:
         # The file is installed under its original name in the per-record REL volume.
         out[_EXTENSION - BASE :] = out[_EXTENSION - BASE :].replace(
-            b"phoe-os.tco2", b"phoe-os.tcc2"
+            b"phoe-os.tco2", b"phoe-os.tct2" if exact else b"phoe-os.tcc2"
         )
     for pos, (before, value) in enumerate(
         zip(memoryview(original).cast("I"), memoryview(template).cast("I"), strict=False)

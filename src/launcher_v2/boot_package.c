@@ -34,19 +34,19 @@ _Static_assert(sizeof(struct index) == 528, "Runtime directory");
 _Static_assert(PN_RUNTIME_SLOTS == 3 * PAGE_SLOTS, "PNGUES06 directory");
 #define GUEST_TAG "PNGUES05"
 #define LARGE_GUEST_TAG "PNGUES06"
-#define COMPACT_TAG "PNGUES07"
-#define LINK_TAG "PNLINK01"
+#define COMPACT_TAG "PNGUES08"
+#define MODULE_TAG "PNADPT1"
 struct link_block {
     uint32_t base, length, offset, packed;
 };
-enum { RECORD_BYTES = 4 + 64 + 128 + 12 + sizeof(struct link_block) };
+enum { RECORD_BYTES = 4 + 64, MODULE_ROW = RECORD_BYTES + 128 + 12 + sizeof(struct link_block) };
 _Static_assert(sizeof(struct pn_runtime_profile) == 64, "Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
     struct os os;
-    char guest[128], host[128];
+    char guest[128], host[128], module[128];
     struct part g, h;
-    uint32_t checksum, directory_bytes, compact;
+    uint32_t checksum, directory_bytes, compact, sparse, edits_start;
 };
 #if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
 #define CATALOG_MODE 1u
@@ -111,28 +111,104 @@ static int matches(const struct pn_runtime_profile* p, const struct os* o) {
             return 0;
     return 1;
 }
-enum { LINK_BYTES = 512u * 1024u, LINK_BANKS = 9 };
-static void* open_links(const char* guest, unsigned bank) {
-    char path[128], magic[8];
-    unsigned n = 0;
-    while (n < sizeof(path) && guest[n])
-        n++;
-    if (n == sizeof(path) || n < sizeof("guest.pnrt.tns") - 1)
+/* Resolve only the release part of a label, never a path from an image. */
+enum {
+
+    MODULE_LIMIT = 512u * 1024u,
+    POOL_START = 16 + PN_RUNTIME_SLOTS * (sizeof(struct part) + RECORD_BYTES)
+};
+static int module_path(char* out, const char* path, const char* label) {
+    unsigned root = 0;
+    for (unsigned i = 0; path[i]; ++i)
+        if (path[i] == '/')
+            root = i + 1;
+    if (root < 3 || root > 128)
         return 0;
-    memcpy(path, guest, n + 1);
-    char* name = path + n - (sizeof("guest.pnrt.tns") - 1);
-    memcpy(name, "links", 5);
-    if (bank)
-        name[4] = (char)('1' + bank);
-    void* f = pn_fopen(path, "rb");
-    if (f && (pn_fread(magic, 1, 8, f) != 8 || !same8(magic, LINK_TAG))) {
-        pn_fclose(f);
-        return 0;
+    root -= 3; /* os/ */
+    unsigned n = 0, dots = 0, digits = 0, stem = 0;
+    for (; n < 26 && label[n] != ' '; n++) {
+        if (label[n] >= '0' && label[n] <= '9')
+            digits++;
+        else if (label[n] == '.' && digits) {
+            if (++dots == 2)
+                stem = n;
+            digits = 0;
+        } else
+            return 0;
     }
-    return f;
+    if (!digits || dots != 3 || n == 26 ||
+        root + sizeof("runtime/guests/") - 1 + stem + sizeof(".pnrt.tns") > 128)
+        return 0;
+    memcpy(out, path, root);
+    memcpy(out + root, "runtime/guests/", sizeof("runtime/guests/") - 1);
+    root += sizeof("runtime/guests/") - 1;
+    memcpy(out + root, label, stem);
+    memcpy(out + root + stem, ".pnrt.tns", sizeof(".pnrt.tns"));
+    return 1;
 }
-/* PNGUES07 stores records consecutively. Reuse the directory page as
- * two full records, with no per-guest seeks or additional stack buffer. */
+static int select_module(const char* path, uint32_t key, const struct pn_runtime_profile* profile,
+                         struct plan* p) {
+    char name[128] = {0};
+    uint8_t tag[8];
+    struct part local[9], *parts = 0;
+    if (!module_path(name, path, profile->label))
+        return 0;
+    void* f = pn_fopen(name, "rb");
+    if (!f)
+        return 0;
+    unsigned count = 0;
+    if (pn_fread(tag, 1, 8, f) != 8 || !tag[7] || tag[7] > PN_RUNTIME_SLOTS)
+        goto done;
+    for (unsigned i = 0; i < 7; ++i)
+        if (tag[i] != (uint8_t)MODULE_TAG[i])
+            goto done;
+    unsigned bytes = tag[7] * sizeof(*parts);
+    parts = bytes + 8 <= sizeof(local) ? local : pn_malloc(bytes + 8);
+    if (!parts || pn_fread(parts, 1, bytes + 8, f) != bytes + 8)
+        goto done;
+    uint32_t trailer[2];
+    memcpy(trailer, parts + tag[7], 8);
+    if (trailer[0] != CATALOG_MODE ||
+        trailer[1] != pncp_crc32_extend(pncp_crc32_extend(0, tag, 8), parts, bytes + 4))
+        goto done;
+    for (unsigned i = 0; i < tag[7]; i++) {
+        struct part item = parts[i];
+        if (item.id != key)
+            continue;
+        struct {
+            uint32_t crc;
+            struct pn_runtime_profile profile;
+        } row;
+        if (item.off != 16 + bytes + i * MODULE_ROW + sizeof(row) || item.n <= 128 ||
+            item.n >= 8u << 20 || !item.prefix || item.prefix >= item.n - 128 ||
+            pn_fseek(f, item.off - sizeof(row), 0) ||
+            pn_fread(&row, 1, sizeof(row), f) != sizeof(row)) {
+            count = 0;
+            break;
+        }
+        if (row.profile.family != profile->family)
+            continue;
+        unsigned j = 0;
+        while (j < sizeof(*profile) &&
+               ((const uint8_t*)profile)[j] == ((const uint8_t*)&row.profile)[j])
+            ++j;
+        if (j != sizeof(*profile))
+            continue;
+        if (p) {
+            p->g = item;
+            p->edits_start = 16 + bytes + tag[7] * MODULE_ROW;
+            p->checksum = row.crc;
+            memcpy(p->module, name, sizeof(name));
+        }
+        count++;
+    }
+done:
+    if (parts && parts != local)
+        pn_free(parts);
+    return !pn_fclose(f) && count == 1;
+}
+/* The roster keeps system names available even when the source PNOS
+ * has been parked elsewhere. Read only modules for locally installed OSes. */
 static int discover(void* f, struct index* page, const struct pn_disk_progress* ui,
                     struct pn_os_catalog* catalog, unsigned rows, unsigned* count) {
     uint8_t* bytes = (uint8_t*)page;
@@ -146,7 +222,12 @@ static int discover(void* f, struct index* page, const struct pn_disk_progress* 
         for (unsigned j = 0; j < n; ++j, ++i) {
             unsigned id = catalog->ids[i];
             struct pn_runtime_profile* profile = &catalog->profiles[*count];
+            uint32_t checksum;
+            memcpy(&checksum, bytes + j * RECORD_BYTES, 4);
             memcpy(profile, bytes + j * RECORD_BYTES + 4, sizeof(*profile));
+            if (pncp_crc32_extend(pncp_crc32_extend(0, &id, 4), profile, sizeof(*profile)) !=
+                checksum)
+                return 0;
             if (compatible(ui, profile->family, id) && profile->label[0] && !profile->label[27])
                 catalog->ids[(*count)++] = id;
         }
@@ -170,8 +251,9 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     if (!read_at(p->host, 0, &index, HOST_BYTES) || !same8(index.magic, "PNHOST02") ||
         !resident(&index, PN_BOARD_MODEL(ui->product), &p->h))
         return 0;
+    p->sparse = index.parts[HOST_SLOTS].id & 1u;
     if (catalog) {
-        catalog->sparse = index.parts[HOST_SLOTS].id & 1u;
+        catalog->sparse = p->sparse;
         catalog->issue = PN_CATALOG_GUEST;
     }
     void* f = pn_fopen(p->guest, "rb");
@@ -180,6 +262,8 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     int ok = pn_fread(index.magic, 1, 8, f) == 8;
     unsigned slots = PAGE_SLOTS;
     p->compact = ok && same8(index.magic, COMPACT_TAG);
+    if (catalog)
+        catalog->modular = p->compact;
     if (p->compact || (ok && same8(index.magic, LARGE_GUEST_TAG)))
         slots = PN_RUNTIME_SLOTS;
     else if (ok && !same8(index.magic, GUEST_TAG)) {
@@ -239,7 +323,9 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
             catalog->profiles[count] = *profile;
             catalog->ids[count] = g->id;
         } else {
-            if (!matches(profile, &p->os))
+            if (!matches(profile, &p->os) ||
+                (p->compact && row.checksum != pncp_crc32_extend(pncp_crc32_extend(0, &g->id, 4),
+                                                                 profile, sizeof(*profile))))
                 continue;
             p->profile = *profile;
             p->g = *g;
@@ -249,9 +335,6 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     }
     if (ok && catalog && p->compact) {
         ok = discover(f, &index, ui, catalog, count, &count);
-        void* links = open_links(p->guest, 0);
-        if (!links || pn_fclose(links))
-            ok = 0;
     }
     if (pn_fclose(f) || !ok)
         return 0;
@@ -267,6 +350,7 @@ int pn_catalog_read(struct pn_os_catalog* catalog, const char* dir,
     unsigned n = 0;
     while (dir[n])
         n++;
+    memset(catalog->missing, 0, sizeof(catalog->missing));
     catalog->sparse = 0;
     catalog->count = 0;
     catalog->issue = PN_CATALOG_PATH;
@@ -281,8 +365,7 @@ static void describe(const struct os* o, const struct pn_runtime_profile* p,
     info->resource_bytes = o->resources;
     memcpy(info->label, p->label, sizeof(info->label));
 }
-int pn_catalog_probe(const struct pn_os_catalog* catalog, const char* path,
-                     struct pn_os_info* info) {
+int pn_catalog_probe(struct pn_os_catalog* catalog, const char* path, struct pn_os_info* info) {
     struct os os;
     if (!header(path, &os))
         return 0;
@@ -297,6 +380,11 @@ int pn_catalog_probe(const struct pn_os_catalog* catalog, const char* path,
     }
     if (!selected)
         return 0;
+    if (catalog->modular && !select_module(path, os.id, selected, 0)) {
+        unsigned slot = (unsigned)(selected - catalog->profiles);
+        catalog->missing[slot / 32] |= 1u << (slot % 32);
+        return 0;
+    }
     describe(&os, selected, info);
     return 1;
 }
@@ -307,8 +395,16 @@ static unsigned plan(const char* path, const struct pn_disk_progress* ui, struct
             n = i;
     if (!header(path, &p->os) || !profiles(path, n, ui, p, 0))
         return 0;
+    if (p->compact && !select_module(path, p->os.id, &p->profile, p))
+        return 0;
     return p->g.n + p->os.body + p->h.n + (ui->cx ? p->os.inverse : 0u);
 }
+#ifdef PN_RESIDENT_SWITCH
+int pn_switch_probe(const struct pn_disk_progress* ui, unsigned sparse) {
+    struct plan p;
+    return plan(ui->payload, ui, &p) && p.os.id == ui->os_id && (!sparse || p.sparse);
+}
+#endif
 int pn_os_probe(const char* path, const struct pn_disk_progress* ui, struct pn_os_info* info) {
     struct plan p;
     if (!plan(path, ui, &p))
@@ -399,12 +495,12 @@ static int expand_edits(const uint8_t* p, unsigned size, const uint8_t* base, un
  * allocation. The scatter and verification paths share this reader. */
 static uint8_t* load_edits(const struct plan* source, void* f, const struct link_block* link,
                            unsigned bytes) {
-    unsigned offset = link->offset % LINK_BYTES, bank = link->offset / LINK_BYTES;
+    unsigned offset = link->offset;
     if (!bytes || bytes > 65535 || !link->length || link->length > 65535 || link->packed > 65535 ||
-        link->base < source->directory_bytes || link->base > LINK_BYTES - link->length ||
-        bank >= LINK_BANKS || offset < 8 || offset > LINK_BYTES - link->packed)
+        link->base < POOL_START || link->base > MODULE_LIMIT - link->length ||
+        offset < source->edits_start || offset > MODULE_LIMIT - link->packed)
         return 0;
-    void* links = open_links(source->guest, bank);
+    void* links = pn_fopen(source->module, "rb");
     if (!links)
         return 0;
     uint8_t* base = pn_malloc(link->length);
@@ -450,7 +546,7 @@ struct spans {
 };
 static int read_parts(const char* path, const struct plan* source, struct sink s) {
     const struct part g = source->g, h = source->h;
-    void* file = pn_fopen(source->guest, "rb");
+    void* file = pn_fopen(source->compact ? source->module : source->guest, "rb");
     if (!file)
         return -51;
     int rc = -51;
@@ -484,6 +580,15 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
         spans.packed > tail - lead)
         goto end;
     if (source->compact) {
+        if (spans.prefix < POOL_START || spans.suffix < POOL_START ||
+            g.prefix > MODULE_LIMIT - spans.prefix || spans.prefix > MODULE_LIMIT ||
+            spans.suffix > MODULE_LIMIT || spans.packed > MODULE_LIMIT - spans.suffix)
+            goto end;
+        if (pn_fclose(file))
+            return -51;
+        file = pn_fopen(source->guest, "rb");
+        if (!file)
+            return -51;
         edits = load_edits(source, file, &link, tail - spans.packed);
         if (!edits)
             goto end;

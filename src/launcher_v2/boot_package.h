@@ -26,11 +26,15 @@ enum pn_catalog_issue {
 struct pn_os_catalog {
     struct pn_runtime_profile profiles[PN_RUNTIME_SLOTS];
     uint32_t ids[PN_RUNTIME_SLOTS];
-    unsigned count, sparse;
+    unsigned count, sparse, modular;
+    uint32_t missing[PN_RUNTIME_SLOTS / 32];
     enum pn_catalog_issue issue;
 };
 int pn_catalog_read(struct pn_os_catalog*, const char* dir, const struct pn_disk_progress*);
-int pn_catalog_probe(const struct pn_os_catalog*, const char* path, struct pn_os_info* info);
+int pn_catalog_probe(struct pn_os_catalog*, const char* path, struct pn_os_info* info);
+#ifdef PN_RESIDENT_SWITCH
+int pn_switch_probe(const struct pn_disk_progress*, unsigned);
+#endif
 int pn_os_probe(const char* path, const struct pn_disk_progress* ui, struct pn_os_info* info);
 unsigned pn_boot_length(struct pn_disk_progress* ui);
 int pn_check_boot(struct pn_disk_progress* ui, const char* path, uint8_t* scratch64k);

@@ -164,7 +164,7 @@ int pn_os_probe(const char* path, const struct pn_disk_progress* ui, struct pn_o
     pn_catalog_read(&index, NULL, ui);
     return pn_catalog_probe(&index, path, info);
 }
-int pn_catalog_probe(const struct pn_os_catalog* index, const char* p, struct pn_os_info* info) {
+int pn_catalog_probe(struct pn_os_catalog* index, const char* p, struct pn_os_info* info) {
     unsigned cx = index->ids[0];
     FILE* f = pn_fopen(p, "rb");
     if (!f)
@@ -194,6 +194,14 @@ static int menu(struct pn_disk_progress* ui, const char* title, const char* deta
     if (getenv("PN_TRACE")) {
         fprintf(stderr, "%s | %s | %s | %u | %u\n", title, detail, buttons, ui->cursor,
                 ui->countdown);
+        if (ui->mode == PN_MENU_BOOT) {
+            if (!ui->missing_os || ui->missing_os[count - 1])
+                abort();
+            for (unsigned i = 0; i < count; ++i)
+                if (ui->missing_os[i])
+                    fprintf(stderr, "MISSING %s | %s\n", items[i], ui->missing_os[i]);
+        } else if (ui->missing_os)
+            abort();
         if (ui->mode == PN_MENU_SYSTEMS)
             for (unsigned i = 0; i < count; ++i)
                 fprintf(stderr, "OS %s\n", items[i]);

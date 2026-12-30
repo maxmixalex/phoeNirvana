@@ -5,7 +5,16 @@ from pathlib import Path
 from struct import pack
 
 from boot_layers import expand
-from boot_package import ENTRY, HOST_SLOTS, OS, PROFILE, guest_directory, unpack
+from boot_package import (
+    COMPACT_TAG,
+    ENTRY,
+    HOST_SLOTS,
+    OS,
+    PROFILE,
+    guest_directory,
+    read_module,
+    unpack,
+)
 from elftools.elf.elffile import ELFFile
 from resident_fast import CM_LOOPS, CX_LOOPS
 from resident_pages import private_pages
@@ -69,7 +78,17 @@ def resident_code(files: Path, launcher: bytes) -> int:
         if not key:
             continue
         family, identity, _ = PROFILE.unpack_from(index, pos - PROFILE.size)
-        if index[pos : pos + 128] in launcher:
+        descriptor = index[pos : pos + 128]
+        if index.startswith(COMPACT_TAG):
+            module = read_module(files / "runtime", index, key, identity)
+            size_module, _ = guest_directory(module)
+            (descriptor,) = (
+                module[address : address + 128]
+                for ident, address, _, _ in ENTRY.iter_unpack(module[8 : size_module - 8])
+                if ident == key
+                and PROFILE.unpack_from(module, address - PROFILE.size)[:2] == (family, identity)
+            )
+        if descriptor in launcher:
             raise ValueError("guest-specific header linked into launcher")
         for path in (files / "os").glob("*.pnos.tns"):
             with path.open("rb") as stream:

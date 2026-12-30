@@ -59,6 +59,12 @@ struct pn_disk_progress {
     /* Optional lazy identity capture for the About page only. */
     void (*describe)(struct pn_disk_progress*);
     unsigned sparse;
+    /* PN_MENU_BOOT only. Parallel labels for known systems without a PNOS.
+     * A bootable row and the final Create row both have a null entry. */
+    const char* const* missing_os;
+#ifdef PN_RESIDENT_SWITCH
+    struct pn_switch_choices* switch_choices;
+#endif
 };
 /* Returns the selected capacity slot and the resolved instance and PNOS paths,
  * or -1 on Exit. */

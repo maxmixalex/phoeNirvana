@@ -25,10 +25,10 @@ footer{border-top:1px solid #d1d6e2;padding:16px 28px;display:flex;justify-conte
 <label>系统来源<input type="file" id="base" accept=".tns"></label>
 <small>选择随包提供的 .pnos.tns。版本和系统类型会自动识别。</small>
 <label>补充原厂资源（可选）<input type="file" id="update" accept=".tcc2,.tco2,.tct2"></label>
-<small>如需补回已精简的示例，选择同版原厂更新包。不会安装原厂引导程序。</small>
+<small>若系统来源已精简，可在这里选择同版原厂更新包补回示例。</small>
 <fieldset><legend>新建磁盘时安装</legend>
-<label><input type="checkbox" id="examples" disabled> 示例文档</label>
-<label><input type="checkbox" id="python" disabled> 预置 Python 库</label>
+<label><input type="checkbox" id="examples" disabled> 示例文档 <small id="sampleNote"></small></label>
+<label><input type="checkbox" id="python" disabled> 预置 Python 库 <small id="pythonNote"></small></label>
 </fieldset>
 <small>只保留同一系统中资源最完整的版本供选择。更换精简版时，请先移走旧包。</small>
 </section>
@@ -85,12 +85,16 @@ async function findRelease(id,identity){
  if(builtin)return releases[id];
  const f=$("runtime").files[0];check(f&&f.size>528&&f.size<32e6,"请先选择 guest.pnrt.tns。");
  const dir=new Uint8Array(await f.slice(0,1552).arrayBuffer());
- const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:(tag==="PNGUES06"||tag==="PNGUES07")?1552:0;
+ const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:/^PNGUES0[678]$/.test(tag)?1552:0;
  check(size&&f.size>size&&get(dir,size-8)<=1&&crc(dir.subarray(0,size-4))===get(dir,size-4));
  for(let i=8;i+16<=size-8;i+=16){
   if(get(dir,i)!==id)continue;
-  const pos=get(dir,i+4);check(pos>=size+68&&pos+140<=f.size);
-  const row=new Uint8Array(await f.slice(pos-64,pos).arrayBuffer());
+  // PNGUES08 stores only the profile here. The per-release module is
+  // unnecessary when editing resources, even for the last profile.
+  const pos=get(dir,i+4),catalog=tag==="PNGUES08";
+  check(pos>=size+68&&pos+(catalog?0:140)<=f.size);
+  const data=new Uint8Array(await f.slice(pos-68,pos).arrayBuffer()),row=data.subarray(4);
+  if(catalog)check(crc(cat(dir.subarray(i,i+4),row))===get(data,0));
   const version=dec.decode(row.subarray(36,64)).split(" ")[0];
   if(!/^\d+\.\d+\.\d+\.\d+$/.test(version))continue;
   if(identity===hex(row.subarray(4,36)))return [version,identity];
@@ -110,18 +114,25 @@ async function parse(a,update){
  check(release&&release[1]===identity,"请选择与本工具配套的系统包。");
  const version=release[0];
  check(o===128+get(a,12)+get(a,16)&&o+get(a,24)===a.length&&crc(a.subarray(o))===get(a,36));
- const start=o+16+36*get(a,o+8),m=files(a.subarray(start,start+get(a,o+20)));
+ const count=get(a,o+8),start=o+16+36*count,m=files(a.subarray(start,start+get(a,o+20)));
  const parts=await Promise.all(keys.map(k=>read(m,k)));
  if(update){
-  const z=files(update);for(let j=1;j<3;j++){const u=await read(z,keys[j]);check(parts[j].length===u.length&&parts[j].every((b,i)=>b===u[i]),"原厂资源与当前系统不匹配。")}
+  const z=files(update);
+  const [title,number]=dec.decode(await read(z,"manifest.txt")).split(/\r?\n/);
+  const stockVersion=number?.trim().replace(/^(\d+)\.(\d)(\d)\.(\d+)$/,"$1.$2.$3.$4");
+  check(title.replace(/^#\s*/,"").trim()==="TI-Nspire."+edition.archive.split(".")[1]&&stockVersion===version,"请选择同版本、同类型的原厂更新包。");
+  for(let j=1;j<3;j++){const u=await read(z,keys[j]);check(parts[j].length===u.length&&parts[j].every((b,i)=>b===u[i]),"原厂资源与当前系统不匹配。")}
   parts[0]=await read(z,keys[0]);
  }
  const samples=files(parts[0]),full=(await read(samples,"copysamples")).length>0;
- return {a:a.subarray(0,o),version,edition,parts,samples,full,python:!!(get(a,28)&1)};
+ // Some old packages marked pre-Python systems as installing PyLib. Check
+ // what is present separately from what the user chose to preinstall.
+ const lib=files(parts[1]),hasPython=libs.every(([name])=>lib.has("documents/PyLib/"+name+".tns"));
+ return {a:a.subarray(0,o),version,edition,parts,samples,full,lib,hasPython,python:hasPython&&!!(get(a,28)&1)};
 }
 async function build(s,sample,py){
+ check((!sample||s.full)&&(!py||s.hasPython),"系统来源中没有所选资源。");
  const zero=new Uint8Array(0),a=s.a.slice(),d=[],rows=[];
- const lib=files(s.parts[1]);
  const samples=sample?s.parts[0]:zip([["copysamples",zero],...[...s.samples.keys()].filter(k=>k.endsWith("/")).map(k=>[k,zero])]);
  const outer=zip(keys.map((k,i)=>[k,i?s.parts[i]:samples]));
  const embed=files(outer).get(keys[2]);let length=0;
@@ -134,22 +145,34 @@ async function build(s,sample,py){
  add(3,"phoe-log.bin",0xa63c,0,new Uint8Array(2097152).fill(255));
  if(py){
   add(0,"documents",0x900b,0,zero);add(0,"PyLib",0x09cc,4,zero);
-  for(const [name,k] of libs)add(4,name+".tns",k,5,await read(lib,"documents/PyLib/"+name+".tns"));
+  for(const [name,k] of libs)add(4,name+".tns",k,5,await read(s.lib,"documents/PyLib/"+name+".tns"));
  }
  const m=new Uint8Array(16);m.set(enc.encode("PNFILES1"));set(m,8,rows.length);set(m,12,crc(cat(...rows)));
  const section=cat(m,...rows,...d);
  set(a,24,section.length);set(a,28,(sample?2:0)+(py?1:0));set(a,32,section.length);set(a,36,crc(section));set(a,124,crc(a.subarray(0,124)));
  return cat(a,section);
 }
-let selected,token=0;
+let selected,sourceFile,token=0;
 async function load(){
+ const f=$("base").files[0],same=sourceFile===f&&selected;
+ const examples=same&&selected.full?$("examples").checked:undefined;
+ const python=same&&selected.hasPython?$("python").checked:undefined;
+ if(sourceFile&&sourceFile!==f)$("update").value="";
+ sourceFile=f;
  const t=++token;$("save").disabled=true;selected=null;
+ for(const id of ["examples","python"]){$(id).disabled=true;$(id).checked=false}
+ $("sampleNote").textContent=$("pythonNote").textContent="";
+ $("note").textContent="请选择系统来源。";
  try{
-  const f=$("base").files[0],u=$("update").files[0];if(!f)return;
+  const u=$("update").files[0];if(!f)return;
   check(f.size<40e6&&(!u||u.size<40e6));const s=await parse(new Uint8Array(await f.arrayBuffer()),u&&new Uint8Array(await u.arrayBuffer()));
-  if(token!==t)return;selected=s;$("examples").checked=s.full;$("examples").disabled=!s.full;$("python").checked=s.python;$("python").disabled=false;
+  if(token!==t)return;selected=s;
+  $("examples").checked=s.full&&(examples??true);$("examples").disabled=!s.full;
+  $("python").checked=s.hasPython&&(python??s.python);$("python").disabled=!s.hasPython;
+  $("sampleNote").textContent=s.full?"":"（需补充原厂资源）";
+  $("pythonNote").textContent=s.hasPython?"":"（此版本未提供）";
   $("note").textContent=s.version+" "+s.edition.label;$("save").disabled=false;
- }catch(e){$("note").textContent=e.message}
+ }catch(e){if(token===t)$("note").textContent=e.message}
 }
 $("runtime").onchange=$("base").onchange=$("update").onchange=load;
 $("save").onclick=async()=>{

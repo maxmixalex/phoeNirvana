@@ -270,10 +270,12 @@ def bind_edition(image: bytearray, cx: bool, os_id: int) -> None:
     at = PNUI[cx] - BASE
     start, end = struct.unpack_from("<HH", image, at + 20)
     edition = os_id >> 24
-    if edition not in (0x1D, 0x1E) or end - start != 18 or end > 4096:
+    if edition not in (0x1D, 0x1E, 0x1F) or end - start != 18 or end > 4096:
         raise ValueError("invalid About edition or field")
     _bind_status(image, cx)
-    label = " CAS" if edition == 0x1E else " Non-CAS"
+    from guest_ndless import edition_name
+
+    label = " " + edition_name(edition)
     image[at + start : at + end] = label.encode("utf-16-le").ljust(end - start, b"\0")
 
 

@@ -57,6 +57,7 @@ def build_welcome(
     *,
     version: str = "6.4.0.74",
     guest_cas: bool = False,
+    guest_exact: bool = False,
     exports: dict[int, int] | None = None,
 ) -> Path:
     """Use the same four pages, typography and localizations as the CM guest."""
@@ -66,7 +67,7 @@ def build_welcome(
         raise ValueError("Missing Welcome model label")
     # The non-CAS build directly links the same bounded decoder used on CM.
     if not guest_cas:
-        strings = strings.replace("CX II CAS", "CX II")
+        strings = strings.replace("CX II CAS", "CX II-T" if guest_exact else "CX II")
     (out / "welcome.inc").write_text(
         welcome_imports(exports) + catalog(strings, measured=True, decoder=0, version=version)
     )

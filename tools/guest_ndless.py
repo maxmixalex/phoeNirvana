@@ -23,8 +23,19 @@ def r2023_index(os_entry: int) -> int | None:
     return None
 
 
-def profile_label(version: str, cas: bool) -> bytes:
-    label = (version + (" CAS" if cas else " Non-CAS")).encode("ascii")
+def edition_name(edition: int) -> str:
+    # These are logical PNOS editions. The TI update product numbers differ.
+    return {0x1D: "Non-CAS", 0x1E: "CAS", 0x1F: "Exact"}[edition]
+
+
+def sdk_slot(edition: int) -> int:
+    return {0x1D: 0, 0x1F: 1, 0x1E: 2}[edition]
+
+
+def profile_label(version: str, cas: bool, *, exact: bool = False) -> bytes:
+    if cas and exact:
+        raise ValueError("conflicting guest editions")
+    label = (version + " " + edition_name(0x1F if exact else 0x1E if cas else 0x1D)).encode("ascii")
     if len(label) > 25:
         raise ValueError("guest name exceeds the PNRT profile")
     # Reserve byte 26 in the padding. Older readers require label[27] == 0.
@@ -44,13 +55,20 @@ def phase_offset(image: bytes | bytearray, cx: bool) -> int:
     return int(offset)
 
 
-def bind_ndless(image: bytearray, cx: bool, version: str, cas: bool) -> None:
+def bind_ndless(
+    image: bytearray, cx: bool, version: str, cas: bool, *, exact: bool = False
+) -> None:
     """Seed PNND_UNAVAILABLE before Nest reads any optional record resource."""
+    if cas and exact:
+        raise ValueError("conflicting guest editions")
     offset = phase_offset(image, cx)
     if struct.unpack_from("<I", image, offset)[0]:
         raise ValueError("nonzero guest startup phase in the build template")
     if version in R2023:
-        if struct.unpack_from("<I", image, 32)[0] != R2023[version][1][2 if cas else 0]:
+        if (
+            struct.unpack_from("<I", image, 32)[0]
+            != R2023[version][1][sdk_slot(0x1F if exact else 0x1E if cas else 0x1D)]
+        ):
             raise ValueError("the original guest does not match the r2023 OS entry")
     else:
         # ndless_sync() only runs from PNND_UNCHECKED. No need to edit the

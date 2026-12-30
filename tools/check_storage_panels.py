@@ -85,8 +85,10 @@ def run(
     (capacity,) = (i for i, label in labels.items() if label == "Storage Capacity: %s MB")
     (space,) = (i for i, label in labels.items() if label == "Storage Available: %s MB")
     name = package.name.removesuffix(".pnos.tns")
-    version = name.removesuffix("-cas")
-    edition = "CAS" if "-cas" in name else "Non-CAS"
+    version = name.removesuffix("-cas").removesuffix("-exact")
+    from guest_ndless import edition_name
+
+    edition = edition_name(key >> 24)
     label = profile(files, key, digest, family)
     major, minor, patch, build = map(int, version.split("."))
     version_word = (major << 24) | ((minor * 10 + patch) << 16) | build

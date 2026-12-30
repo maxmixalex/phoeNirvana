@@ -3,6 +3,7 @@
 import io
 import struct
 import zipfile
+from typing import NamedTuple
 from zlib import crc32
 
 MAGIC = b"PNFILES1"
@@ -22,6 +23,29 @@ def resource_key(name: str) -> int:
             raise ValueError("invalid resource name")
         value = (((value << 1) | (value >> 15)) + (ord(ch) if ch.isalnum() else 0)) & 0xFFFF
     return value
+
+
+class StockFiles(NamedTuple):
+    manifest: bytes
+    samples: int
+    libraries: int
+
+    @property
+    def mask(self) -> int:
+        # Same bits as the offline PNOS editor. Early updates predate Python.
+        return (2 if self.samples else 0) | (1 if self.libraries else 0)
+
+
+def stock_resources(outer: bytes, suffix: str) -> StockFiles:
+    """Include every available option by default, independently of edition."""
+    with zipfile.ZipFile(io.BytesIO(outer)) as archive:
+        with zipfile.ZipFile(io.BytesIO(archive.read("samples.zip"))) as samples:
+            count = len(samples.read("copysamples").splitlines()) // 2
+        with zipfile.ZipFile(io.BytesIO(archive.read("resources.zip"))) as resources:
+            libs = sum(("documents/PyLib/" + name) in resources.namelist() for name in PYLIB)
+    if not count or libs not in (0, len(PYLIB)):
+        raise ValueError("incomplete samples or Python library set")
+    return StockFiles(resource_manifest(outer, suffix, python_libraries=bool(libs)), count, libs)
 
 
 def install_manifest(outer: bytes, noncas: bool, python_libraries: bool) -> bytes:

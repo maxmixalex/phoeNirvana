@@ -276,6 +276,18 @@ class ResourceUpgrade(unittest.TestCase):
             parked = root / "parked"
             packages.rename(parked)
             packages.mkdir()
+            # A missing system stays selected, but neither timeout nor Enter
+            # may start it. Another PNOS only makes upgrade available.
+            missing = keys("!")
+            self.assertIn("MISSING test [6.4.0.74 Non-CAS] | 6.4.0.74 Non-CAS", missing)
+            self.assertIn("! | 0 | 0", missing)
+            self.assertIn("written=0", missing)
+            self.assertIn("OS Package Missing | Copy .pnos.tns to os/", keys("10x"))
+            candidate = packages / "version1.pnos.tns"
+            (parked / candidate.name).rename(candidate)
+            self.assertIn("OS Package Missing", keys("1[Upgrade][6.4.0.123]0x"))
+            self.assertEqual(state.read_bytes(), original_state)
+            candidate.rename(parked / candidate.name)
             keys("m4[Convert to Sparse]1", cap=5 << 20)
             self.assertEqual(disk.read_bytes()[56:64], b"PNVS0001")
             keys("m4[Convert to Fixed]1", cap=18 << 20)
@@ -283,6 +295,9 @@ class ResourceUpgrade(unittest.TestCase):
             self.assertEqual([read_rel(disk, *path) for path in paths], saved)
             packages.rmdir()
             parked.rename(packages)
+            restored = keys("!")
+            self.assertNotIn("MISSING", restored)
+            self.assertIn("version0.pnos.tns", restored)
             before = disk.read_bytes()
             target = packages / "version1.pnos.tns"
             good = target.read_bytes()
