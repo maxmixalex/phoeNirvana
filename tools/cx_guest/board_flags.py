@@ -8,6 +8,8 @@ from cx_guest.boot import BASE, branch
 START = 0x116C6000
 END = 0x116C9000
 ASIC_USER_HI = 0x900A002C
+DESCRIPTOR = 0x100071D0  # guest linker symbol ID, resolved separately for each OS
+EXACT = 2  # Firebird CX II product 0x1e0, separate from the CAS flag
 
 
 def product_reads(image: bytes) -> list[tuple[int, int]]:
@@ -23,7 +25,10 @@ def product_reads(image: bytes) -> list[tuple[int, int]]:
             continue
         dest = (ins >> 12) & 15
         source = (ins >> 16) & 15
-        if dest in (13, 15) or BASE + i * 4 == 0x100071E4:
+        # The serial pair precedes the same product-field extraction but
+        # also returns two ID words. It moves between early CX II builds.
+        paired = i > 0 and words[i - 1] & 0xFFFF0FFF == 0xE5900808 | (source << 16)
+        if dest in (13, 15) or paired:
             continue
         if not any(
             words[j] & 0xFFFFF000 == 0xE59F0000 | (source << 12)
@@ -45,22 +50,25 @@ def product_reads(image: bytes) -> list[tuple[int, int]]:
     return matches
 
 
-def read_field(address: int, dest: int, resume: int, *, cm: bool = False) -> bytes:
+def read_field(address: int, dest: int, resume: int, *, cm: bool = False, extra: int = 0) -> bytes:
     """Move ASIC_USER_HI[30:26] to CX II [24:20]. No stack or CPSR effects."""
-    # CM identifies its family in bit 1 (2/3). CX II only recognizes the
-    # corresponding CX editions (0/1). Preserve bit 0 and all other flags.
+    # Bit 1 denotes CM on first-generation hardware. The virtual CX II
+    # assigns it to Exact arithmetic. Bit 0 still identifies a CAS model.
+    if extra not in (0, 1, EXACT):
+        raise ValueError("inconsistent guest arithmetic flags")
     mask = 0x1D if cm else 0x1F
     rd = dest << 12
-    return struct.pack(
-        "<7I",
-        0xE59F0010 | rd,
+    ins = [
+        (0xE59F0014 if extra else 0xE59F0010) | rd,
         0xE5900000 | (dest << 16) | rd,
         0xE1A00D20 | rd | dest,
         0xE2000000 | mask | (dest << 16) | rd,
-        0xE1A00A00 | rd | dest,
-        branch(address + 20, resume),
-        ASIC_USER_HI,
-    )
+    ]
+    if extra:
+        ins.append(0xE3800000 | extra | (dest << 16) | rd)
+    ins.append(0xE1A00A00 | rd | dest)
+    ins.extend((branch(address + 4 * len(ins), resume), ASIC_USER_HI))
+    return struct.pack(f"<{len(ins)}I", *ins)
 
 
 def flags(work: Path, out: Path) -> list[str]:

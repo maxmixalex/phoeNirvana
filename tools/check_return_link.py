@@ -11,12 +11,14 @@ from return_link import BASE, CM, CX, Slot, resolve
 from unicorn import arm_const as reg
 
 
-def check(image: bytes, slot: Slot, abi: dict[str, int], busy: int = -1) -> tuple[int, int]:
+def arm_session(
+    image: bytes, slot: Slot, abi: dict[str, int], busy: int = -1
+) -> tuple[un.Uc, dict[int, str], list[str]]:
     u = un.Uc(un.UC_ARCH_ARM, un.UC_MODE_ARM)
     u.ctl_set_cpu_model(reg.UC_CPU_ARM_926)
     u.mem_map(BASE, 32 << 20)
     u.mem_write(BASE, image)
-    task, receipt, stop = 0x11B00000, 0x11C00000, 0x11D00000
+    task = 0x11B00000
 
     def put(addr: int, *values: int) -> None:
         u.mem_write(addr, struct.pack(f"<{len(values)}I", *values))
@@ -68,7 +70,7 @@ def check(image: bytes, slot: Slot, abi: dict[str, int], busy: int = -1) -> tupl
         "PNG_DMC_DEALLOCATE_MEMORY",
     ):
         handlers[abi[k]] = k
-    events = []
+    events: list[str] = []
 
     def native(cpu: un.Uc, pc: int, size: int, _: object) -> None:
         fn = handlers.get(pc)
@@ -119,6 +121,16 @@ def check(image: bytes, slot: Slot, abi: dict[str, int], busy: int = -1) -> tupl
 
     u.hook_add(un.UC_HOOK_CODE, native)
     u.reg_write(reg.UC_ARM_REG_CPSR, 0x13)
+    return u, handlers, events
+
+
+def check(image: bytes, slot: Slot, abi: dict[str, int], busy: int = -1) -> tuple[int, int]:
+    u, _, events = arm_session(image, slot, abi, busy)
+    receipt, stop = 0x11C00000, 0x11D00000
+
+    def word(addr: int) -> int:
+        return int(struct.unpack("<I", u.mem_read(addr, 4))[0])
+
     for entry in slot.gates:
         u.reg_write(reg.UC_ARM_REG_SP, 0x11F00000)
         u.reg_write(reg.UC_ARM_REG_LR, stop)

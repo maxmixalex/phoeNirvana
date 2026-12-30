@@ -15,6 +15,7 @@ from zlib import crc32
 from boot_disk39 import install_manifest
 from boot_layers import CM, apply, compress, digest, edits, record, recover, stream
 from boot_package import (
+    DESCRIPTOR_SIZE,
     ENTRY,
     GUEST_TAG,
     HOST_TAG,
@@ -23,6 +24,7 @@ from boot_package import (
     RUNTIME_SLOTS,
     Binding,
     bundle,
+    compact_layout,
     guest_directory,
     pnos,
     publish,
@@ -85,8 +87,8 @@ class Package(unittest.TestCase):
             disk = docs / "boot/disk0/disk.pnvd.tns"
             before = disk.read_bytes()
             payload = guests.read_bytes()
-            at = ENTRY.unpack_from(payload, 8 + ENTRY.size)[1]
-            for offset in (at + 60, at + 128, at - PROFILE.size - 4):
+            at = compact_layout(payload)[0] + DESCRIPTOR_SIZE
+            for offset in (at + 60, at + 128, at + DESCRIPTOR_SIZE - 4):
                 bad = bytearray(payload)
                 bad[offset] ^= 1
                 guests.write_bytes(bad)
@@ -134,10 +136,10 @@ class Package(unittest.TestCase):
                 if i + 1 not in (32, 33, 72, RUNTIME_SLOTS):
                     continue
                 data = bundle(GUEST_TAG, rows, profiles)
-                size = 528 if i < 32 else 1552
-                self.assertEqual(data[:8], b"PNGUES05" if i < 32 else b"PNGUES06")
+                size = 1552
+                self.assertEqual(data[:8], b"PNGUES09")
                 self.assertEqual(guest_directory(data), (size, 0))
-                self.assertEqual(ENTRY.unpack_from(data, 8)[1], size + 4 + 4 + PROFILE.size)
+                self.assertEqual(ENTRY.unpack_from(data, 8)[1], size + 4 + PROFILE.size)
                 guests.write_bytes(data)
                 self.assertEqual(menu("g20x").count("\nOS "), i + 1)
                 self.assertIn("Virtual Disk Size", menu(f"1test;[{version}]x"))
@@ -239,8 +241,9 @@ class Package(unittest.TestCase):
             damaged[12] ^= 1
             guest_file.write_bytes(damaged)
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
-            guest_file.write_bytes(b"PNGUES04" + active[8:])
-            self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
+            for tag in (b"PNGUES04", b"PNGUES05", b"PNGUES06", b"PNGUES07", b"PNGUES08"):
+                guest_file.write_bytes(tag + active[8:])
+                self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
             self.assertIn("standard or debug edition.", trace_issue("1x"))
             guest_file.write_bytes(active[:32])
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
@@ -248,6 +251,10 @@ class Package(unittest.TestCase):
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
             guest_file.write_bytes(active)
             host_file = rt / "host.pnrt.tns"
+            current = host_file.read_bytes()
+            host_file.write_bytes(b"PNHOST02" + current[8:])
+            self.assertIn("Check runtime/host.pnrt.tns", trace_issue())
+            host_file.write_bytes(current)
             missing = host_file.rename(rt / "missing")
             self.assertIn("Check runtime/host.pnrt.tns", trace_issue())
             missing.rename(host_file)
@@ -315,7 +322,7 @@ class Package(unittest.TestCase):
         guest = bundle(GUEST_TAG, rows, profiles)
         spans = []
         for i, (key, body, cut) in enumerate(rows):
-            _, pos, _, _ = ENTRY.unpack_from(guest, 8 + i * ENTRY.size)
+            pos = compact_layout(guest)[0] + i * DESCRIPTOR_SIZE
             spans.append(SPANS.unpack_from(guest, pos + 128))
             self.assertEqual(
                 resolve_runtime(hosts, guest, key, digest(data), 1), (b"resident", body, cut)
@@ -380,7 +387,7 @@ class Package(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bundle(HOST_TAG, hosts + hosts)
             # Put the selected bindings at the very end of the physical index.
-            extras = [(CM + n + 1, *guests[1][1:]) for n in range(RUNTIME_SLOTS - 2)]
+            extras = [(CM - n - 1, *guests[1][1:]) for n in range(RUNTIME_SLOTS - 2)]
             guest_file.write_bytes(
                 bundle(GUEST_TAG, extras + guests, [profiles[1]] * len(extras) + profiles)
             )

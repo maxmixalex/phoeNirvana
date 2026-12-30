@@ -85,13 +85,13 @@ async function findRelease(id,identity){
  if(builtin)return releases[id];
  const f=$("runtime").files[0];check(f&&f.size>528&&f.size<32e6,"请先选择 guest.pnrt.tns。");
  const dir=new Uint8Array(await f.slice(0,1552).arrayBuffer());
- const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:/^PNGUES0[678]$/.test(tag)?1552:0;
+ const tag=dec.decode(dir.subarray(0,8)),size=tag==="PNGUES05"?528:/^PNGUES0[6789]$/.test(tag)?1552:0;
  check(size&&f.size>size&&get(dir,size-8)<=1&&crc(dir.subarray(0,size-4))===get(dir,size-4));
  for(let i=8;i+16<=size-8;i+=16){
   if(get(dir,i)!==id)continue;
-  // PNGUES08 stores only the profile here. The per-release module is
-  // unnecessary when editing resources, even for the last profile.
-  const pos=get(dir,i+4),catalog=tag==="PNGUES08";
+  // The compact formats share a small, checksummed profile roster.
+  // Editing PNOS resources never requires reading guest executable data.
+  const pos=get(dir,i+4),catalog=tag==="PNGUES08"||tag==="PNGUES09";
   check(pos>=size+68&&pos+(catalog?0:140)<=f.size);
   const data=new Uint8Array(await f.slice(pos-68,pos).arrayBuffer()),row=data.subarray(4);
   if(catalog)check(crc(cat(dir.subarray(i,i+4),row))===get(data,0));

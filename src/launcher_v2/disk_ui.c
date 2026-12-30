@@ -309,14 +309,16 @@ void pn_disk_bar(struct pnla_state* a, unsigned phase, unsigned done, unsigned s
     if (old != phase) {
         rect(s, 0, 52, 320, 188, BLUE);
         static const char title[][24] = {
-            "Creating Disk",        "Expanding Disk",   "Cloning Disk",    "Installing OS",
-            "Creating Sparse Disk", "Reclaiming Space", "Converting Disk", "Raising Disk Limit"};
+            "Creating Disk",   "Expanding Disk",       "Cloning Disk",
+            "Installing OS",   "Creating Sparse Disk", "Reclaiming Space",
+            "Converting Disk", "Raising Disk Limit",   "Switching OS"};
         static const char detail[][32] = {
             "Writing the new disk",        "Adding space",
             "Copying disk data",           "Updating system files",
             "Installing system resources", "Copying allocated blocks",
-            "Copying disk data",           "Updating allocation tables"};
-        if (operation < PN_CREATE || operation > PN_RAISE_LIMIT)
+            "Copying disk data",           "Updating allocation tables",
+            "Loading system image"};
+        if (operation < PN_CREATE || operation > PN_SWITCH_LOAD)
             operation = PN_CREATE;
         panel(s, title[operation], detail[operation]);
         center(s, "Keep the calculator on.", 216, GOLD, CELL);
@@ -547,7 +549,7 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
     const char* item = items[k];
     const char* missing = missing_os(ui, k);
     char short_name[40];
-    if (boot && extent(item, CELL) > (missing ? 27u : 39u) * 7) {
+    if ((boot || mode == PN_MENU_PICK_SYSTEM) && extent(item, CELL) > (missing ? 27u : 39u) * 7) {
         unsigned n = 0, at = 0;
         while (item[n]) {
             if (item[n] == '[')
@@ -575,20 +577,16 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
     text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
     if (missing) {
         rect(s, 218, y + 1, 78, 13, GOLD);
-        text(s, missing[0] == '/' ? "CHECK PNRT" : "OS MISSING", 222, y + 3, INK, BOLD);
+        text(s, "OS MISSING", 222, y + 3, INK, BOLD);
     }
 }
 static void boot_caption(Screen* s, unsigned delay, const char* missing) {
     rect(s, 0, 200, 320, 28, BLUE);
     if (missing) {
-        if (missing[0] == '/')
-            center(s, missing + 1, 201, GOLD, CELL);
-        else {
-            unsigned x = (320 - extent(missing, CELL) - 12 * 7) / 2;
-            x = text(s, "Copy ", x, 201, WHITE, CELL);
-            x = text(s, missing, x, 201, GOLD, CELL);
-            text(s, " to os/", x, 201, WHITE, CELL);
-        }
+        unsigned x = (320 - extent(missing, CELL) - 12 * 7) / 2;
+        x = text(s, "Copy ", x, 201, WHITE, CELL);
+        x = text(s, missing, x, 201, GOLD, CELL);
+        text(s, " to os/", x, 201, WHITE, CELL);
         legend(s, 6, "[Enter] [Menu]", "Options");
     } else {
         legend(s, 6, "[Enter]", "Boot");
@@ -627,9 +625,14 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
     } else {
         center(s, count > 6 && *detail ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE,
                CELL);
+#ifdef PN_WARM_ENTRY
+        legend(s, 16, "[Enter]", "Boot");
+        legend(s, 137, "[Esc] [On]", "Restart Host OS");
+#else
         legend(s, 28, "[Enter]", "Select");
         legend(s, 142, "[Esc]", "Back");
         legend(s, 233, "[On]", "Exit");
+#endif
     }
 }
 static void info_box(Screen* s, const char* title, const char* detail, const char* const* items,

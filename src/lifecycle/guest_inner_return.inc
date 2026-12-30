@@ -400,6 +400,11 @@ int32_t PNRET(inner_detach)(struct PNRET(inner_receipt) * r) {
             return failed(r, PNINNER_IDENTITY);
     r->stage = 6;
     r->result = 0;
+#if PN_AFTER_DETACH
+    /* The old A: is now closed, but the host is still mounted. Only the
+     * optional launcher's read-only picker may use the gateway here. */
+    FN(void (*)(void), PN_AFTER_DETACH)();
+#endif
     return 0;
 }
 

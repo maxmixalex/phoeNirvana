@@ -94,13 +94,27 @@ def resolve(symbols: dict[int, int]) -> dict[str, int]:
     return {k: symbols[FIELDS.get(k, v)] + v - FIELDS.get(k, v) for k, v in imports().items()}
 
 
-def link_return(image: bytearray, work: Path, stem: str, symbols: dict[int, int], cx: bool) -> None:
+def link_return(
+    image: bytearray,
+    work: Path,
+    stem: str,
+    symbols: dict[int, int],
+    cx: bool,
+    *,
+    prepare: int = 0,
+    commit: int = 0,
+) -> None:
     slot = CX if cx else CM
     folder = work / "returns" / stem / slot.name
     folder.mkdir(parents=True, exist_ok=True)
     for addr in slot.gates:
         if struct.unpack_from("<I", image, addr - BASE)[0] >> 16 != 0xE92D:
             raise ValueError(f"unexpected return entry at {addr:#x}")
+    after_detach = 0
+    if prepare or commit:
+        from switch_link import link_menu
+
+        after_detach = link_menu(image, folder, symbols, cx, prepare, commit)
     header = folder / "imports.h"
     header.write_text(
         '#include "pn_guest_lifecycle64.h"\n#include "pn_guest_ui64.h"\n'
@@ -154,6 +168,7 @@ def link_return(image: bytearray, work: Path, stem: str, symbols: dict[int, int]
             "-Wextra",
             "-Werror",
             "-DPN_RETURN_LINK",
+            f"-DPN_AFTER_DETACH={after_detach:#x}",
             "-DPNRET_FX_CLOSE=" + hex(slot.fx),
             f"-DPN_GUEST_CAS={int(not cx)}",
             f"-DPN_GUEST_RAM_MIB={64 if cx else 32}",

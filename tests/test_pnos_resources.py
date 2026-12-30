@@ -41,7 +41,10 @@ def catalog(tag: bytes, key: int, identity: bytes) -> bytes:
     profile = PROFILE.pack(1, identity, b"6.4.0.74 CAS")
     row = struct.pack("<I", crc32(index[8:12] + profile)) + profile
     return (
-        index + struct.pack("<I", crc32(index)) + row + (b"" if tag == b"PNGUES08" else bytes(140))
+        index
+        + struct.pack("<I", crc32(index))
+        + row
+        + (b"" if tag in (b"PNGUES08", b"PNGUES09") else bytes(140))
     )
 
 
@@ -66,7 +69,7 @@ class PnosOptions(unittest.TestCase):
                 # Old 5.x packages set the Python bit on a sample-only package.
                 data = pnos(0x1E064074, b"main", b"", bytes(32), files.manifest, 3 if libs else 1)
                 (root / name).write_bytes(data)
-            for tag in (b"PNGUES05", b"PNGUES06", b"PNGUES07", b"PNGUES08"):
+            for tag in (b"PNGUES05", b"PNGUES06", b"PNGUES07", b"PNGUES08", b"PNGUES09"):
                 (root / tag.decode()).write_bytes(catalog(tag, 0x1E064074, bytes(32)))
             original = {"manifest.txt": b"# TI-Nspire.tcc2 \n6.40.74 \n", **resources(PYLIB)}
             (root / "original").write_bytes(archive(original))
@@ -92,7 +95,7 @@ script_tests = """
 (async () => {
  const choose = async (name, data) => {$(name).files=[new Blob([data])];await load()};
  await choose("base",bytes("early"));
- for(const tag of ["PNGUES05","PNGUES06","PNGUES07","PNGUES08"]){
+ for(const tag of ["PNGUES05","PNGUES06","PNGUES07","PNGUES08","PNGUES09"]){
    await choose("runtime",bytes(tag));assert.equal($("save").disabled,false);
  }
  assert.equal($("python").disabled,true);assert.equal($("python").checked,false);
@@ -113,7 +116,7 @@ script_tests = """
  await choose("update",bytes("original"));
  assert.equal($("examples").checked,true);assert.equal($("python").checked,true);
  fs.writeFileSync("saved",await build(selected,true,true));
- const bad=bytes("PNGUES08");bad[bad.length-1]^=1;
+ const bad=bytes("PNGUES09");bad[bad.length-1]^=1;
  await choose("runtime",bad);
  assert.equal($("save").disabled,true);assert.equal($("examples").checked,false);
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -4,7 +4,7 @@ import json
 import struct
 from pathlib import Path
 
-from cx_guest.board_flags import END, START, product_reads, read_field
+from cx_guest.board_flags import DESCRIPTOR, END, EXACT, START, product_reads, read_field
 from cx_guest.boot import BASE, branch
 
 _DISPLAY = 0x11490000
@@ -74,28 +74,26 @@ def bind_board(
     *,
     cm: bool = False,
     debug_descriptor: int | None = None,
+    exact_descriptor: int | None = None,
+    descriptor_only: bool = False,
 ) -> None:
     """Bind the same product reads to a board-specific code reservation."""
     out[start - BASE : end - BASE] = bytes(end - start)
     sites = product_reads(raw)
+    if debug_descriptor is not None and exact_descriptor is not None:
+        raise ValueError("conflicting arithmetic descriptors")
+    descriptor = exact_descriptor if exact_descriptor is not None else debug_descriptor
+    extra = EXACT if exact_descriptor is not None else int(debug_descriptor is not None)
     slot = start
     for pc, rd in sites:
-        code = read_field(slot, rd, pc + 4, cm=cm)
-        if debug_descriptor is not None:
-            # Match the descriptor used by the system UI and the direct
-            # field consumed by applications. Retain all other board flags.
-            ins = list(struct.unpack("<7I", code))
-            ins[0] += 4
-            ins.insert(4, 0xE3800001 | (rd << 16) | (rd << 12))
-            ins[6] = branch(slot + 24, pc + 4)
-            code = struct.pack("<8I", *ins)
+        code = read_field(slot, rd, pc + 4, cm=cm, extra=extra)
         out[slot - BASE : slot - BASE + len(code)] = code
         _put(out, pc, branch(pc, slot))
         slot += len(code)
-    if debug_descriptor is not None:
-        # Development virtual board. The guest sees its own edition in the
-        # device descriptor. Leave the physical serial and the PNPI untouched.
-        pc = debug_descriptor
+    if descriptor is not None:
+        # Expose the same virtual model to both the class descriptor and
+        # field readers. Never alter the two serial words or the PNPI.
+        pc = descriptor
         if _word(raw, pc) != 0xE5C63000:
             raise ValueError("unrecognized board descriptor")
         _put(out, pc, branch(pc, slot))
@@ -103,12 +101,12 @@ def bind_board(
             "<3I",
             out,
             slot - BASE,
-            0xE3833001,
+            0xE3833000 | extra,
             _word(raw, pc),
             branch(slot + 8, pc + 4),
         )
         slot += 12
-    if slot > end or not sites:
+    if slot > end or (not sites and not descriptor_only):
         raise ValueError("guest board adapter exceeds slot")
 
 
@@ -151,6 +149,8 @@ def derive(
     imports = {int(pc): int(symbol) for pc, symbol in operations["imports"].items()}
     cas = stem.endswith("-cas")
     exact = stem.endswith("-exact")
+    if exact != (os_id >> 24 == 0x1F):
+        raise ValueError("inconsistent Exact guest identifier")
     # Keep display surfaces clear of the larger Exact kernel. This does
     # not opt the board into CAS behaviour.
     surface_shift = 0x300000 if cas or exact else 0
@@ -241,7 +241,9 @@ def derive(
         raw,
         START,
         END,
-        debug_descriptor=move(0x100071D0) if cas and debug_allow_cas else None,
+        debug_descriptor=move(DESCRIPTOR) if cas and debug_allow_cas else None,
+        exact_descriptor=move(DESCRIPTOR) if exact else None,
+        descriptor_only=stem == "5.0.0.1509-cas",
     )
     if early_panel:
         bind_early(out, symbols, END)

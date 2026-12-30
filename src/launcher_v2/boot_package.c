@@ -31,22 +31,23 @@ struct index {
 };
 enum { HOST_SLOTS = 12, HOST_BYTES = 16 + HOST_SLOTS * sizeof(struct part) };
 _Static_assert(sizeof(struct index) == 528, "Runtime directory");
-_Static_assert(PN_RUNTIME_SLOTS == 3 * PAGE_SLOTS, "PNGUES06 directory");
-#define GUEST_TAG "PNGUES05"
-#define LARGE_GUEST_TAG "PNGUES06"
-#define COMPACT_TAG "PNGUES08"
-#define MODULE_TAG "PNADPT1"
+_Static_assert(PN_RUNTIME_SLOTS == 3 * PAGE_SLOTS, "PNGUES09 directory");
+#define GUEST_TAG "PNGUES09"
 struct link_block {
     uint32_t base, length, offset, packed;
 };
-enum { RECORD_BYTES = 4 + 64, MODULE_ROW = RECORD_BYTES + 128 + 12 + sizeof(struct link_block) };
+enum {
+    RECORD_BYTES = 4 + 64,
+    DESCRIPTOR_BYTES = 128 + 12 + sizeof(struct link_block) + 4,
+    GUEST_LIMIT = 16u << 20
+};
 _Static_assert(sizeof(struct pn_runtime_profile) == 64, "Guest profile");
 struct plan {
     struct pn_runtime_profile profile;
     struct os os;
-    char guest[128], host[128], module[128];
+    char guest[128], host[128];
     struct part g, h;
-    uint32_t checksum, directory_bytes, compact, sparse, edits_start;
+    uint32_t checksum, sparse, pool_start;
 };
 #if defined(PN_DEBUG_ALLOW_CAS) && PN_DEBUG_ALLOW_CAS
 #define CATALOG_MODE 1u
@@ -111,104 +112,8 @@ static int matches(const struct pn_runtime_profile* p, const struct os* o) {
             return 0;
     return 1;
 }
-/* Resolve only the release part of a label, never a path from an image. */
-enum {
-
-    MODULE_LIMIT = 512u * 1024u,
-    POOL_START = 16 + PN_RUNTIME_SLOTS * (sizeof(struct part) + RECORD_BYTES)
-};
-static int module_path(char* out, const char* path, const char* label) {
-    unsigned root = 0;
-    for (unsigned i = 0; path[i]; ++i)
-        if (path[i] == '/')
-            root = i + 1;
-    if (root < 3 || root > 128)
-        return 0;
-    root -= 3; /* os/ */
-    unsigned n = 0, dots = 0, digits = 0, stem = 0;
-    for (; n < 26 && label[n] != ' '; n++) {
-        if (label[n] >= '0' && label[n] <= '9')
-            digits++;
-        else if (label[n] == '.' && digits) {
-            if (++dots == 2)
-                stem = n;
-            digits = 0;
-        } else
-            return 0;
-    }
-    if (!digits || dots != 3 || n == 26 ||
-        root + sizeof("runtime/guests/") - 1 + stem + sizeof(".pnrt.tns") > 128)
-        return 0;
-    memcpy(out, path, root);
-    memcpy(out + root, "runtime/guests/", sizeof("runtime/guests/") - 1);
-    root += sizeof("runtime/guests/") - 1;
-    memcpy(out + root, label, stem);
-    memcpy(out + root + stem, ".pnrt.tns", sizeof(".pnrt.tns"));
-    return 1;
-}
-static int select_module(const char* path, uint32_t key, const struct pn_runtime_profile* profile,
-                         struct plan* p) {
-    char name[128] = {0};
-    uint8_t tag[8];
-    struct part local[9], *parts = 0;
-    if (!module_path(name, path, profile->label))
-        return 0;
-    void* f = pn_fopen(name, "rb");
-    if (!f)
-        return 0;
-    unsigned count = 0;
-    if (pn_fread(tag, 1, 8, f) != 8 || !tag[7] || tag[7] > PN_RUNTIME_SLOTS)
-        goto done;
-    for (unsigned i = 0; i < 7; ++i)
-        if (tag[i] != (uint8_t)MODULE_TAG[i])
-            goto done;
-    unsigned bytes = tag[7] * sizeof(*parts);
-    parts = bytes + 8 <= sizeof(local) ? local : pn_malloc(bytes + 8);
-    if (!parts || pn_fread(parts, 1, bytes + 8, f) != bytes + 8)
-        goto done;
-    uint32_t trailer[2];
-    memcpy(trailer, parts + tag[7], 8);
-    if (trailer[0] != CATALOG_MODE ||
-        trailer[1] != pncp_crc32_extend(pncp_crc32_extend(0, tag, 8), parts, bytes + 4))
-        goto done;
-    for (unsigned i = 0; i < tag[7]; i++) {
-        struct part item = parts[i];
-        if (item.id != key)
-            continue;
-        struct {
-            uint32_t crc;
-            struct pn_runtime_profile profile;
-        } row;
-        if (item.off != 16 + bytes + i * MODULE_ROW + sizeof(row) || item.n <= 128 ||
-            item.n >= 8u << 20 || !item.prefix || item.prefix >= item.n - 128 ||
-            pn_fseek(f, item.off - sizeof(row), 0) ||
-            pn_fread(&row, 1, sizeof(row), f) != sizeof(row)) {
-            count = 0;
-            break;
-        }
-        if (row.profile.family != profile->family)
-            continue;
-        unsigned j = 0;
-        while (j < sizeof(*profile) &&
-               ((const uint8_t*)profile)[j] == ((const uint8_t*)&row.profile)[j])
-            ++j;
-        if (j != sizeof(*profile))
-            continue;
-        if (p) {
-            p->g = item;
-            p->edits_start = 16 + bytes + tag[7] * MODULE_ROW;
-            p->checksum = row.crc;
-            memcpy(p->module, name, sizeof(name));
-        }
-        count++;
-    }
-done:
-    if (parts && parts != local)
-        pn_free(parts);
-    return !pn_fclose(f) && count == 1;
-}
-/* The roster keeps system names available even when the source PNOS
- * has been parked elsewhere. Read only modules for locally installed OSes. */
+/* Compact profiles are contiguous. Opening the menu only reads this
+ * roster, never a descriptor, edit dictionary or guest code. */
 static int discover(void* f, struct index* page, const struct pn_disk_progress* ui,
                     struct pn_os_catalog* catalog, unsigned rows, unsigned* count) {
     uint8_t* bytes = (uint8_t*)page;
@@ -248,7 +153,8 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     struct index index;
     if (catalog)
         catalog->issue = PN_CATALOG_HOST;
-    if (!read_at(p->host, 0, &index, HOST_BYTES) || !same8(index.magic, "PNHOST02") ||
+    if (!read_at(p->host, 0, &index, HOST_BYTES) || !same8(index.magic, "PNHOST03") ||
+        index.parts[HOST_SLOTS].off != pncp_crc32_extend(0, &index, HOST_BYTES - 4) ||
         !resident(&index, PN_BOARD_MODEL(ui->product), &p->h))
         return 0;
     p->sparse = index.parts[HOST_SLOTS].id & 1u;
@@ -260,30 +166,25 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
     if (!f)
         return 0;
     int ok = pn_fread(index.magic, 1, 8, f) == 8;
-    unsigned slots = PAGE_SLOTS;
-    p->compact = ok && same8(index.magic, COMPACT_TAG);
-    if (catalog)
-        catalog->modular = p->compact;
-    if (p->compact || (ok && same8(index.magic, LARGE_GUEST_TAG)))
-        slots = PN_RUNTIME_SLOTS;
-    else if (ok && !same8(index.magic, GUEST_TAG)) {
+    if (ok && !same8(index.magic, GUEST_TAG)) {
         if (catalog)
             catalog->issue = PN_CATALOG_MISMATCH;
         ok = 0;
     }
-    p->directory_bytes = 16 + slots * sizeof(struct part);
+    enum { slots = PN_RUNTIME_SLOTS, directory_bytes = 16 + slots * sizeof(struct part) };
     uint32_t crc = ok ? pncp_crc32_extend(0, index.magic, 8) : 0;
-    unsigned count = 0;
-    int unreadable = 0;
+    unsigned count = 0, rows = 0, slot = 0;
+    int seek = 0;
     for (unsigned i = 0; ok && i < slots; i++) {
         if (!(i % PAGE_SLOTS)) {
             int last = i + PAGE_SLOTS == slots;
             unsigned bytes = sizeof(index.parts) + (last ? 8 : 0);
-            if ((i && !(catalog && p->compact) && pn_fseek(f, 8 + i * sizeof(struct part), 0)) ||
+            if ((seek && pn_fseek(f, 8 + i * sizeof(struct part), 0)) ||
                 pn_fread((uint8_t*)&index + 8, 1, bytes, f) != bytes) {
                 ok = 0;
                 break;
             }
+            seek = 0;
             crc = pncp_crc32_extend(crc, (uint8_t*)&index + 8, bytes - (last ? 4 : 0));
             if (last && (index.mode != CATALOG_MODE || index.crc != crc)) {
                 if (catalog && index.mode != CATALOG_MODE)
@@ -297,51 +198,51 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
             uint32_t checksum;
             struct pn_runtime_profile profile;
         } row;
-        if (catalog && p->compact) {
-            if (!g->id)
-                continue;
-            if (!valid(g) || g->n <= 128 || !g->prefix || g->prefix >= g->n - 128 ||
-                g->off != p->directory_bytes + count * RECORD_BYTES + sizeof(row)) {
-                ok = 0;
-                break;
-            }
+        if (!g->id)
+            continue;
+        if (!valid(g) || g->n <= 128 || !g->prefix || g->prefix >= g->n - 128 || i != rows ||
+            g->off != directory_bytes + i * RECORD_BYTES + sizeof(row)) {
+            ok = 0;
+            break;
+        }
+        ++rows;
+        if (catalog) {
             catalog->ids[count++] = g->id;
             continue;
         }
-        if (!valid(g) || (!catalog && g->id != p->os.id) || g->n <= 128 || !g->prefix ||
-            g->prefix >= g->n - 128 || g->off < p->directory_bytes + sizeof(row))
+        if (g->id != p->os.id)
             continue;
-        if (pn_fseek(f, g->off - sizeof(row), 0) ||
-            pn_fread(&row, 1, sizeof(row), f) != sizeof(row)) {
-            unreadable = 1;
-            continue;
-        }
+        seek = 1;
         const struct pn_runtime_profile* profile = &row.profile;
-        if (!compatible(ui, profile->family, g->id) || !profile->label[0] || profile->label[27])
-            continue;
-        if (catalog) {
-            catalog->profiles[count] = *profile;
-            catalog->ids[count] = g->id;
-        } else {
-            if (!matches(profile, &p->os) ||
-                (p->compact && row.checksum != pncp_crc32_extend(pncp_crc32_extend(0, &g->id, 4),
-                                                                 profile, sizeof(*profile))))
-                continue;
-            p->profile = *profile;
-            p->g = *g;
-            p->checksum = row.checksum;
+        if (pn_fseek(f, g->off - sizeof(row), 0) ||
+            pn_fread(&row, 1, sizeof(row), f) != sizeof(row) ||
+            row.checksum !=
+                pncp_crc32_extend(pncp_crc32_extend(0, &g->id, 4), profile, sizeof(*profile))) {
+            ok = 0;
+            break;
         }
+        if (!compatible(ui, profile->family, g->id) || !profile->label[0] || profile->label[27] ||
+            !matches(profile, &p->os))
+            continue;
+        p->profile = *profile;
+        p->g = *g;
+        slot = i;
+        p->checksum = row.checksum;
         count++;
     }
-    if (ok && catalog && p->compact) {
+    if (ok && catalog) {
         ok = discover(f, &index, ui, catalog, count, &count);
     }
     if (pn_fclose(f) || !ok)
         return 0;
-    if (!catalog)
+    if (!catalog) {
+        unsigned descriptors = directory_bytes + rows * RECORD_BYTES;
+        p->g.off = descriptors + slot * DESCRIPTOR_BYTES;
+        p->pool_start = descriptors + rows * DESCRIPTOR_BYTES;
         return count == 1;
+    }
     catalog->count = count;
-    catalog->issue = unreadable ? PN_CATALOG_GUEST : PN_CATALOG_OK;
+    catalog->issue = PN_CATALOG_OK;
     return count != 0;
 }
 int pn_catalog_read(struct pn_os_catalog* catalog, const char* dir,
@@ -350,7 +251,6 @@ int pn_catalog_read(struct pn_os_catalog* catalog, const char* dir,
     unsigned n = 0;
     while (dir[n])
         n++;
-    memset(catalog->missing, 0, sizeof(catalog->missing));
     catalog->sparse = 0;
     catalog->count = 0;
     catalog->issue = PN_CATALOG_PATH;
@@ -380,11 +280,6 @@ int pn_catalog_probe(struct pn_os_catalog* catalog, const char* path, struct pn_
     }
     if (!selected)
         return 0;
-    if (catalog->modular && !select_module(path, os.id, selected, 0)) {
-        unsigned slot = (unsigned)(selected - catalog->profiles);
-        catalog->missing[slot / 32] |= 1u << (slot % 32);
-        return 0;
-    }
     describe(&os, selected, info);
     return 1;
 }
@@ -394,8 +289,6 @@ static unsigned plan(const char* path, const struct pn_disk_progress* ui, struct
         if (path[i] == '/')
             n = i;
     if (!header(path, &p->os) || !profiles(path, n, ui, p, 0))
-        return 0;
-    if (p->compact && !select_module(path, p->os.id, &p->profile, p))
         return 0;
     return p->g.n + p->os.body + p->h.n + (ui->cx ? p->os.inverse : 0u);
 }
@@ -491,17 +384,13 @@ static int expand_edits(const uint8_t* p, unsigned size, const uint8_t* base, un
     }
     return 0;
 }
-/* Allocate only while the stock heap is live. Anchors use a single
- * allocation. The scatter and verification paths share this reader. */
+/* Use the active reader allocator. Anchors need just one allocation. */
 static uint8_t* load_edits(const struct plan* source, void* f, const struct link_block* link,
                            unsigned bytes) {
     unsigned offset = link->offset;
     if (!bytes || bytes > 65535 || !link->length || link->length > 65535 || link->packed > 65535 ||
-        link->base < POOL_START || link->base > MODULE_LIMIT - link->length ||
-        offset < source->edits_start || offset > MODULE_LIMIT - link->packed)
-        return 0;
-    void* links = pn_fopen(source->module, "rb");
-    if (!links)
+        link->base < source->pool_start || link->base > GUEST_LIMIT - link->length ||
+        offset < source->pool_start || offset > GUEST_LIMIT - link->packed)
         return 0;
     uint8_t* base = pn_malloc(link->length);
     uint8_t* data = 0;
@@ -516,8 +405,8 @@ static uint8_t* load_edits(const struct plan* source, void* f, const struct link
     } else {
         input = pn_malloc(link->packed);
         data = pn_malloc(bytes);
-        ok = input && data && !pn_fseek(links, offset, 0) &&
-             pn_fread(input, 1, link->packed, links) == link->packed &&
+        ok = input && data && !pn_fseek(f, offset, 0) &&
+             pn_fread(input, 1, link->packed, f) == link->packed &&
              expand_edits(input, link->packed, base, link->length, data, bytes);
     }
 done:
@@ -525,7 +414,7 @@ done:
         pn_free(base);
     if (input)
         pn_free(input);
-    if (pn_fclose(links) || !ok) {
+    if (!ok) {
         if (data)
             pn_free(data);
         return 0;
@@ -546,7 +435,7 @@ struct spans {
 };
 static int read_parts(const char* path, const struct plan* source, struct sink s) {
     const struct part g = source->g, h = source->h;
-    void* file = pn_fopen(source->compact ? source->module : source->guest, "rb");
+    void* file = pn_fopen(source->guest, "rb");
     if (!file)
         return -51;
     int rc = -51;
@@ -560,46 +449,33 @@ static int read_parts(const char* path, const struct plan* source, struct sink s
     uint8_t* header = s.map(s.owner, 0, &n);
     if (!header || n < 128)
         goto end;
-    uint32_t crc = pncp_crc32_extend(0, &g.id, sizeof(g.id));
-    crc = pncp_crc32_extend(crc, &source->profile, sizeof(source->profile));
-    crc = pncp_crc32_extend(crc, header, 128);
+    uint32_t checksum;
+    if (pn_fread(&link, 1, sizeof(link), file) != sizeof(link) ||
+        pn_fread(&checksum, 1, 4, file) != 4)
+        goto end;
+    uint32_t crc = pncp_crc32_extend(source->checksum, header, 128);
     crc = pncp_crc32_extend(crc, &spans, sizeof(spans));
-    if (source->compact) {
-        if (pn_fread(&link, 1, sizeof(link), file) != sizeof(link))
-            goto end;
-        crc = pncp_crc32_extend(crc, &link, sizeof(link));
-    }
-    if (crc != source->checksum)
+    crc = pncp_crc32_extend(crc, &link, sizeof(link));
+    if (crc != checksum)
         goto end;
     uint32_t expected;
     memcpy(&expected, header + 36, sizeof(expected));
-    unsigned local = g.off + 128 + sizeof(spans), tail = g.n - 128 - g.prefix;
+    unsigned tail = g.n - 128 - g.prefix;
     unsigned lead = spans.packed ? 12 : 0;
-    if (spans.prefix < source->directory_bytes || spans.prefix >= 16u << 20 ||
-        spans.suffix < source->directory_bytes || spans.suffix >= 16u << 20 || tail < lead ||
-        spans.packed > tail - lead)
+    if (spans.prefix < source->pool_start || spans.prefix >= GUEST_LIMIT ||
+        spans.suffix < source->pool_start || spans.suffix >= GUEST_LIMIT || tail < lead ||
+        spans.packed > tail - lead || g.prefix > GUEST_LIMIT - spans.prefix ||
+        spans.packed > GUEST_LIMIT - spans.suffix)
         goto end;
-    if (source->compact) {
-        if (spans.prefix < POOL_START || spans.suffix < POOL_START ||
-            g.prefix > MODULE_LIMIT - spans.prefix || spans.prefix > MODULE_LIMIT ||
-            spans.suffix > MODULE_LIMIT || spans.packed > MODULE_LIMIT - spans.suffix)
-            goto end;
-        if (pn_fclose(file))
-            return -51;
-        file = pn_fopen(source->guest, "rb");
-        if (!file)
-            return -51;
-        edits = load_edits(source, file, &link, tail - spans.packed);
-        if (!edits)
-            goto end;
-    }
+    edits = load_edits(source, file, &link, tail - spans.packed);
+    if (!edits)
+        goto end;
     if (!append(&s, path, 128,
                 source->os.body + (source->profile.family == 1u ? source->os.inverse : 0u)) ||
         !copy_span(&s, file, spans.prefix, g.prefix) || !append(&s, source->host, h.off, h.n) ||
-        !transfer(&s, file, local, lead, edits) ||
-        !copy_span(&s, file, spans.suffix, spans.packed) ||
-        !transfer(&s, file, local + lead, tail - lead - spans.packed, edits ? edits + lead : 0) ||
-        s.done != s.size || s.crc != expected)
+        !transfer(&s, 0, 0, lead, edits) || !copy_span(&s, file, spans.suffix, spans.packed) ||
+        !transfer(&s, 0, 0, tail - lead - spans.packed, edits + lead) || s.done != s.size ||
+        s.crc != expected)
         goto end;
     rc = 0;
 end:

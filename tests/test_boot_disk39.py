@@ -24,7 +24,7 @@ from boot_disk39 import (
     resource_manifest,
 )
 from boot_layers import CM, CX, digest
-from boot_package import GUEST_TAG, HOST_TAG, PROFILE, bundle, pnos
+from boot_package import DESCRIPTOR_SIZE, GUEST_TAG, HOST_TAG, PROFILE, bundle, compact_layout, pnos
 
 if TYPE_CHECKING:
     from tests.model.disk_pages import compile_manager, identity, package
@@ -311,7 +311,7 @@ class ResourceUpgrade(unittest.TestCase):
             guest_file = rt / "guest.pnrt.tns"
             accepted = guest_file.read_bytes()
             wrong = bytearray(accepted)
-            wrong[struct.unpack_from("<I", wrong, 28)[0] + 36] ^= 1
+            wrong[compact_layout(accepted)[0] + DESCRIPTOR_SIZE + 36] ^= 1
             guest_file.write_bytes(wrong)
             self.assertIn("written=0", keys("m511"))
             self.assertEqual(disk.read_bytes(), before)

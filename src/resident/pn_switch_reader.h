@@ -28,6 +28,6 @@ typedef int (*pn_switch_lease)(void*, uint32_t);
 /* Called under the resident's exclusive lease. The native buffer belongs to
  * the resident. A lost lease or uncertain close blocks further operations. */
 int pnr_switch_read(struct pn_switch_request*, uint32_t, const char* active, const struct pnns_api*,
-                    pn_switch_lease, void*, uint32_t epoch, uint8_t bounce[8192]);
+                    pn_switch_lease, void*, uint32_t epoch, uint8_t* bounce);
 int pnsg_switch_read(struct pn_switch_request*);
 #endif

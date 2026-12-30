@@ -57,6 +57,12 @@ _Static_assert(PNCP_OUTPUT_END == 0x11800000u &&
     (CM_DECODE_TABLE & 16383u)==0, "temporary L1 overlap");
 extern int pn_cm_decode_cached(const void *,uint32_t,void *,uint32_t);
 #endif
+#ifdef PN_WARM
+#include "warm_layout.h"
+#define EXTRA PW_BYTES
+#else
+#define EXTRA 0
+#endif
 extern int pn_runtime_bind(void);
 #if defined(PN_CAPACITY_BIND)
 extern int pn_capacity_bind_runtime(void);
@@ -82,9 +88,9 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
     status[3] = bytes;
     status[4] = model;
     if ((model != 1 && model != 2) || source < 0x10000000u ||
-        bytes < PNCP_HEADER_BYTES || bytes >= PNCP_INPUT_END - PNCP_INPUT_BASE ||
+        bytes < PNCP_HEADER_BYTES || bytes >= PNCP_INPUT_END - PNCP_INPUT_BASE - EXTRA ||
         source >= (model == 1 ? 0x14000000u : 0x12000000u) ||
-        bytes > (model == 1 ? 0x14000000u : 0x12000000u) - source) {
+        bytes + EXTRA > (model == 1 ? 0x14000000u : 0x12000000u) - source) {
         status[1] = 0xe001u;
         pn_stage_failure(PN_STAGE_ERROR_SOURCE, source, bytes);
         reset_original(entry_control);
@@ -109,10 +115,10 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
     pn_stage_note(PN_STAGE_BOOT_API_VALID, api, 8);
     pn_stage_note(PN_STAGE_INPUT_COPY_BEGIN, source, bytes);
 #ifdef PN_CX64_LCD
-    if (model == 1u) pnda_move_input(source, bytes);
+    if (model == 1u) pnda_move_input(source, bytes+EXTRA);
     else
 #elif defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE) && defined(PN_DECODE_ANIMATION)
-    if (model == 2u) pnda_move_input(source, bytes);
+    if (model == 2u) pnda_move_input(source, bytes+EXTRA);
     else
 #endif
         memmove((void *)PNCP_INPUT_BASE, (const void *)(uintptr_t)source, bytes);
@@ -156,6 +162,13 @@ void pn_compressed_sram_main(uint32_t source, uint32_t bytes, uint32_t model) {
         pn_stage_failure(PN_STAGE_ERROR_DECODE, (uint32_t)result, 0);
         reset_original(entry_control);
     }
+#ifdef PN_WARM
+    if (header[4] != 0x171c000u) reset_original(entry_control);
+    uint8_t* record=(void*)pw_address(header[4]);
+    memcpy(record,(const void*)(PNCP_INPUT_BASE+bytes),PW_BYTES);
+    memcpy(record+PW_DATA+PW_CONTEXT,(const void*)PN_BOOT_CONTEXT_SRAM,PN_BOOT_CONTEXT_BYTES);
+    *(uint32_t*)0x11542038u=((uint32_t)record+0x9000u)|0xau;
+#endif
     pn_stage_note(PN_STAGE_DECODE_VERIFIED, 0, 0);
 #ifdef PN_DECODE_ANIMATION
     pnda_progress(PN_STAGE_DECODE_VERIFIED,0u,0u);

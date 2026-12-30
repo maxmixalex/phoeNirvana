@@ -71,6 +71,14 @@ extern uint32_t pn_fread(void *, uint32_t, uint32_t, PN_FILE *);
 extern int pn_fclose(PN_FILE *);
 extern int pn_ferror(PN_FILE *);
 extern void *pn_malloc(uint32_t);
+#ifdef PN_WARM
+#include "warm_seed.h"
+#define PN_EXTRA_BYTES PW_BYTES
+#define PN_EXTRA_CHOICES sizeof(struct pn_switch_choices)
+#else
+#define PN_EXTRA_BYTES 0
+#define PN_EXTRA_CHOICES 0
+#endif
 extern void pn_free(void *);
 extern int pn_control_irqs(int);
 extern void pn_show_dialog(int, const void *, const void *, const char **);
@@ -651,7 +659,7 @@ int pn_main(int argc, char **argv) {
         error_message("The original Boot1/Boot2 handoff is not safely preservable."); return 1;
     }
     uint32_t journal_started = 0, journal_error = 0, journal_detail = 0, journal_observed = 0;
-    uint8_t *scratch = pn_malloc(10240), *payload = 0;
+    uint8_t *scratch = pn_malloc(10240 + PN_EXTRA_CHOICES), *payload = 0;
     PN_FILE *f = 0; char path[256]; uint8_t header[128];
     if (!scratch) { error = "Not enough memory for validation."; goto out; }
     if(!cx)copy(scratch + 8192, boot_context, PN_BOOT_CONTEXT_BYTES);
@@ -688,6 +696,9 @@ int pn_main(int argc, char **argv) {
     if(cx)ui.describe=describe_on_demand;
 #endif
     ui.force_menu=0;
+#ifdef PN_WARM
+    ui.switch_choices=(void*)(scratch+10240);
+#endif
     struct pnnest_handoff *roots=(struct pnnest_handoff *)(scratch+8192+PN_NEST_CONTEXT_OFFSET);
 select_instance:;
     int slot=pn_disk_select(0,scratch,roots,&ui);
@@ -739,9 +750,9 @@ select_instance:;
     const uint8_t *stage=pn_sram_blob;
     uint32_t stage_bytes=(uint32_t)(pn_sram_blob_end-pn_sram_blob);
     uint32_t bytes=pn_boot_length(&ui);
-    if(bytes<146 || bytes>=0x700000u) {error="Missing or incompatible OS or runtime.";goto out;}
-    payload=pn_malloc(bytes);
-    if(!payload || !pn_range((uint32_t)payload,bytes,PN_RAM_BASE,ram)){
+    if(bytes<146 || bytes>=0x700000u-PN_EXTRA_BYTES) {error="Missing or incompatible OS or runtime.";goto out;}
+    payload=pn_malloc(bytes+PN_EXTRA_BYTES);
+    if(!payload || !pn_range((uint32_t)payload,bytes+PN_EXTRA_BYTES,PN_RAM_BASE,ram)){
         error="Not enough memory for the compressed OS.";goto out;
     }
     pn_stage_note(PN_STAGE_FILE_INPUT,bytes,0);
@@ -749,6 +760,9 @@ select_instance:;
     if(pn_read_boot(&ui,payload,bytes)){
         error="Cannot load this OS and runtime together.";goto out;
     }
+#ifdef PN_WARM
+    if(!pw_seed(payload+bytes,&ui,stage,stage_bytes)){error="Invalid switch entry.";goto out;}
+#endif
     ANIMATION(PNLA_PAYLOAD_HASH,bytes-128,bytes-128);
     (void)keys;(void)boot_key;(void)header;
 #else
@@ -896,7 +910,7 @@ select_instance:;
         journal_detail = pn_transition_memory_reason((uint32_t)_start,
             (uint32_t)(__image_end - _start), (uint32_t)scratch, ram, &journal_observed);
         if (!journal_detail) journal_detail = PN_MEMORY_REPEAT_CHECK_CHANGED;
-    } else if (!identity_span((uint32_t)payload, bytes, ram)) {
+    } else if (!identity_span((uint32_t)payload, bytes+PN_EXTRA_BYTES, ram)) {
         journal_detail = PN_MEMORY_PAYLOAD_IDENTITY; journal_observed = (uint32_t)payload;
     } else if (!identity_span((uint32_t)_start, (uint32_t)(__image_end - _start), ram)) {
         journal_detail = PN_MEMORY_IMAGE_IDENTITY; journal_observed = (uint32_t)_start;

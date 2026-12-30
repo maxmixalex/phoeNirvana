@@ -17,6 +17,12 @@ extern int pn_cm_decode_cached(const void*, uint32_t, void*, uint32_t);
 extern uint32_t pn_compressed_icache_enable(void);
 extern void pn_compressed_icache_restore(uint32_t);
 
+#ifdef PN_WARM
+#include "warm_layout.h"
+#define CX_EXTRA PW_BYTES
+#else
+#define CX_EXTRA 0
+#endif
 #define DECODE_TABLE 0x11840000u
 _Static_assert(PNCP_OUTPUT_BASE + CX_MAX_LENGTH < DECODE_TABLE, "temporary table");
 _Static_assert(CX_RESIDENT + PN_CX_NEST_OFFSET + 528 <= CX_LENGTH, "authority range");
@@ -114,9 +120,9 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
         pn_stage_note(PN_STAGE_SRAM_BSS_READY, bytes, source);
     uint32_t control = pn_compressed_icache_enable();
     if ((transfer.trailing && transfer.trailing != PNND_RESOURCE_BYTES) ||
-        transfer.resource > transfer.trailing || !cx_input(bytes + transfer.trailing))
+        transfer.resource > transfer.trailing || !cx_input(bytes + transfer.trailing + CX_EXTRA))
         pn_watchdog_reset_original();
-    uint32_t total = bytes + transfer.trailing;
+    uint32_t total = bytes + transfer.trailing + CX_EXTRA;
     pnda_move_input(gather(total), total);
     const uint32_t* header = (const void*)PNCP_INPUT_BASE;
     if ((header[4] != CX_LENGTH && header[4] != CX_MAX_LENGTH) || header[27] != model ||
@@ -145,6 +151,14 @@ __attribute__((noreturn)) void pn_compressed_sram_main(uint32_t source, uint32_t
         memcpy((void*)PNND_STAGE_ADDRESS, (const void*)(PNCP_INPUT_BASE + bytes),
                PNND_RESOURCE_BYTES);
     *(uint32_t*)PNND_STAGE_SIZE = transfer.resource;
+#ifdef PN_WARM
+    uint8_t* record = (void*)pw_address(header[4]);
+    memcpy(record, (const void*)(PNCP_INPUT_BASE + total - PW_BYTES), PW_BYTES);
+    memcpy(record + PW_DATA + PW_CONTEXT, (const void*)PN_BOOT_CONTEXT_SRAM, PN_BOOT_CONTEXT_BYTES);
+    *(uint32_t*)0x116b6838u = ((uint32_t)record + 0x9000u) | 0xau;
+    memcpy(record + PW_DATA + PW_CONTEXT + 2048, &transfer.bindings, sizeof(transfer.bindings));
+    _Static_assert(sizeof(transfer.bindings) <= 3072, "board state");
+#endif
     pn_compressed_icache_restore(control);
     memcpy((void*)PN_FINAL_TRAMPOLINE, pn_compressed_final_begin, n);
     memcpy((void*)PN_BOOT_CONTEXT_DRAM, (const void*)PN_BOOT_CONTEXT_SRAM, PN_BOOT_CONTEXT_BYTES);

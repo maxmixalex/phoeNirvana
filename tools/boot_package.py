@@ -21,26 +21,30 @@ ROOT = Path(__file__).resolve().parents[1]
 OS = struct.Struct("<8s8I32s52xI")
 ENTRY = struct.Struct("<4I")
 PROFILE = struct.Struct("<I32s28s")
-HOST_TAG = b"PNHOST02"
-GUEST_TAG = b"PNGUES05"
-LARGE_GUEST_TAG = b"PNGUES06"
-COMPACT_TAG = b"PNGUES08"
-MODULE_TAG = b"PNADPT1"
-FILE_LIMIT = 512 * 1024
+HOST_TAG = b"PNHOST03"
+GUEST_TAG = b"PNGUES09"
+HOST_LIMIT = 512 * 1024
+GUEST_LIMIT = 16 << 20
 LINK = struct.Struct("<4I")
-ROW_SIZE = 4 + PROFILE.size + 128 + 12 + LINK.size
+RECORD_SIZE = 4 + PROFILE.size
+DESCRIPTOR_SIZE = 128 + 12 + LINK.size + 4
 # Physical offsets of the common prefix and compressed suffix, and the
 # compressed suffix length. Profiles and PNCZ headers retain their positions.
 SPANS = struct.Struct("<III")
 HOST_SLOTS = 12
-SMALL_SLOTS = 32
-RUNTIME_SLOTS = 3 * SMALL_SLOTS
+RUNTIME_SLOTS = 96
 INDEX_BYTES = 16 + HOST_SLOTS * ENTRY.size
-GUEST_BYTES = 16 + SMALL_SLOTS * ENTRY.size
-LARGE_GUEST_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
+GUEST_BYTES = 16 + RUNTIME_SLOTS * ENTRY.size
 
 
-POOL_START = LARGE_GUEST_BYTES + (4 + PROFILE.size) * RUNTIME_SLOTS
+def compact_layout(data: bytes) -> tuple[int, int]:
+    """End of sequential profiles and start of deduplicated payload."""
+    count = sum(bool(row[0]) for row in ENTRY.iter_unpack(data[8 : GUEST_BYTES - 8]))
+    offset = GUEST_BYTES + count * RECORD_SIZE
+    end = offset + count * DESCRIPTOR_SIZE
+    if not count or not end <= len(data) <= GUEST_LIMIT:
+        raise ValueError("invalid compact guest layout")
+    return offset, end
 
 
 class Binding(NamedTuple):
@@ -93,203 +97,127 @@ def bundle(
     debug_allow_cas: bool = False,
 ) -> bytes:
     """Index residents by memory family, and guest overlays by (OS, family)."""
-    size = INDEX_BYTES if tag == HOST_TAG else GUEST_BYTES
     if not 1 <= len(rows) <= (HOST_SLOTS if tag == HOST_TAG else RUNTIME_SLOTS):
         raise ValueError("runtime index overflow")
-    if profiles is None:
-        if tag != HOST_TAG:
+    if tag == HOST_TAG:
+        if profiles is not None:
             raise ValueError("expected a host directory")
-    elif tag != GUEST_TAG or len(profiles) != len(rows):
+        index = bytearray(tag)
+        data = bytearray()
+        families = set()
+        for family, body, split_at in rows:
+            if family not in (1, 2) or family in families or split_at or not body:
+                raise ValueError("invalid or duplicate host binding")
+            families.add(family)
+            index.extend(ENTRY.pack(family, INDEX_BYTES + len(data), len(body), 0))
+            data.extend(body)
+        if len(data) + INDEX_BYTES > HOST_LIMIT:
+            raise ValueError("host runtime exceeds 512 KiB")
+        # Bit 0 advertises sparse PNVD support.
+        index = index.ljust(INDEX_BYTES - 8, b"\0") + struct.pack("<I", 1)
+        return bytes(index + struct.pack("<I", crc32(index)) + data)
+    if tag != GUEST_TAG or profiles is None or len(profiles) != len(rows):
         raise ValueError("expected one profile for each guest slot")
-    elif len(rows) > SMALL_SLOTS:
-        # Retain byte-identical PNGUES05 for every catalog that fits W60.
-        tag, size = LARGE_GUEST_TAG, LARGE_GUEST_BYTES
-    data = bytearray()
-    index = bytearray(tag)
+    return release_catalog(rows, profiles, int(debug_allow_cas))
+
+
+def release_catalog(
+    guests: list[tuple[int, bytes, int]], profiles: list[bytes], mode: int
+) -> bytes:
+    """The menu reads the roster sequentially. Only a selected binding
+    needs its descriptor, dictionary and LZ4 edits."""
+    from lz4.block import compress
+
+    records = []
+    samples: dict[int, set[bytes]] = {}
     seen = set()
-    shared: dict[bytes, int] = {}
-
-    def intern(blob: bytes) -> int:
-        if blob not in shared:
-            shared[blob] = size + len(data)
-            data.extend(blob)
-        return shared[blob]
-
-    for slot, (key, body, split_at) in enumerate(rows):
-        logical = len(body)
-        if profiles is None:
-            family = key
-            if split_at:
-                raise ValueError("a resident must be one stream")
-        else:
-            profile = profiles[slot]
-            family, _, label = PROFILE.unpack(profile)
-            if not label[0] or label[-1] or not 0 < split_at < len(body) - 128:
-                raise ValueError("invalid guest runtime")
-            prefix = body[128 : 128 + split_at]
-            suffix = body[128 + split_at :]
-            # Only complete LZMA blocks have a shareable middle. The 12-byte
-            # block header includes the per-guest edit length and stays local.
-            packed = BLOCK.unpack_from(suffix)[1] if len(suffix) >= BLOCK.size else 0
-            if packed > len(suffix) - BLOCK.size:
-                packed = 0
-            start = BLOCK.size if packed else 0
-            spans = SPANS.pack(intern(prefix), intern(suffix[start : start + packed]), packed)
-            body = body[:128] + spans + suffix[:start] + suffix[start + packed :]
-            # Bind the small descriptor to the chosen stream. The packed data
-            # already has its own checksum, so do not scan that stream twice.
-            checksum = crc32(struct.pack("<I", key) + profile + body[: 128 + SPANS.size])
-            data.extend(struct.pack("<I", checksum))
-            data.extend(profile)
+    for (key, body, cut), profile in zip(guests, profiles, strict=True):
+        family, _, label = PROFILE.unpack(profile)
         if not key or family not in (1, 2) or (key, family) in seen:
             raise ValueError("invalid or duplicate runtime binding")
         seen.add((key, family))
-        offset = size + len(data)
-        if not 0 < logical < 8 << 20 or offset >= 16 << 20:
-            raise ValueError("runtime outside launcher bounds")
-        index.extend(ENTRY.pack(key, offset, logical, split_at))
-        data.extend(body)
-    # The host mode advertises storage capabilities, independent of guest builds.
-    mode = 1 if tag == HOST_TAG else int(debug_allow_cas)
-    index = index.ljust(size - 8, b"\0") + struct.pack("<I", mode)
-    return bytes(index + struct.pack("<I", crc32(index)) + data)
-
-
-def module_name(label: bytes) -> str:
-    version = label.partition(b" ")[0].decode("ascii")
-    fields = version.split(".")
-    if len(fields) != 4 or not all(f.isdigit() for f in fields):
-        raise ValueError("expected a four-part release number")
-    return ".".join(fields[:2]) + ".pnrt.tns"
-
-
-def release_catalog(source: bytes) -> tuple[bytes, dict[str, bytes]]:
-    """Index available profiles, and put executable bindings in semantic packages.
-
-    The index, unlike the adapters, is also useful without an installed OS
-    (e.g. replacing a removed system on a space-constrained handheld).
-    """
-    from lz4.block import compress
-
-    size, mode = guest_directory(source)
-    groups: dict[str, list[tuple[int, int, int, int, bytes, bytes, bytes, bytes]]] = {}
-    for key, pos, length, cut in ENTRY.iter_unpack(source[8 : size - 8]):
-        if not key:
-            continue
-        profile = source[pos - PROFILE.size : pos]
-        _, _, label = PROFILE.unpack(profile)
-        a, b, packed = SPANS.unpack_from(source, pos + 128)
-        local = pos + 128 + SPANS.size
-        edits = source[local : local + length - 128 - cut - packed]
+        if not label[0] or label[-1] or not 0 < cut < len(body) - 128 or len(body) >= 8 << 20:
+            raise ValueError("invalid guest runtime")
+        tail = body[128 + cut :]
+        packed = BLOCK.unpack_from(tail)[1] if len(tail) >= BLOCK.size else 0
+        if packed > len(tail) - BLOCK.size:
+            packed = 0
+        start = BLOCK.size if packed else 0
+        edits = tail[:start] + tail[start + packed :]
         if not 0 < len(edits) <= 65535:
             raise ValueError("guest edit block outside handheld bounds")
-        groups.setdefault(module_name(label), []).append(
-            (key, pos, length, cut, profile, source[a : a + cut], source[b : b + packed], edits)
-        )
+        samples.setdefault(family, set()).add(edits)
+        records.append((key, family, body, cut, profile, tail[start : start + packed], edits))
 
-    # Reserve a constant prefix. Adding an OS to the directory never moves
-    # code, dictionaries or private offsets of existing release packages.
-    directory = bytearray(COMPACT_TAG)
+    directory = bytearray(GUEST_TAG)
     rows = bytearray()
+    descriptors = bytearray()
     pool = bytearray()
+    base = GUEST_BYTES + len(records) * (RECORD_SIZE + DESCRIPTOR_SIZE)
     offsets: dict[bytes, int] = {}
-    modules = {}
 
     def intern(data: bytes) -> int:
         if data not in offsets:
-            offsets[data] = POOL_START + len(pool)
+            offsets[data] = base + len(pool)
             pool.extend(data)
         return offsets[data]
 
-    ordered = sorted(groups, key=lambda s: tuple(map(int, s.split(".")[:2])))
-    # Train on a fixed prefix of the earliest releases. Newer packages
-    # cannot change the dictionary, even as the catalog grows.
-    seeds: dict[int, list[bytes]] = {}
-    for name in ordered:
-        for row in sorted(groups[name], key=lambda r: (r[0], PROFILE.unpack(r[4])[0])):
-            family = PROFILE.unpack(row[4])[0]
-            sample = seeds.setdefault(family, [])
-            if len(sample) < 8:
-                sample.append(row[-1])
-
     def encode(data: bytes, dictionary: bytes) -> bytes:
-        return (
-            bytes(
-                compress(
-                    data, mode="high_compression", compression=11, store_size=False, dict=dictionary
-                )
+        if data == dictionary:
+            return b""
+        return bytes(
+            compress(
+                data, mode="high_compression", compression=11, store_size=False, dict=dictionary
             )
-            if data != dictionary
-            else b""
         )
 
-    def representative(sample: list[bytes]) -> bytes:
+    # Minimize the complete installed catalog. Each layout needs one
+    # dictionary, itself a real binding, and no dictionary lookup table.
+    def representative(sample: set[bytes]) -> bytes:
         return min(
-            sample,
+            sorted(sample),
             key=lambda block: len(block) + sum(len(encode(other, block)) for other in sample),
         )
 
-    anchors = {k: representative(v) for k, v in seeds.items()}
-    for name in ordered:
-        records = sorted(groups[name], key=lambda row: (row[0], PROFILE.unpack(row[4])[0]))
-        if len(records) > RUNTIME_SLOTS:
-            raise ValueError("too many bindings in one release")
-        module = bytearray(MODULE_TAG + bytes([len(records)]))
-        directory_size = 16 + ENTRY.size * len(records)
-        parts = bytearray()
-        payload = bytearray()
-        for key, pos, length, cut, profile, prefix, suffix, edits in records:
-            family, _, _ = PROFILE.unpack(profile)
-            base = anchors[family]
-            spans = SPANS.pack(intern(prefix), intern(suffix), len(suffix))
-            delta = encode(edits, base)
-            if len(delta) > 65535:
-                raise ValueError("compressed edit block outside handheld bounds")
-            link = LINK.pack(
-                intern(base),
-                len(base),
-                directory_size + len(records) * ROW_SIZE + len(payload),
-                len(delta),
-            )
-            payload.extend(delta)
-            at = directory_size + len(parts) + 4 + PROFILE.size
-            module.extend(ENTRY.pack(key, at, length, cut))
-            body = profile + source[pos : pos + 128] + spans + link
-            parts.extend(struct.pack("<I", crc32(struct.pack("<I", key) + body)) + body)
-            # The roster carries no system-specific executable code or offsets
-            # into another file. Only the chosen adapter needs to be opened.
-            directory.extend(
-                ENTRY.pack(key, LARGE_GUEST_BYTES + len(rows) + 4 + PROFILE.size, length, cut)
-            )
-            rows.extend(struct.pack("<I", crc32(struct.pack("<I", key) + profile)) + profile)
-        module = module + struct.pack("<I", mode)
-        modules[name] = bytes(module + struct.pack("<I", crc32(module)) + parts + payload)
-    directory = directory.ljust(LARGE_GUEST_BYTES - 8, b"\0") + struct.pack("<I", mode)
+    anchors = {k: representative(v) for k, v in samples.items()}
+    for key, family, body, cut, profile, shared, edits in sorted(records):
+        prefix = intern(body[128 : 128 + cut])
+        suffix = intern(shared)
+        anchor = anchors[family]
+        delta = encode(edits, anchor)
+        if len(delta) > 65535:
+            raise ValueError("compressed edit block outside handheld bounds")
+        link = LINK.pack(intern(anchor), len(anchor), intern(delta), len(delta))
+        directory.extend(ENTRY.pack(key, GUEST_BYTES + len(rows) + RECORD_SIZE, len(body), cut))
+        checksum = crc32(struct.pack("<I", key) + profile)
+        rows.extend(struct.pack("<I", checksum) + profile)
+        desc = body[:128] + SPANS.pack(prefix, suffix, len(shared)) + link
+        descriptors.extend(desc + struct.pack("<I", crc32(desc, checksum)))
+    directory = directory.ljust(GUEST_BYTES - 8, b"\0") + struct.pack("<I", mode)
     directory.extend(struct.pack("<I", crc32(directory)))
-    catalog = bytes((directory + rows).ljust(POOL_START, b"\0") + pool)
-    if max(map(len, [catalog, *modules.values()])) > FILE_LIMIT:
-        raise ValueError("runtime component exceeds 512 KiB")
-    return catalog, modules
+    if base + len(pool) > GUEST_LIMIT:
+        raise ValueError("guest runtime outside launcher bounds")
+    return bytes(directory + rows + descriptors + pool)
 
 
-def decode_edits(guest: bytes, module: bytes, local: int, own: int) -> bytes:
+def decode_edits(guest: bytes, start: int, local: int, own: int) -> bytes:
     from lz4.block import decompress
 
-    a, n, b, m = LINK.unpack_from(module, local)
+    a, n, b, m = LINK.unpack_from(guest, local)
     if (
         not 0 < own <= 65535
         or not 0 < n <= 65535
-        or a < POOL_START
+        or a < start
         or a + n > len(guest)
-        or b < guest_directory(module)[0] + module[7] * ROW_SIZE
+        or b < start
         or m > 65535
-        or b + m > len(module)
+        or b + m > len(guest)
     ):
         raise ValueError("invalid adapter data")
     anchor = guest[a : a + n]
     if m:
         try:
-            data = bytes(decompress(module[b : b + m], uncompressed_size=own, dict=anchor))
+            data = bytes(decompress(guest[b : b + m], uncompressed_size=own, dict=anchor))
         except RuntimeError as exc:
             raise ValueError("damaged edit block") from exc
     else:
@@ -299,35 +227,10 @@ def decode_edits(guest: bytes, module: bytes, local: int, own: int) -> bytes:
     return data
 
 
-def read_module(runtime: Path, guest: bytes, key: int, identity: bytes) -> bytes:
-    size, mode = guest_directory(guest)
-    for product, pos, _, _ in ENTRY.iter_unpack(guest[8 : size - 8]):
-        if product != key:
-            continue
-        _, match, label = PROFILE.unpack_from(guest, pos - PROFILE.size)
-        if match != identity:
-            continue
-        module = (runtime / "guests" / module_name(label)).read_bytes()
-        if (
-            not module.startswith(MODULE_TAG)
-            or catalog_mode(module) != mode
-            or len(module) > FILE_LIMIT
-        ):
-            raise ValueError("wrong release adapter")
-        return module
-    raise ValueError("OS missing from runtime catalog")
-
-
 def guest_directory(data: bytes) -> tuple[int, int]:
     """Return the checked directory length and build mode, excluding any payload."""
-    size = {
-        GUEST_TAG: GUEST_BYTES,
-        LARGE_GUEST_TAG: LARGE_GUEST_BYTES,
-        COMPACT_TAG: LARGE_GUEST_BYTES,
-    }.get(data[:8])
-    if len(data) >= 8 and data.startswith(MODULE_TAG) and 0 < data[7] <= RUNTIME_SLOTS:
-        size = 16 + ENTRY.size * data[7]
-    if size is None or len(data) < size:
+    size = GUEST_BYTES
+    if data[:8] != GUEST_TAG or len(data) < size:
         raise ValueError("guest catalog format mismatch")
     mode, checksum = struct.unpack_from("<II", data, size - 8)
     if mode not in (0, 1) or crc32(data[: size - 4]) != checksum:
@@ -345,31 +248,28 @@ def resolve_runtime(
     key: int,
     identity: bytes,
     family: int | None = None,
-    *,
-    module: bytes = b"",
 ) -> tuple[bytes, bytes, int]:
     """Select the same resident and guest as the handheld, in any directory order."""
 
     directory_bytes, _ = guest_directory(guest)
-    compact = guest.startswith(COMPACT_TAG)
-    shared = guest
-    if compact:
-        if not module.startswith(MODULE_TAG) or catalog_mode(module) != catalog_mode(guest):
-            raise ValueError("expected matching adapter")
-        guest = module
-        directory_bytes = guest_directory(module)[0]
-    extra = LINK.size if compact else 0
-    if len(host) < INDEX_BYTES or host[:8] != HOST_TAG:
+    descriptors, pool = compact_layout(guest)
+    if (
+        len(host) < INDEX_BYTES
+        or host[:8] != HOST_TAG
+        or crc32(host[: INDEX_BYTES - 4]) != struct.unpack_from("<I", host, INDEX_BYTES - 4)[0]
+    ):
         raise ValueError("invalid runtime directory")
     residents = list(ENTRY.iter_unpack(host[8 : INDEX_BYTES - 8]))
     pairs = []
-    for product, pos, length, split_at in ENTRY.iter_unpack(guest[8 : directory_bytes - 8]):
+    index = ENTRY.iter_unpack(guest[8 : directory_bytes - 8])
+    for slot, (product, pos, length, split_at) in enumerate(index):
+        if product and (pos != directory_bytes + (slot + 1) * RECORD_SIZE or pos > descriptors):
+            raise ValueError("invalid profile position")
         if not (
             product == key
             and key
             and directory_bytes + 4 + PROFILE.size <= pos < 16 << 20
             and 128 < length < 8 << 20
-            and pos + 128 + SPANS.size + extra <= len(guest)
             and 0 < split_at < length - 128
         ):
             continue
@@ -379,12 +279,13 @@ def resolve_runtime(
         if build != identity or not label[0] or label[-1]:
             continue
         (expected,) = struct.unpack_from("<I", guest, pos - PROFILE.size - 4)
-        if (
-            crc32(
-                struct.pack("<I", key) + guest[pos - PROFILE.size : pos + 128 + SPANS.size + extra]
-            )
-            != expected
-        ):
+        checksum = crc32(struct.pack("<I", key) + guest[pos - PROFILE.size : pos])
+        if expected != checksum:
+            raise ValueError("damaged guest profile")
+        pos = descriptors + slot * DESCRIPTOR_SIZE
+        (expected,) = struct.unpack_from("<I", guest, pos + DESCRIPTOR_SIZE - 4)
+        size = DESCRIPTOR_SIZE - 4
+        if crc32(guest[pos : pos + size], checksum) != expected:
             raise ValueError("damaged guest descriptor")
         candidates = [entry for entry in residents if entry[0] == model]
         if len(candidates) != 1:
@@ -402,20 +303,17 @@ def resolve_runtime(
             lead = BLOCK.size if packed else 0
             if (
                 own < lead
-                or (not compact and local + own > len(guest))
-                or min(a, b) < (POOL_START if compact else directory_bytes)
-                or a + split_at > len(shared)
-                or b + packed > len(shared)
+                or min(a, b) < pool
+                or a + split_at > len(guest)
+                or b + packed > len(guest)
             ):
                 raise ValueError("invalid shared guest span")
-            edits = (
-                decode_edits(shared, module, local, own) if compact else guest[local : local + own]
-            )
+            edits = decode_edits(guest, pool, local, own)
             body = (
                 guest[pos : pos + 128]
-                + shared[a : a + split_at]
+                + guest[a : a + split_at]
                 + edits[:lead]
-                + shared[b : b + packed]
+                + guest[b : b + packed]
                 + edits[lead:]
             )
             pairs.append((host[start : start + size], body, split_at))
@@ -430,6 +328,8 @@ def cm_sram(cm: Path) -> None:
         cmd = [s.replace("@CM@", str(cm)).replace("@SRC@", str(ROOT)) for s in args]
         # Keep the CM SRAM stack intact. Only the cold Nest path needs the
         # smaller instruction encoding; the common decoder stays in ARM mode.
+        if cmd[-1].endswith("/compressed_sram.c.o"):
+            cmd[1:1] = ["-DPN_WARM", f"-I{ROOT}/src/launcher_v2"]
         if cmd[-1].endswith("/pn_nest_handoff.c.o"):
             cmd = ["-mthumb" if arg == "-marm" else arg for arg in cmd]
         if cmd[-1].endswith(".o"):
@@ -451,7 +351,6 @@ def unpack(files: Path, path: Path, *, family: int | None = None) -> bytes:
         key,
         identity,
         family,
-        module=read_module(runtime, index, key, identity) if index.startswith(COMPACT_TAG) else b"",
     )
     if guest[:4] != b"PNCZ" or not 0 < split < len(guest) - 128:
         raise ValueError("invalid guest runtime")
@@ -518,13 +417,6 @@ def publish(out: Path, bindings: list[Binding], *, debug_allow_cas: bool = False
     )
     runtime_dir = out / "files/runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    if len(host_bytes) > FILE_LIMIT:
-        raise ValueError("host runtime exceeds 512 KiB")
-    guest_bytes, modules = release_catalog(guest_bytes)
-    adapters = runtime_dir / "guests"
-    adapters.mkdir(exist_ok=True)
-    for name, data in modules.items():
-        (adapters / name).write_bytes(data)
     (runtime_dir / "host.pnrt.tns").write_bytes(host_bytes)
     (runtime_dir / "guest.pnrt.tns").write_bytes(guest_bytes)
 
@@ -543,7 +435,8 @@ def prepare(
     from guest_link import load_symbols
     from guest_parity import install_shared
     from resident_sparse import install_guard, install_sparse
-    from return_link import link_return
+    from warm_link import link_switch as link_return
+    from warm_reader import install as install_reader
 
     common = SharedLayers()
 
@@ -588,6 +481,7 @@ def prepare(
         install_shared(target, bool(cx), out)
         install_resident_fast(target, pages, out, cx=bool(cx))
         install_sparse(target, pages, out, bool(cx))
+        install_reader(target, pages, out, bool(cx))
         if not cx:
             install_cm_poll(target, out)
         else:
@@ -726,17 +620,12 @@ if __name__ == "__main__":
         base = args.guests_for
         prior = base / "files/runtime/guest.pnrt.tns"
         with prior.open("rb") as stream:
-            old_catalog = stream.read(LARGE_GUEST_BYTES)
+            old_catalog = stream.read(GUEST_BYTES)
             if catalog_mode(old_catalog) != int(args.debug_allow_cas):
                 raise ValueError("standard and debug catalogs cannot be mixed")
-        if not old_catalog.startswith(COMPACT_TAG):
-            raise ValueError("release packages require a matching launcher format")
-        for path in (args.output / "files/runtime").rglob("*.pnrt.tns"):
-            if path.name == "host.pnrt.tns":
-                continue
-            old = base / path.relative_to(args.output)
-            if old.is_file() and old.read_bytes() == path.read_bytes():
-                path.unlink()
+        current = args.output / "files/runtime/guest.pnrt.tns"
+        if prior.read_bytes() == current.read_bytes():
+            current.unlink()
         host = Path("files/runtime/host.pnrt.tns")
         if (args.output / host).read_bytes() != (base / host).read_bytes():
             raise ValueError("host runtime changed, rebuild the installation")

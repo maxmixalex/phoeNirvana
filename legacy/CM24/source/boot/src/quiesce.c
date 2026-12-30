@@ -21,11 +21,25 @@ static void drain(void) {
     uint32_t zero = 0;
     __asm__ volatile("mcr p15,0,%0,c7,c10,4" : : "r"(zero) : "memory");
 }
+#ifdef PN_WARM_ENTRY
+#include "warm_power.h"
+/* Never publish cold-boot diagnostics into SRAM owned by the old guest.
+ * The warm caller resets immediately on any nonzero result. */
+#define pn_stage_note(stage, a, b) ((void)0)
+static int shutdown_error(uint32_t error, uint32_t a, uint32_t b) {
+    (void)error;
+    (void)a;
+    (void)b;
+    return 1;
+}
+#else
 static void restart(uint32_t error, uint32_t detail0, uint32_t detail1) __attribute__((noreturn));
 static void restart(uint32_t error, uint32_t detail0, uint32_t detail1) {
     pn_stage_failure(error, detail0, detail1);
     pn_watchdog_reset_original();
 }
+#define shutdown_error(error, a, b) (restart(error, a, b), 1)
+#endif
 static int wait_clear(uint32_t address, uint32_t mask) {
     for (uint32_t n = LIMIT; n; --n) if (!(REG(address) & mask)) return 1;
     return 0;
@@ -68,6 +82,7 @@ static int nand_idle(struct pn_quiesce_diagnostic *diagnostic) {
     diagnostic->reason = PN_QREASON_NAND_STATUS_TIMEOUT;
     return 0;
 }
+#ifndef PN_WARM_ENTRY
 static int nand_identity(struct pn_quiesce_diagnostic *diagnostic) {
     /* The checked CM3.1 driver at 1006c94c issues READID without RESET,
      * then waits 65 ticks of the legacy 32kHz down-counter (900d0024).
@@ -105,6 +120,7 @@ static int nand_identity(struct pn_quiesce_diagnostic *diagnostic) {
     }
     return 1;
 }
+#endif
 static void restore_gates(uint32_t gate18, uint32_t gate20) {
     REG(0x900b0018u) = gate18;
     REG(0x900b0020u) = gate20;
@@ -171,6 +187,23 @@ static int stop_usb(uint32_t base) {
     drain();
     return wait_clear(base + 0x140, 2);
 }
+#ifdef PN_WARM_ENTRY
+static uint32_t usb_drained;
+int pw_usb_drain(void) {
+    struct pn_quiesce_diagnostic diagnostic = {0};
+    uint32_t gate18 = REG(0x900b0018u), gate20 = REG(0x900b0020u);
+    int ok = open_usb_clock(0, &diagnostic) && open_usb_clock(1, &diagnostic) &&
+             stop_usb(0xb0000000u) && stop_usb(0xb4000000u);
+    restore_gates(gate18, gate20);
+    usb_drained = ok;
+    return ok;
+}
+static int quiesce_devices(struct pn_quiesce_diagnostic *diagnostic) {
+    /* The old guest has closed the inner disk, unmounted the host, and
+     * proved that its physical driver has returned. No stock OS code is
+     * present. The live display is carried across the transition. */
+    if ((REG(0x900a0000u) & 0x00ffffffu) != 0x101u) return 1;
+#else
 #ifdef PN_CX64_LCD
 #include "pn_legacy_lcd_context.h"
 /* Keep the original controller scanning while the SRAM decoder takes over.
@@ -390,6 +423,7 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
         diagnostic->reason = PN_QREASON_NAND_CRC;
         return 1;
     }
+#endif
     uint32_t gate20 = REG(0x900b0020u), gate18 = REG(0x900b0018u);
     diagnostic->gate18 = gate18;
     diagnostic->gate20 = gate20;
@@ -433,13 +467,19 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
      * themselves finish in STATUS mode. Refusal here issues no NAND reset,
      * write-protect change, LCD shutdown or USB shutdown. */
     if (!nand_idle(diagnostic)) return 1;
+#ifndef PN_WARM_ENTRY
     if (!nand_identity(diagnostic)) return 1;
+#endif
     /* A failed power/ready handshake is still reversible. Do not touch
      * either USB register bank until its clocks are known accessible. */
+#ifdef PN_WARM_ENTRY
+    if (!usb_drained)
+#endif
     if (!open_usb_clock(0, diagnostic) || !open_usb_clock(1, diagnostic)) {
         restore_gates(gate18, gate20);
         return 1;
     }
+#ifndef PN_WARM_ENTRY
 #ifdef PN_CX64_LCD
     if (!lcd_live(model)) {
 #else
@@ -455,11 +495,12 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
 #ifdef PN_LAUNCH_CM31_SERVICE
     pncm31_launcher_pause_charge();
 #endif
+#endif
     pn_watchdog_enable_clock();
     REG(0x90060c00u) = 0x1acce551u;
     REG(0x90060008u) = 0;
     REG(0x9006000cu) = 1;
-#ifndef PN_CX64_LCD
+#if !defined(PN_CX64_LCD) && !defined(PN_WARM_ENTRY)
     /* Keep a compatible single TFT scanning the original frame. Nothing
      * reuses that frame until the SRAM owner has switched both bases. */
 #if defined(PN_PAIRED_DECODE) && defined(PN_LAUNCH_CM31_SERVICE)
@@ -475,28 +516,40 @@ int pn_quiesce(struct pn_quiesce_diagnostic *diagnostic, uint32_t model) {
     /* Clocks were opened and acknowledged before the display handoff. Drain each
      * actual controller while the original buffers are still intact.
      * Gating alone is never evidence that an earlier DMA completed. */
+#ifdef PN_WARM_ENTRY
+    if (!usb_drained)
+#endif
+    {
     pn_stage_note(PN_STAGE_USB0, 0xb0000000u, 0);
     if (!stop_usb(0xb0000000u)) {
         restore_gates(gate18, gate20);
-        restart(PN_STAGE_ERROR_USB0, 0xb0000000u, 0);
+        return shutdown_error(PN_STAGE_ERROR_USB0, 0xb0000000u, 0);
     }
     pn_stage_note(PN_STAGE_USB1, 0xb4000000u, 0);
     if (!stop_usb(0xb4000000u)) {
         restore_gates(gate18, gate20);
-        restart(PN_STAGE_ERROR_USB1, 0xb4000000u, 0);
+        return shutdown_error(PN_STAGE_ERROR_USB1, 0xb4000000u, 0);
     }
     pn_stage_note(PN_STAGE_USB_DRAINED, 0, 0);
     restore_gates(gate18, gate20);
+    }
     pn_stage_note(PN_STAGE_NAND_FINAL_STATUS, 0, 0);
     if (!nand_idle(diagnostic))
-        restart(PN_STAGE_ERROR_NAND_STATUS, diagnostic->reason, diagnostic->nand_status);
+        return shutdown_error(PN_STAGE_ERROR_NAND_STATUS, diagnostic->reason, diagnostic->nand_status);
     /* Geometry was checked before shutdown. RESET now establishes the
      * donor's initial protocol state after all previous work completed. */
     pn_stage_note(PN_STAGE_NAND_RESET, 0xff, 0);
     REG(0x81000000u + (0xffu << 3)) = 0;
-    if (!nand_completed()) restart(PN_STAGE_ERROR_NAND_RESET, 0xff, 0);
+    if (!nand_completed()) return shutdown_error(PN_STAGE_ERROR_NAND_RESET, 0xff, 0);
     REG(0x8fff1204u) = 0;
     drain();
     pn_stage_note(PN_STAGE_QUIESCE_DONE, 0, 0);
     return 0;
 }
+
+#ifdef PN_WARM_ENTRY
+int pw_devices_stop(void) {
+    struct pn_quiesce_diagnostic diagnostic = {0};
+    return quiesce_devices(&diagnostic) == 0;
+}
+#endif

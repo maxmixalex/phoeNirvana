@@ -187,6 +187,7 @@ def build(
             APP / "pn_cx_flat.c",
             "-DPN_CX_RETAINED",
             "-DPN_CX_SRAM",
+            "-DPN_WARM",
             CM / "src/stage_record.c",
             SRC / "cx64_boot/decoder.c",
             SRC / "boot_display/pn_boot_animation.c",
@@ -219,6 +220,8 @@ def build(
         "-fstack-usage",
         "-DPN_DISK_FAMILY",
         "-DPN_UNIFIED",
+        "-DPN_WARM",
+        "-DPN_RESIDENT_SWITCH",
         f"-I{CM}/compressed/vendor/7zip",
         f"-I{CM.parent}/runtime",
         *(
@@ -378,6 +381,9 @@ def build(
             "-D__ARM_ARCH__=5",
         )
     )
+    from warm_link import launcher_resume
+
+    objects.append(obj(launcher_resume(out, cm, cap, debug_allow_cas), common_flags, "boot-"))
     objects.append(obj(cm / "sram_blob.S", common_flags, "boot-", cwd=cm))
     body = link(
         "launcher",

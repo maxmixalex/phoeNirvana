@@ -462,8 +462,14 @@ int pn_switch_pick(struct pn_disk_progress* ui, const struct pn_switch_choices* 
         items[count] = row->label;
         index[count++] = (unsigned char)i;
     }
-    if (active != 1 || !count)
+    if (active != 1)
         return 0;
+    if (!count) {
+        const char* exit[] = {"Restart Host OS"};
+        ui->mode = PN_MENU_LIST;
+        ui->menu(ui, "Boot Manager", "No other boot records.", exit, 1);
+        return 0;
+    }
     ui->mode = PN_MENU_PICK_SYSTEM;
     ui->can_back = 1;
     ui->countdown = ui->cursor = ui->remember = 0;
@@ -1091,10 +1097,8 @@ static int record_menu(struct browser* b, unsigned k, uint32_t* selected) {
         unsigned count = b->systems ? 5 : 4;
         for (unsigned i = 0; i < count; ++i)
             menu[i] = items[map[i] - 1];
-        const char* required = b->images[d->os].file;
-        action = required[0] ? ui->menu(ui, "Check Guest Runtime", required + 1, menu, count)
-                             : ui->menu(ui, "OS Package Missing",
-                                        "Copy .pnos.tns to os/ and relaunch.", menu, count);
+        action =
+            ui->menu(ui, "OS Package Missing", "Copy .pnos.tns to os/ and relaunch.", menu, count);
         if (action > 0)
             action = map[action - 1];
     } else
@@ -1197,17 +1201,6 @@ static int manager(struct browser* b) {
         info->os_id = id;
         memcpy(info->label, b->catalog.profiles[i].label, sizeof(info->label));
         absent->file[0] = 0;
-        if (b->catalog.missing[i / 32] & (1u << (i % 32))) {
-            unsigned n = 0, dots = 0;
-            while (n < sizeof(info->label) && info->label[n] && info->label[n] != ' ') {
-                if (info->label[n] == '.' && ++dots == 2)
-                    break;
-                ++n;
-            }
-            put(absent->file, "/runtime/guests/");
-            memcpy(absent->file + 16, info->label, n);
-            put(absent->file + 16 + n, ".pnrt.tns");
-        }
     }
     if (b->known)
         (void)pn_mkdir(b->boot, 0700);
@@ -1224,9 +1217,7 @@ static int manager(struct browser* b) {
         for (unsigned i = 0; i < b->count; i++) {
             const struct instance* d = b->records + i;
             const struct system_image* image = b->images + d->os;
-            b->choices[i] = d->os < b->systems ? 0
-                            : image->file[0]   ? image->file
-                                               : image->info.label;
+            b->choices[i] = d->os < b->systems ? 0 : image->info.label;
             items[i] = d->label;
             if (d->disk.id == selected) {
                 ui->cursor = i;

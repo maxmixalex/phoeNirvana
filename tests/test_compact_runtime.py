@@ -10,17 +10,17 @@ from zlib import crc32
 
 from boot_layers import CM, digest
 from boot_package import (
+    DESCRIPTOR_SIZE,
     ENTRY,
-    FILE_LIMIT,
     GUEST_TAG,
+    HOST_LIMIT,
     HOST_TAG,
     LINK,
     PROFILE,
     SPANS,
     bundle,
+    compact_layout,
     pnos,
-    read_module,
-    release_catalog,
     resolve_runtime,
 )
 
@@ -77,18 +77,11 @@ class CompactRuntime(unittest.TestCase):
                 images.append(bytes(header) + stream)
             hosts = bundle(HOST_TAG, [(2, host, 0)])
             (runtime / "host.pnrt.tns").write_bytes(hosts)
-            large = bundle(GUEST_TAG, rows, profiles)
-            catalog, modules = release_catalog(large)
-            self.assertGreater(len(large), FILE_LIMIT)
-            self.assertLessEqual(len(catalog), FILE_LIMIT)
-            self.assertEqual(set(modules), {f"5.{i}.pnrt.tns" for i in range(9)})
-            self.assertTrue(all(len(part) <= FILE_LIMIT for part in modules.values()))
+            catalog = bundle(GUEST_TAG, rows, profiles)
+            self.assertGreater(len(catalog), HOST_LIMIT)
+            self.assertLess(len(catalog), sum(len(row[1]) for row in rows))
             guest = runtime / "guest.pnrt.tns"
             guest.write_bytes(catalog)
-            adapters = runtime / "guests"
-            adapters.mkdir()
-            for filename, part in modules.items():
-                (adapters / filename).write_bytes(part)
             src = systems / "fixture.pnos.tns"
 
             def read() -> subprocess.CompletedProcess[bytes]:
@@ -102,7 +95,6 @@ class CompactRuntime(unittest.TestCase):
                         key,
                         digest(payload),
                         2,
-                        module=read_module(runtime, catalog, key, digest(payload)),
                     ),
                     (host, body, cut),
                 )
@@ -111,28 +103,35 @@ class CompactRuntime(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, i)
                 self.assertIn(b"catalog 36 seeks 0 ", result.stderr)
                 self.assertTrue(images[i] == result.stdout)
-            # A missing unrelated release cannot break the selected OS.
-            (adapters / "5.1.pnrt.tns").unlink()
+            # Reading one binding does not load other guest descriptors.
+            descriptors, pool = compact_layout(catalog)
+            other = bytearray(catalog)
+            other[descriptors] ^= 1
+            guest.write_bytes(other)
             self.assertEqual(read().returncode, 0)
-            side = adapters / "5.8.pnrt.tns"
-            original = side.read_bytes()
-            _, pos, _, _ = ENTRY.unpack_from(original, 8 + ENTRY.size * 3)
-            _, _, off, packed = LINK.unpack_from(original, pos + 128 + SPANS.size)
+            pos = descriptors + DESCRIPTOR_SIZE * (len(rows) - 1)
+            _, _, off, packed = LINK.unpack_from(catalog, pos + 128 + SPANS.size)
             self.assertGreater(packed, 0)
+            self.assertGreaterEqual(off, pool)
+            descriptor = bytearray(catalog)
+            descriptor[pos] ^= 1
+            profile = bytearray(catalog)
+            _, at, _, _ = ENTRY.unpack_from(catalog, 8 + ENTRY.size * (len(rows) - 1))
+            profile[at - 2] ^= 1
             for data in [
-                original[: off + packed - 1],
-                original[:off] + bytes(packed) + original[off + packed :],
-                original[8:],
-                modules["5.4.pnrt.tns"],
+                catalog[: off + packed - 1],
+                catalog[:off] + bytes(packed) + catalog[off + packed :],
+                catalog[8:],
+                bytes(descriptor),
+                bytes(profile),
+                b"PNGUES08" + catalog[8:],
             ]:
-                side.write_bytes(data)
+                guest.write_bytes(data)
                 self.assertNotEqual(read().returncode, 0)
-            side.unlink()
+            guest.unlink()
             self.assertNotEqual(read().returncode, 0)
-            side.write_bytes(original)
+            guest.write_bytes(catalog)
             self.assertEqual(read().returncode, 0)
-            # Release files are determined by version, not directory order.
-            again = release_catalog(bundle(GUEST_TAG, rows[::-1], profiles[::-1]))
-            self.assertEqual((catalog, modules), again)
-            more = release_catalog(bundle(GUEST_TAG, rows[:-4], profiles[:-4]))
-            self.assertEqual({k: v for k, v in modules.items() if k != "5.8.pnrt.tns"}, more[1])
+            # Packaging is reproducible even when input paths arrive in a different order.
+            again = bundle(GUEST_TAG, rows[::-1], profiles[::-1])
+            self.assertEqual(catalog, again)

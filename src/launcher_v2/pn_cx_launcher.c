@@ -29,6 +29,12 @@ extern const uint8_t _start[] __attribute__((visibility("hidden")));
 extern const uint8_t __image_end[] __attribute__((visibility("hidden")));
 extern const uint8_t pn_sram_blob[] __attribute__((visibility("hidden")));
 
+#ifdef PN_WARM
+#include "warm_seed.h"
+#define CX_EXTRA PW_BYTES
+#else
+#define CX_EXTRA 0
+#endif
 enum { SCRATCH = 10240 };
 _Static_assert(PN_TRANSITION_STACK_BYTES + PN_BOOT_CONTEXT_BYTES <= SCRATCH, "transition buffer");
 _Static_assert(sizeof(struct cx_panel) == 32, "panel ABI");
@@ -110,7 +116,6 @@ static uint8_t* segment(void* owner, unsigned offset, unsigned* length) {
 }
 
 extern void* pn_fopen(const char*, const char*);
-extern unsigned pn_fread(void*, unsigned, unsigned, void*);
 extern int pn_ferror(void*), pn_fclose(void*);
 
 static void release_input(struct cx_transfer* t) {
@@ -118,31 +123,17 @@ static void release_input(struct cx_transfer* t) {
         cx_stage_release(&t->part[--t->count]);
 }
 
-/* Use the same absolute directory as the selected disk. No search path
- * and no cross-record fallback. The stock reader is still available here. */
-static void* open_resource(const char* live) {
-    char path[160];
-    unsigned dir = 0;
-    for (unsigned i = 0; live[i]; ++i)
-        if (live[i] == '/')
-            dir = i + 1;
-    static const char file[] = "ndless/" PNND_RESOURCE_NAME;
-    if (!dir || dir + sizeof file > sizeof path)
-        return 0;
-    memcpy(path, live, dir);
-    memcpy(path + dir, file, sizeof file);
-    return pn_fopen(path, "rb");
-}
+#include "record_resource.h"
 
 static int reserve_input(struct cx_transfer* t, unsigned bytes, const char* live) {
-    void* file = cx_input(bytes + PNND_RESOURCE_BYTES) ? open_resource(live) : 0;
+    void* file = cx_input(bytes + PNND_RESOURCE_BYTES + CX_EXTRA) ? open_resource(live) : 0;
     if (!file)
-        return reserve(t, bytes);
-    int rc = reserve(t, bytes + PNND_RESOURCE_BYTES);
+        return reserve(t, bytes + CX_EXTRA);
+    int rc = reserve(t, bytes + PNND_RESOURCE_BYTES + CX_EXTRA);
     if (rc) {
         pn_fclose(file);
         release_input(t);
-        return reserve(t, bytes);
+        return reserve(t, bytes + CX_EXTRA);
     }
     t->trailing = PNND_RESOURCE_BYTES;
     unsigned pos = 0;
@@ -338,7 +329,7 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
      * pnl_live_begin opens its own IRQ windows for logger close and unmount. */
     unsigned bytes = pn_boot_length(ui);
     int rc = CX_STAGE_LENGTH;
-    if (cx_input(bytes))
+    if (cx_input(bytes + CX_EXTRA))
         rc = cx_stage_reserve(&descriptor, sizeof(struct cx_transfer));
     if (!rc) {
         struct cx_transfer* t = (void*)descriptor.data;
@@ -346,6 +337,27 @@ int pn_cx_launch(const char* path, struct pn_disk_progress* ui, uint8_t* work,
         t->os_id = ui->os_id;
         rc = reserve_input(t, bytes, ui->live);
         if (!rc) {
+#ifdef PN_WARM
+            extern void* pn_malloc(uint32_t);
+            extern void pn_free(void*);
+            uint8_t* tail = pn_malloc(PW_BYTES);
+            if (!tail || !pw_seed(tail, ui, pn_sram_blob, SRAM_BYTES))
+                rc = CX_STAGE_ALLOC;
+            for (unsigned i = 0; !rc && i < PW_BYTES;) {
+                unsigned n = PW_BYTES - i;
+                uint8_t* dest = segment(t, bytes + t->trailing + i, &n);
+                if (!dest || !n) {
+                    rc = CX_STAGE_LENGTH;
+                    break;
+                }
+                memcpy(dest, tail + i, n);
+                i += n;
+            }
+            if (tail)
+                pn_free(tail);
+        }
+        if (!rc) {
+#endif
             pn_image_begin(ui, t->part[0].data, t->part[0].size);
             rc = pn_read_boot_scatter(ui, t, segment, bytes);
             if (!rc)

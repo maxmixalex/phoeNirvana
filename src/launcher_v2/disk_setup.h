@@ -24,7 +24,8 @@ enum pn_disk_operation {
     PN_CREATE_SPARSE,
     PN_RECLAIM,
     PN_CONVERT,
-    PN_RAISE_LIMIT
+    PN_RAISE_LIMIT,
+    PN_SWITCH_LOAD
 };
 struct pn_disk_progress {
     void (*draw)(struct pn_disk_progress*, unsigned phase, unsigned bytes);

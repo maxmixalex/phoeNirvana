@@ -2,7 +2,10 @@
 #include "pn_nest_handoff.h"
 #include "pn_nest_setup31.h"
 static uint32_t host_signature(void) {
-#ifdef PN_UNIFIED
+#ifdef PN_WARM_ENTRY
+    extern uint32_t pw_signature(void);
+    return pw_signature();
+#elif defined(PN_UNIFIED)
     const struct pnnest_rel_host *host=pnnest_launcher_rel();
     return host?host->signature:0;
 #else
