@@ -66,14 +66,19 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(route(board, s, g)["guest_model"], "cx2")
 
     def test_oob_and_nonidentifying_bytes(self) -> None:
-        image = manuf(flags=0x385)
-        raw = image[:2048] + b"\xff" * 64 + image[2048:]
-        board = inspect_board(raw)
-        self.assertEqual(board.spare_bytes_per_page, 64)
-        self.assertEqual(board.features, 0x385)
-        self.assertEqual(board.hardware, "W")
-        self.assertEqual(board.partitions["boot2"], 0x20000)
-        self.assertEqual(board, inspect_board(raw[:4] + b"x" * 2044 + raw[2048:]))
+        # Keep the exact feature word across spare-area removal. Bit 9 has
+        # no assigned board profile, including when added to the W flags.
+        for flags, hardware in ((0x185, "W"), (0x385, "unknown"), (0x205, "unknown")):
+            with self.subTest(flags=hex(flags)):
+                image = manuf(flags=flags)
+                raw = image[:2048] + b"\xff" * 64 + image[2048:]
+                board = inspect_board(raw)
+                self.assertEqual(board.spare_bytes_per_page, 64)
+                self.assertEqual(board.features, flags)
+                self.assertEqual(board.hardware, hardware)
+                self.assertEqual(board.partitions["boot2"], 0x20000)
+                self.assertEqual(board, inspect_board(raw[:4] + b"x" * 2044 + raw[2048:]))
+                self.assertEqual(inspect_board(image).hardware, hardware)
 
     def test_independent_os_and_lcd(self) -> None:
         for flags, hardware in [(5, "A"), (0x85, "J"), (0x185, "W")]:
