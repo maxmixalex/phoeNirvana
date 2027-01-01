@@ -74,3 +74,60 @@ def bind_ndless(
         # ndless_sync() only runs from PNND_UNCHECKED. No need to edit the
         # user's startup directory, r2023, or the rest of the Nest inbound job.
         struct.pack_into("<I", image, offset, UNAVAILABLE)
+
+
+def bind_cm_sdk(image: bytearray) -> None:
+    """Relocate the CM adapter's three imports to the selected r2023 row.
+
+    The older CM object uses byte-wide accesses to three SDK words (59,
+    75 and 76). Preserve its entry, readiness checks, calls and fallbacks.
+    Adjust the common ADD base and the displacements of the paired loads
+    and stores in our adapter only. Nothing is written to the resource.
+    """
+    index = r2023_index(struct.unpack_from("<I", image, 32)[0])
+    if index is None:
+        return
+    # This first-generation memory probe is part of phoeNirvana, not
+    # Ndless. Bit 0 selects CAS, not RAM capacity. Match the CM family
+    # both on entry and when calculating the top of physical memory.
+    for at, expected_op, new_op in (
+        (0x15351EC, 0xE202201F, 0xE202201E),  # AND r2, r2, #30
+        (0x15351F4, 0xE3520003, 0xE3520002),  # CMP r2, #2
+        (0x1535224, 0xE3520003, 0xE3520002),  # CMP r2, #2
+    ):
+        if struct.unpack_from("<I", image, at)[0] != expected_op:
+            raise ValueError("unknown phoeNirvana CM memory probe")
+        struct.pack_into("<I", image, at, new_op)
+    table, stride = 0x1EFDC, 377 * 4
+    reference = R2023["6.4.0.74"][0] + sdk_slot(0x1E)
+    # The same row is checked after activation and on display re-entry.
+    # Keep that check in sync with the SDK selection above.
+    compare = 0x1535260
+    if struct.unpack_from("<I", image, compare)[0] != (0x03520000 | reference):
+        raise ValueError("unknown CM active SDK row check")
+    struct.pack_into("<I", image, compare, 0x03520000 | index)
+    old = table + reference * stride + 59 * 4
+    new = table + index * stride + 59 * 4
+    # ARM's eight-bit immediate rotated right by 22 is a 1 KiB multiple.
+    # Round the first slot down, since the last two can cross a 4 KiB page.
+    base = 0x1500110
+    add = 0xE2823B00
+    if struct.unpack_from("<I", image, base)[0] != 0xE2823A31 or not 0 < new // 1024 < 256:
+        raise ValueError("unexpected CM SDK row base")
+    offsets = {}
+    for pos in range(base + 4, 0x15001F0, 4):
+        op = struct.unpack_from("<I", image, pos)[0]
+        if op >> 16 not in (0xE5D3, 0xE5C3):
+            continue
+        key = (op >> 16, (op & 4095) - (old & 4095))
+        if key in offsets:
+            raise ValueError("duplicate CM SDK byte import")
+        offsets[key] = (pos, op)
+    expected = {4 * (slot - 59) + i for slot in (59, 75, 76) for i in range(4)}
+    if set(offsets) != {(op, byte) for op in (0xE5D3, 0xE5C3) for byte in expected}:
+        raise ValueError("unexpected CM SDK byte imports")
+    if index == reference:
+        return
+    struct.pack_into("<I", image, base, add | (new // 1024))
+    for (_, byte), (pos, op) in offsets.items():
+        struct.pack_into("<I", image, pos, (op & ~4095) | (new % 1024 + byte))

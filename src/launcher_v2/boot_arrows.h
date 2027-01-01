@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * First-generation Touchpad controllers expose a click plus absolute X/Y,
- * not the separate keypad rows of the Clickpad. Use the ordinary Ndless
- * page-4 read. Never switch pages while the stock UI owns the controller.
+ * not the separate keypad rows of the Clickpad. Read the current page-4
+ * report from the active OS. The launcher never changes the sensor page.
  */
 #ifndef PN_BOOT_ARROWS_H
 #define PN_BOOT_ARROWS_H
@@ -53,6 +53,8 @@ static unsigned pn_arrows_poll(struct pn_arrows* pad, uint32_t tick) {
             pad->held = LEFT;
         else if (x >= 2 * WIDTH / 3)
             pad->held = RIGHT;
+        else
+            pad->held = ACCEPT;
     }
     return pad->held;
 }

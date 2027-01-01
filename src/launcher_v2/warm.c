@@ -26,6 +26,7 @@
 #define PW_RETIRE 0x5254u
 static struct {
     void (*poll)(void);
+    int (*touch)(unsigned, unsigned, void*);
     void* (*alloc)(uint32_t);
     void (*free)(void*);
     struct pw_state* seed;
@@ -94,6 +95,12 @@ static void unmask(void* obj, uint32_t v) {
 static uint32_t ticks(void* obj) {
     (void)obj;
     watch();
+    /* The native busy cursor can be re-enabled independently of VCOMP,
+     * even after a successful unmount. Keep the launcher cursor-free
+     * without stopping guest input, timers or power handling. */
+    uint32_t cursor = REG(LCD + 0xc00);
+    if (cursor & 1u)
+        REG(LCD + 0xc00) = cursor & ~1u;
     return REG(0x900d0024u);
 }
 static void prepare_screen(void* obj) {
@@ -111,8 +118,7 @@ static void publish(void* obj, volatile uint16_t* pixels, uint32_t stride, uint3
 }
 static int menu(struct pn_disk_progress* ui, const char* title, const char* detail,
                 const char* const* items, unsigned count) {
-    return pn_disk_menu(&pw.screen, (const volatile uint16_t*)0x900e0014u, title, detail, items,
-                        count, ui);
+    return pn_disk_menu(&pw.screen, title, detail, items, count, ui);
 }
 static int setup_screen(void) {
     unsigned ctl = REG(LCD + 24), fb = REG(LCD + 16);
@@ -169,13 +175,11 @@ end:
     return rc;
 }
 
-/* Only the stock invocation owns the Ndless touchpad syscall. The matrix
- * remains available to the same UI in the live guest. */
-int pn_touchpad_read(unsigned offset, unsigned n, void* packet) {
-    (void)offset;
-    (void)n;
-    (void)packet;
-    return 0;
+/* The guest already owns the controller and provides the same page-4
+ * report without requiring guest Ndless. Its native service returns 0 on
+ * success, while the stock launcher's Ndless binding returns nonzero. */
+int pn_touchpad_read(unsigned offset, unsigned last, void* packet) {
+    return pw.touch && !pw.touch(offset, last, packet);
 }
 uint32_t pw_signature(void) {
     return pw.ui.cx ? 0x103b1860u : 0x102dc6b0u;
@@ -265,15 +269,17 @@ static int bind_disk(struct pw_state* seed, struct pn_switch_plan* plan) {
                                              b->authority, sizeof(b->authority),
                                              PNNEST_RETAINED_EPOCH);
 }
-unsigned pw_prepare(uint32_t alloc, uint32_t release, uint8_t* base, uint32_t poll) {
+unsigned pw_prepare(uint32_t alloc, uint32_t release, uint32_t poll, uint32_t touch,
+                    uint8_t* base) {
     memset(base + PW_BYTES, 0, 0x6000);
     struct pw_state* seed = (void*)(base + PW_DATA);
     if (seed->magic != PW_SEED || !seed->running || !seed->decoder || seed->decoder > PW_DECODER ||
         (seed->model != 1 && seed->model != 2) || alloc < 0x10000000 || alloc >= 0x114f0000 ||
         release < 0x10000000 || release >= 0x114f0000)
         return 0;
-    if (poll < 0x10000000u || poll >= 0x11800000u)
+    if (poll < 0x10000000u || poll >= 0x11800000u || touch < CX_RAM || touch >= 0x114f0000u)
         return 0;
+    pw.touch = (void*)touch;
     pw.poll = (void*)poll;
     pw.alloc = (void*)alloc;
     pw.free = (void*)release;
@@ -314,6 +320,7 @@ __attribute__((noreturn)) void pw_retired(int (*close_host)(void), uint8_t* base
     pw.alloc = 0;
     pw.free = 0;
     pw.poll = 0;
+    pw.touch = 0;
     if (ready) {
         pn_watchdog_enable_clock();
         watch();

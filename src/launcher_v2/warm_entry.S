@@ -5,15 +5,18 @@
 .section .warm,"ax",%progbits
 .global pw_start
 pw_start:
- b prepare
+ /* Old three-service callers and older launchers both return to stock
+  * on a mixed update. The four-service entry uses the reserved slot. */
  b reject
+ b prepare
  b retire
 prepare:
  /* Save the guest's stack across the launcher call. The OS scheduler owns
   * the active stack while enabled; do not switch it in the middle of a task. */
- mov r3,r2
- adr r2,pw_start
- b pw_prepare
+ adr ip,pw_start
+ push {ip,lr}
+ bl pw_prepare
+ pop {ip,pc}
 reject:
  bx lr
 retire:

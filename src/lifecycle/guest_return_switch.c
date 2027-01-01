@@ -6,7 +6,7 @@
 
 #define FN(type, address) ((type)(uintptr_t)(address))
 #define REQUEST (*(volatile uint32_t*)(uintptr_t)PN_SWITCH_REQUEST)
-enum { IDLE, REQUESTED };
+enum { IDLE, REQUESTED, PICKING = 3 };
 enum { ACCEPT = 0x13ef, CANCEL = 0x13f0, STOCK = 0x13f1 };
 
 void pn_exit_activate(void* parent, uint32_t command, uint32_t event) {
@@ -71,10 +71,18 @@ static int retired_close(void) {
  * while resident storage is working. Keep the task record used by the
  * outer proof out of the launcher's input and scratch region. */
 void pn_switch_after_detach(void) {
-    typedef int (*prepare)(unsigned, unsigned, unsigned);
-    if (REQUEST != REQUESTED || WORD(PN_COOPERATIVE_WINDOW) ||
-        FN(prepare, PN_SWITCH_PREPARE)(PN_SWITCH_MALLOC, PN_SWITCH_FREE, PN_WATCHDOG_POLL) !=
-            0x5254)
+    typedef int (*prepare)(unsigned, unsigned, unsigned, unsigned);
+    if (REQUEST != REQUESTED || WORD(PN_COOPERATIVE_WINDOW))
+        return;
+    /* We have committed to leaving this desktop. Stop only its vertical
+     * compare requests, drain an already armed compare and hide the old
+     * wait cursor. The launcher owns the current panel until restart. */
+    REQUEST = PICKING;
+    WORD(0xc000001c) &= ~8u;
+    WORD(0xc0000028) = 8u;
+    WORD(0xc0000c00) &= ~1u;
+    if (FN(prepare, PN_SWITCH_PREPARE)(PN_SWITCH_MALLOC, PN_SWITCH_FREE, PN_WATCHDOG_POLL,
+                                       PN_TOUCHPAD_READ) != 0x5254)
         return;
     if (!FN(int (*)(void), PN_OUTER_CONTEXT)() || !FN(int (*)(void), PN_OUTER_GATEWAY)() ||
         WORD(PN_COOPERATIVE_WINDOW))

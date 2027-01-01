@@ -619,20 +619,22 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
     } else if (mode == PN_MENU_BOOT) {
         if (count == 1 && *detail) {
             center(s, detail, 119, INK, BOLD);
-            center(s, "Boot records are hidden.", 141, INK, CELL);
+            if (!ui->read_only)
+                center(s, "Boot records are hidden.", 141, INK, CELL);
         }
-        boot_caption(s, delay, missing_os(ui, focus));
+        if (ui->read_only) {
+            if (count > 1)
+                center(s, "[Up] [Down] Move     [Tab] Next", 201, WHITE, CELL);
+            legend(s, 16, "[Enter]", *detail ? "Select" : "Boot");
+            legend(s, 137, "[Esc] [On]", "Restart Host OS");
+        } else
+            boot_caption(s, delay, missing_os(ui, focus));
     } else {
         center(s, count > 6 && *detail ? detail : "[Up] [Down] Move     [Tab] Next", 200, WHITE,
                CELL);
-#ifdef PN_WARM_ENTRY
-        legend(s, 16, "[Enter]", "Boot");
-        legend(s, 137, "[Esc] [On]", "Restart Host OS");
-#else
         legend(s, 28, "[Enter]", "Select");
         legend(s, 142, "[Esc]", "Back");
         legend(s, 233, "[On]", "Exit");
-#endif
     }
 }
 static void info_box(Screen* s, const char* title, const char* detail, const char* const* items,
@@ -787,11 +789,11 @@ static void update_list(struct pnla_state* a, const char* const* items, struct l
     }
     ops->unlock(a->owner, mask);
 }
-int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char* title,
-                 const char* detail, const char* const* items, unsigned count,
-                 struct pn_disk_progress* ui) {
-    if (!a || !a->render.active || !keys || !ui ||
-        count > (system_list(ui->mode) ? PN_RUNTIME_SLOTS : 33u))
+int pn_disk_menu(struct pnla_state* a, const char* title, const char* detail,
+                 const char* const* items, unsigned count, struct pn_disk_progress* ui) {
+    /* Matrix row 0 on both CM and CX. The [EE] probe uses row 2 separately. */
+    const volatile uint16_t* keys = (const volatile uint16_t*)0x900e0010u;
+    if (!a || !a->render.active || !ui || count > (system_list(ui->mode) ? PN_RUNTIME_SLOTS : 33u))
         return -1;
     int systems = ui->mode == PN_MENU_SYSTEMS, busy = ui->mode == PN_MENU_BUSY;
     if (!count && !systems && !busy)
@@ -881,7 +883,7 @@ int pn_disk_menu(struct pnla_state* a, const volatile uint16_t* keys, const char
             return cursor + 1;
         if (info || simple)
             continue;
-        if (boot && (c == CONTEXT || c == SETTINGS)) {
+        if (boot && !ui->read_only && (c == CONTEXT || c == SETTINGS)) {
             ui->cursor = cursor;
             return c == CONTEXT ? PN_MENU_OPTIONS : PN_MENU_GLOBAL;
         }

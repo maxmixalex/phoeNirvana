@@ -564,7 +564,7 @@ static int setup_menu(struct pn_disk_progress *ui,const char *title,const char *
             return -1;
         }
     }
-    return pn_disk_menu(&a->state,(const volatile uint16_t *)0x900e0010u,title,detail,items,count,ui);
+    return pn_disk_menu(&a->state, title, detail, items, count, ui);
 }
 /* Touchpad matrix row 2, column 8 (EE). Poll only while the host owns input. */
 static int boot_key(const volatile uint16_t *row){

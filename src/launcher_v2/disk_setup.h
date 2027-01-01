@@ -44,7 +44,8 @@ struct pn_disk_progress {
     char live[128], payload[128], disk_name[PN_DISK_FILE];
     char* edit_name;
     enum pn_disk_operation operation;
-    int can_back, force_menu;
+    /* Only the stock invocation owns the writable Boot Manager actions. */
+    int read_only, force_menu;
     int remember;
     uint32_t instance_id, os_id;
     char prefs[128];

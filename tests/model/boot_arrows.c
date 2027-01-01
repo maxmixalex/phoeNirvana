@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdint.h>
 
-enum { NEXT = 23, PREV, LEFT = 29, RIGHT };
+enum { ACCEPT = 20, NEXT = 23, PREV, LEFT = 29, RIGHT };
 #include "boot_arrows.h"
 
 static unsigned x = 1164, y = 850, pressed, failed, reads;
@@ -45,8 +45,8 @@ int main(void) {
     static const struct {
         unsigned xpos, ypos, direction;
     } samples[] = {
-        {1164, 50, NEXT},   {1150, 1620, PREV}, {10, 790, LEFT},
-        {2190, 790, RIGHT}, {1150, 790, 0},     {65535, 65535, 0},
+        {1164, 50, NEXT},   {1150, 1620, PREV},  {10, 790, LEFT},
+        {2190, 790, RIGHT}, {1150, 790, ACCEPT}, {65535, 65535, 0},
     };
     for (unsigned i = 0; i < sizeof(samples) / sizeof(*samples); ++i) {
         x = samples[i].xpos;

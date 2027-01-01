@@ -18,4 +18,17 @@ pn_outer_mode:
     eoreq r2, r2, #0xc0
     b pn_context_test
 .size pn_outer_mode, .-pn_outer_mode
+/* The guest display timer can arm VCOMP again even after unmount.
+ * Retain every request until the terminal handoff, including questions,
+ * a canceled document close and the direct stock restart. */
+.global pn_display_request
+.type pn_display_request, %function
+pn_display_request:
+    ldr ip, =PN_SWITCH_REQUEST
+    ldr ip, [ip]
+    cmp ip, #PN_RETIRING
+    bxhs lr
+    mov r3, #0xc0000000
+    b pn_display_continue
+.size pn_display_request, .-pn_display_request
 .section .note.GNU-stack,"",%progbits

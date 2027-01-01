@@ -1,5 +1,6 @@
 """Translate the first-generation hardware product field for a CX II guest."""
 
+import re
 import struct
 from pathlib import Path
 
@@ -20,7 +21,13 @@ def product_reads(image: bytes) -> list[tuple[int, int]]:
     """
     words = memoryview(image).cast("I")
     matches = []
-    for i, ins in enumerate(words):
+    # Search the fixed bytes in C before inspecting nearby ARM words.
+    # The first and final bytes cannot overlap a second candidate.
+    for candidate in re.finditer(rb"\x0c.[\x90-\x9f]\xe5", image, re.DOTALL):
+        if candidate.start() % 4:
+            continue
+        i = candidate.start() // 4
+        ins = words[i]
         if ins & 0xFFF00FFF != 0xE590080C:
             continue
         dest = (ins >> 12) & 15

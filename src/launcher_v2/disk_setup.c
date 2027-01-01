@@ -37,7 +37,6 @@ extern int pnnest_disk_space31(const struct pnnest_handoff*, uint32_t);
 #endif
 
 static int stop(struct pn_disk_progress* ui, const char* msg) {
-    ui->can_back = 0;
     const char* items[1];
     items[0] = "Exit";
     ui->menu(ui, "Disk Status", msg, items, 1);
@@ -415,6 +414,18 @@ static int resolve(struct browser* b, const struct instance* d) {
     ui->os_id = b->images[d->os].info.os_id;
     return 1;
 }
+/* Cold and resident entry points use the same boot list and selection semantics.
+ * The caller supplies the available records and owns any follow-up actions. */
+static int boot_menu(struct pn_disk_progress* ui, const char* detail, const char* const* items,
+                     unsigned count, const char* const* missing) {
+    ui->mode = PN_MENU_BOOT;
+    ui->missing_os = missing;
+    int picked = ui->menu(ui, "Boot Manager", detail, items, count);
+    ui->missing_os = 0;
+    ui->mode = PN_MENU_LIST;
+    ui->countdown = 0;
+    return picked;
+}
 #ifdef PN_RESIDENT_SWITCH
 /* Capture from the final sorted Boot Manager list. No second registry or
  * discovery pass, and no maintenance actions under a live mount. */
@@ -464,16 +475,14 @@ int pn_switch_pick(struct pn_disk_progress* ui, const struct pn_switch_choices* 
     }
     if (active != 1)
         return 0;
+    ui->read_only = 1;
+    ui->countdown = ui->cursor = ui->remember = 0;
     if (!count) {
-        const char* exit[] = {"Restart Host OS"};
-        ui->mode = PN_MENU_LIST;
-        ui->menu(ui, "Boot Manager", "No other boot records.", exit, 1);
+        items[0] = "Restart Host OS";
+        boot_menu(ui, "No other boot records.", items, 1, 0);
         return 0;
     }
-    ui->mode = PN_MENU_PICK_SYSTEM;
-    ui->can_back = 1;
-    ui->countdown = ui->cursor = ui->remember = 0;
-    int picked = ui->menu(ui, "Boot Manager", "Switch Operating System", items, count);
+    int picked = boot_menu(ui, "", items, count, 0);
     if (picked <= 0 || (unsigned)picked > count)
         return 0;
     const struct pn_switch_choice* target = list->rows + index[picked - 1];
@@ -1177,7 +1186,7 @@ static int manager(struct browser* b) {
     struct pn_disk_progress* ui = b->ui;
     if (!roots(b))
         return stop(ui, "Move the launcher to a shorter path.");
-    ui->can_back = 1;
+    ui->read_only = 0;
     ui->remember = 0;
     ui->mode = PN_MENU_LIST;
     ui->edit_name = 0;
@@ -1228,13 +1237,8 @@ static int manager(struct browser* b) {
         items[b->count] = "Create New Boot Record...";
         b->choices[b->count] = 0;
         first = 0;
-        ui->mode = PN_MENU_BOOT;
-        ui->missing_os = b->choices;
         const char* detail = b->systems ? "" : issue_text(b);
-        int rc = ui->menu(ui, "Boot Manager", detail, items, b->count + 1);
-        ui->missing_os = 0;
-        ui->mode = PN_MENU_LIST;
-        ui->countdown = 0;
+        int rc = boot_menu(ui, detail, items, b->count + 1, b->choices);
         unsigned k = ui->cursor;
         ui->cursor = 0;
         if (rc == PN_MENU_GLOBAL) {

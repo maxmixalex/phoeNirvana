@@ -13,7 +13,7 @@ from pathlib import Path
 import unicorn as uc
 from boot_layers import recover
 from boot_package import ENTRY, OS, PROFILE, guest_directory, unpack
-from guest_ndless import R2023, UNAVAILABLE, phase_offset, profile_label, sdk_slot
+from guest_ndless import R2023, UNAVAILABLE, edition_name, phase_offset, profile_label, sdk_slot
 from unicorn import arm_const as arm
 
 # Pin this ABI test to the reference binary, independently from any private kit.
@@ -74,6 +74,46 @@ def check_orientation(cpu: uc.Uc, index: int) -> None:
     assert cpu.mem_read(word(cpu, RESOURCE + 0xFA8), 1) == b"\x01"
     spi = word(cpu, RESOURCE + 0xFA4) + index * 4
     assert DISPLAY <= word(cpu, spi) < LIMIT
+
+
+def check_cm_initializer(image: bytes, resource: bytes, table: tuple[int, ...]) -> None:
+    """Exercise CM setup, SDK dispatch and the CM post-activation check."""
+    cpu = fixture(image)
+    cpu.mem_map(0x900A0000, 4096)
+    cpu.mem_write(0x900A0000, struct.pack("<I", 0x101))
+    assert cpu.mem_read(RESOURCE, len(resource)) == resource
+    # First encounter the same CM board check as the first-UI dispatcher.
+    # Both first-generation CM products use 32 MiB, independent of the guest.
+    cpu.hook_add(uc.UC_HOOK_CODE, lambda m, *_: m.emu_stop(), begin=0x11534CD8, end=0x11534CD8)
+    for product in (2, 3):
+        cpu.mem_write(0x900A002C, struct.pack("<I", 0x80000001 | product << 26))
+        cpu.emu_start(0x115351C0, STOP, count=100)
+        assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP, f"Rejected CM model {product}"
+        assert cpu.reg_read(arm.UC_ARM_REG_R0) == BASE + (32 << 20)
+    cpu.emu_start(0x1150007C, 0x11500208, count=3000)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == 0x11500208
+    assert cpu.reg_read(arm.UC_ARM_REG_R0) == 1
+    argv = cpu.reg_read(arm.UC_ARM_REG_R1)
+    assert cpu.mem_read(word(cpu, argv), 2) == b"L\0" and not word(cpu, argv + 4)
+    assert cpu.reg_read(arm.UC_ARM_REG_R2) == RESOURCE + 4
+    # Locate the row by its contents as returned by r2023. Checking the entire
+    # RAM copy also catches changes to any row other than the active edition.
+    raw = struct.pack("<377I", *table)
+    assert resource.count(raw) == 1
+    row = resource.index(raw)
+    expected = bytearray(resource)
+    for slot, target in ((59, 0x11500294), (75, 0x11500044), (76, 0x11500060)):
+        struct.pack_into("<I", expected, row + 4 * slot, target)
+    assert cpu.mem_read(RESOURCE, len(resource)) == expected, "CM adapter selected wrong SDK row"
+
+    # Let the original resource select its SDK. Only the CM adapter's
+    # successful return state is modeled here. Full activation is a UI test.
+    cpu.emu_start(0x11500208, ROW_READY, count=500000)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == ROW_READY
+    cpu.mem_write(0x11532888, struct.pack("<I", 2))
+    cpu.reg_write(arm.UC_ARM_REG_LR, STOP)
+    cpu.emu_start(0x11535244, STOP, count=100)
+    assert cpu.reg_read(arm.UC_ARM_REG_PC) == STOP, "CM rejected the selected SDK row"
 
 
 def select(cpu: uc.Uc, resource: bytes, index: int | None) -> tuple[int, ...]:
@@ -149,12 +189,17 @@ def check(build: Path, resource: Path) -> None:
     content = resource.read_bytes()
     if len(content) != 206320 or hashlib.sha256(content).digest() != DIGEST:
         raise ValueError("expected unmodified upstream r2023 ndless_resources.tns")
-    # Version-word fixtures only, including CX II-T. No 5.x boot is implied.
-    for first, words in R2023.values():
+    # A matching SDK table in a stub does not imply a corresponding PNOS exists.
+    available = {}
+    for version, (first, words) in R2023.items():
         for i, entry in enumerate(words):
             stub = bytes(32) + struct.pack("<I", entry)
             assert all(select(fixture(stub), content, first + i)[:10])
-    print("r2023: 12 stock entry fixtures selected SDK rows")
+        for edition in (0x1D, 0x1E, 0x1F):
+            available[first + sdk_slot(edition)] = f"{version} {edition_name(edition)}"
+    print(f"r2023: {len(available)} entry-word fixtures selected SDK rows")
+    tested: set[int] = set()
+    skipped = 0
     files = build / "files"
     catalog = (files / "runtime/guest.pnrt.tns").read_bytes()
     size, _ = guest_directory(catalog)
@@ -171,12 +216,14 @@ def check(build: Path, resource: Path) -> None:
         end = OS.size + n
         raw = recover(data[OS.size : end], data[end : end + inverse])
         assert hashlib.sha256(raw).digest() == identity
+        label = labels.pop((key, identity, 1))
+        cm_label = labels.pop((key, identity, 2))
+        assert label == cm_label
+        version = label.split(b" ", 1)[0].decode()
+        cas = key >> 24 == 0x1E
+        assert label == profile_label(version, cas, exact=key >> 24 == 0x1F)
+        index = R2023[version][0] + sdk_slot(key >> 24) if version in R2023 else None
         for family in (1, 2):
-            label = labels.pop((key, identity, family))
-            version = label.split(b" ", 1)[0].decode()
-            cas = key >> 24 == 0x1E
-            assert label == profile_label(version, cas, exact=key >> 24 == 0x1F)
-            index = R2023[version][0] + sdk_slot(key >> 24) if version in R2023 else None
             img = unpack(files, Path(path.name), family=family)
             assert img[32:36] == raw[32:36]
             check_gate(img, family == 1, index is None)
@@ -186,13 +233,22 @@ def check(build: Path, resource: Path) -> None:
                 check_orientation(cpu, index)
             else:
                 table = select(cpu, content, index)
+            if family == 2 and table:
+                check_cm_initializer(img, content, table)
             detail = (
                 f"SDK {index}, {exercise(cpu, table, raw)} original entries, memcpy/memcmp OK"
                 if table
                 else "N/A, optional source skipped"
             )
             print(f"{path.name}, family {family}: {detail}")
+        if index is None:
+            skipped += 1
+        else:
+            tested.add(index)
     assert not labels
+    print(f"PNOS in both host layouts: {len(tested)} SDK checks, {skipped} N/A")
+    for index in sorted(available.keys() - tested):
+        print(f"No PNOS tested for {available[index]} (SDK {index})")
 
 
 if __name__ == "__main__":

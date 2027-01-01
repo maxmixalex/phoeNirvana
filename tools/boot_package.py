@@ -12,7 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import stock_resources
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
-from guest_ndless import bind_ndless, profile_label
+from guest_ndless import bind_cm_sdk, bind_ndless, profile_label
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
 from vbf_regions import install_regions
@@ -508,6 +508,8 @@ def prepare(
         bind_edition(target, bool(cx), key)
         version = "6.4.0.74"
         bind_ndless(target, bool(cx), version, key >> 24 == 0x1E, exact=key >> 24 == 0x1F)
+        if not cx:
+            bind_cm_sdk(target)
         header, tail = runtime(main, bytes(target), bool(cx), shared=common)
         prefix, host, suffix = split(tail)
         resources = stock_resources(
@@ -573,6 +575,8 @@ def prepare(
             link_return(linked, out, stem, symbols, family == 1)
             bind_edition(linked, family == 1, key)
             bind_ndless(linked, family == 1, version, key >> 24 == 0x1E, exact=key >> 24 == 0x1F)
+            if family == 2:
+                bind_cm_sdk(linked)
             header, tail = runtime(body, bytes(linked), family == 1, inverse=extra, shared=common)
             prefix, host, suffix = split(tail)
             bindings.append(Binding(family, version, path, header, prefix, host, suffix))

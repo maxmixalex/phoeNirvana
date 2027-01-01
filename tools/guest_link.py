@@ -2,6 +2,7 @@
 
 import json
 import struct
+from collections.abc import Iterator
 from pathlib import Path
 
 from cx_guest.board_flags import DESCRIPTOR, END, EXACT, START, product_reads, read_field
@@ -110,6 +111,20 @@ def bind_board(
         raise ValueError("guest board adapter exceeds slot")
 
 
+def changed_words(original: bytes, template: bytes) -> Iterator[tuple[int, int, int]]:
+    """The original and template have identical text on most pages."""
+    source = memoryview(original).cast("I")
+    target = memoryview(template).cast("I")
+    count = min(len(source), len(target))
+    for start in range(0, count, 1024):
+        end = min(count, start + 1024)
+        if original[start * 4 : end * 4] == template[start * 4 : end * 4]:
+            continue
+        for pos in range(start, end):
+            if source[pos] != target[pos]:
+                yield pos, source[pos], target[pos]
+
+
 def derive(
     template: bytes,
     original: bytes,
@@ -176,11 +191,7 @@ def derive(
         out[_EXTENSION - BASE :] = out[_EXTENSION - BASE :].replace(
             b"phoe-os.tco2", b"phoe-os.tct2" if exact else b"phoe-os.tcc2"
         )
-    for pos, (before, value) in enumerate(
-        zip(memoryview(original).cast("I"), memoryview(template).cast("I"), strict=False)
-    ):
-        if value == before:
-            continue
+    for pos, before, value in changed_words(original, template):
         pc = BASE + pos * 4
         if 0x108CFB60 <= pc <= 0x10990170:
             continue  # Individual board reads are linked below from this OS.

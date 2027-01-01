@@ -1,8 +1,8 @@
-# phoeNirvana W66 on CM and CX
+# phoeNirvana W67 on CM and CX
 
-Back up important records before updating. Use [5] → [9] to return to the original OS. Keep `boot/` and `os/` in place. Copy `launcher.tns` and `runtime/` from one W66 package into the existing launcher directory. Use the CX-debug package to test a CAS guest on a non-CAS CX. Use the standard package otherwise.
+Back up important records before updating. Use [5] → [9] to return to the original OS. Keep `boot/` and `os/` in place. Copy `launcher.tns` and `runtime/` from one W67 package into the existing launcher directory. Use the CX-debug package to test a CAS guest on a non-CAS CX. Use the standard package otherwise.
 
-Keep both `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. You can remove the old `runtime/guests/` directory and `runtime/links.pnrt.tns`. Existing W54–W65 PNOS packages and disks still work.
+Keep both `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. You can remove the old `runtime/guests/` directory and `runtime/links.pnrt.tns`. Existing W54–W66 PNOS packages and disks still work.
 
 **OS MISSING** means a record needs its matching PNOS in `os/`. If the entire list is empty, check that the launcher and both runtime files came from the same build. Keep all existing disks.
 
@@ -13,12 +13,15 @@ Start with working Ndless on the original OS. Keep the installed system if it al
 - Original firmware builds tested include 3.1.0.392, 3.6.0.550, 3.9.0.463 (.461 for CAS), 3.9.1.38, 4.0.3.29, 4.2.0.532, 4.4.0.532, 4.5.0.1180, 4.5.3.14, 4.5.4.48 and 4.5.5.79.
 - Build numbers come from the running OS and can differ from Ndless website labels. You do not need to change firmware to match a label.
 
-Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are experimental and tested offline only. To try one, copy just the desired file from `phoe/os/` in the full archive and create a separate record. The whole catalog will not fit on the handheld. The standard launcher matches your handheld edition. The development launcher also accepts CAS on non-CAS CX.
+Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are experimental and tested offline only. To try one, copy just the desired file from `phoe/os/` in the full archive and create a separate record. The whole catalog will not fit on the handheld. On a non-CAS CM or CX, choose an ordinary or Exact guest. A CAS host runs CAS guests. The debug build also accepts CAS on a non-CAS CX.
+
+For CX II-T Exact, copy just one file such as `6.4.0.74-exact.pnos.tns` into `phoe/os/` and create a record for **6.4.0.74 Exact**. The available Exact releases are 6.2.0.333, 6.3.0.119 and 6.4.0.74. Guest Ndless r2023 covers 6.2 and 6.4. It shows **N/A** on 6.3. There is no need to transfer Flash or manufacturing data.
+
 ## Exit or switch operating systems
 
 From the guest Home screen press **[5] → [9]**. **Boot Menu** is selected by default. Save your documents and let Nest finish. **Host OS** restarts the original system directly. **Cancel** or [Esc] keeps the guest running.
 
-The switch menu shows other available records found at cold boot. Use [Tab], [Shift]+[Tab] or a number key, then [Enter]. Once you reach this menu the previous guest has closed. Both [Esc] and [On] now restart the host. To create or maintain records or change settings, launch from the host. Switching leaves the cold-boot default unchanged.
+The switch menu shows other available records found at cold boot. Press the upper or lower edge of the touchpad to move and the center or [Enter] to boot. [Tab], [Shift]+[Tab] and [1]–[9] also move the highlight. Once you reach this menu the previous guest has closed. Both [Esc] and [On] now restart the host. To create or maintain records or change settings, launch from the host. Switching leaves the cold-boot default unchanged.
 
 Try two test records on a CX first. Disconnect USB, save a document, switch to the other record and back, and reopen the document. If you see **Switch stopped**, restart the host and launch the target from there.
 
@@ -51,7 +54,7 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
-W66 ships all available stock samples and Python libraries by default. The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
+W67 ships all available stock samples and Python libraries by default. The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
 ## Sparse disks
 
