@@ -14,7 +14,12 @@ _Static_assert(sizeof(struct bd_spec) == 36, "PNFILES1 descriptor");
 struct bd_inode {
     unsigned number, lba, blocks, groups;
 };
+struct bd_reference {
+    uint32_t at, source, bytes;
+};
 struct bd_job {
+    struct bd_reference refs[128];
+    unsigned nrefs, cursor;
     struct pn_disk_progress* ui;
     PN_FILE *input, *output, *source;
     struct bd_update* edit;
@@ -133,10 +138,12 @@ static int bd_discard(const char* name, int cx, unsigned id, int complete) {
 #include "boot_update.inc"
 static int bd_expand_recover(const char* path, int cx, struct pn_record* r);
 static int bd_resume_pack(const char* path, int cx, struct pn_record* r);
-static int pn_record_read(const char* path, int cx, struct pn_record* r) {
+static int bd_lookup(const char* path, int cx, struct pn_record* r, int full, int recover) {
     int missing;
     char old[128], tmp[128];
-    if (bd_inspect(path, cx, r, 1, &missing)) {
+    if (bd_inspect(path, cx, r, full, &missing)) {
+        if (!full)
+            return 1;
         /* A cut before the first rename leaves a partial. A cut after
          * the second leaves a rollback. Require a complete live file
          * (including EOF/map validation) before removing either sibling. */
@@ -146,7 +153,7 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
             (void)bd_discard(old, cx, r->id, 1);
         return 1;
     }
-    if (!missing)
+    if (!missing || !recover)
         return 0;
     if (!bd_sibling(path, tmp, "updating.pnvd.tns"))
         return 0;
@@ -166,6 +173,9 @@ static int pn_record_read(const char* path, int cx, struct pn_record* r) {
         (void)bd_discard(tmp, cx, r->id, 0);
     return 1;
 }
+static int pn_record_read(const char* path, int cx, struct pn_record* r) {
+    return bd_lookup(path, cx, r, 1, 1);
+}
 /* The PNOS edition byte is independent of the OEM product number. */
 static const char* bd_archive(unsigned edition) {
     switch (edition) {
@@ -179,6 +189,61 @@ static const char* bd_archive(unsigned edition) {
         return 0;
     }
 }
+/* Offsets in the manifest are logical. Every reference points directly to
+ * earlier bytes in the on-disk pool. There are no recursive copies, history
+ * buffers or extra reads during OS boot. */
+static int bd_references(struct bd_job* j, unsigned* limit) {
+    uint32_t head[2];
+    if (*limit < sizeof(head) || !read_all(j->source, head, sizeof(head)) || !head[0] ||
+        head[0] > sizeof(j->refs) / sizeof(j->refs[0]))
+        return 0;
+    unsigned bytes = head[0] * sizeof(j->refs[0]);
+    if (*limit < sizeof(head) + bytes || !read_all(j->source, j->refs, bytes) ||
+        bd_crc((uint8_t*)j->refs, bytes) != head[1])
+        return 0;
+    j->nrefs = head[0];
+    j->start += sizeof(head) + bytes;
+    unsigned pool = *limit - sizeof(head) - bytes, skipped = 0, end = 0;
+    for (unsigned i = 0; i < j->nrefs; ++i) {
+        const struct bd_reference* r = j->refs + i;
+        if (r->at < end || r->at - skipped > pool || !r->bytes || r->bytes > r->at - skipped ||
+            r->source > r->at - skipped - r->bytes || r->bytes > (16u << 20) - pool - skipped)
+            return 0;
+        end = r->at + r->bytes;
+        skipped += r->bytes;
+    }
+    *limit = pool + skipped;
+    return *limit + 16 + j->count * sizeof(struct bd_spec) == j->os.resource_bytes;
+}
+static int bd_read_resource(struct bd_job* j, uint8_t* out, unsigned n) {
+    unsigned skipped = 0, i = 0;
+    while (n) {
+        while (i < j->nrefs && j->refs[i].at + j->refs[i].bytes <= j->source_at)
+            skipped += j->refs[i++].bytes;
+        unsigned pos = j->source_at - skipped, chunk = n;
+        if (i < j->nrefs) {
+            const struct bd_reference* r = j->refs + i;
+            unsigned left;
+            if (j->source_at < r->at)
+                left = r->at - j->source_at;
+            else {
+                unsigned offset = j->source_at - r->at;
+                pos = r->source + offset;
+                left = r->bytes - offset;
+            }
+            if (chunk > left)
+                chunk = left;
+        }
+        if ((pos != j->cursor && pn_fseek(j->source, j->start + pos, 0)) ||
+            !read_all(j->source, out, chunk))
+            return 0;
+        j->cursor = pos + chunk;
+        j->source_at += chunk;
+        out += chunk;
+        n -= chunk;
+    }
+    return 1;
+}
 static int bd_manifest(struct bd_job* j) {
     if (!pn_os_probe(j->ui->payload, j->ui, &j->os))
         return 0;
@@ -186,7 +251,8 @@ static int bd_manifest(struct bd_job* j) {
     uint8_t head[16];
     if (!j->source || j->os.disk_offset > 0x70000000u || j->os.disk_bytes > (32u << 20) ||
         pn_fseek(j->source, j->os.disk_offset, 0) || !read_all(j->source, head, 16) ||
-        !equal(head, (const uint8_t*)"PNFILES1", 8))
+        (!equal(head, (const uint8_t*)"PNFILES1", 8) &&
+         !equal(head, (const uint8_t*)"PNFILES2", 8)))
         return 0;
     j->count = bd_u32(head + 8);
     if (j->count < 3 || j->count > BD_LIMIT)
@@ -197,6 +263,8 @@ static int bd_manifest(struct bd_job* j) {
         return 0;
     j->start = j->os.disk_offset + 16 + n;
     unsigned limit = j->os.disk_bytes - 16 - n;
+    if (head[7] == '2' && !bd_references(j, &limit))
+        return 0;
     unsigned number = 5, lba = j->index + 2;
     for (unsigned i = 0; i < j->count; i++) {
         struct bd_spec* s = j->file + i;
@@ -283,7 +351,7 @@ static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
         uint8_t* p = j->temp + j->pending;
         unsigned room = j->edit ? CHUNK : sizeof(j->temp) - j->pending;
         unsigned n = remain > room ? room : remain;
-        if (!read_all(j->source, p, n))
+        if (!bd_read_resource(j, p, n))
             return 0;
         *crc = pncp_crc32_extend(*crc, p, n);
         unsigned pages = (n + BD_SEC - 1) >> 11;
@@ -298,9 +366,7 @@ static int bd_transfer(struct bd_job* j, unsigned remain, unsigned* crc) {
 static int bd_payload(struct bd_job* j, const struct bd_spec* s) {
     if (s->kind == BD_LOG)
         return bd_fill(j, 255, s->bytes) && bd_fill(j, 0, -s->bytes & (BD_SEC - 1));
-    if (s->offset != j->source_at && pn_fseek(j->source, j->start + s->offset, 0))
-        return 0;
-    j->source_at = s->offset + s->bytes;
+    j->source_at = s->offset;
     unsigned crc = 0;
     return bd_transfer(j, s->bytes, &crc) && crc == s->crc;
 }
@@ -751,8 +817,7 @@ static int bd_install_resource(struct bd_install* u, unsigned i) {
     const struct bd_inode* layout = j->node + i;
     uint8_t* inode = u->inode + i * BD_SEC;
     unsigned blocks = layout->blocks, left = spec->bytes, crc = 0;
-    if (pn_fseek(j->source, j->start + spec->offset, 0))
-        return 0;
+    j->source_at = spec->offset;
     memset(inode + 64, 255, BD_SEC - 64);
     bd_set(inode + 8, left);
     bd_set(inode + 40, layout->groups ? 0x10102u : 0x10101u);
@@ -996,9 +1061,9 @@ static int bd_run(const char* dst, int slot, struct pn_disk_progress* ui, enum b
     memset(j, 0, bytes);
     j->ui = ui;
     j->instance = ui->instance_id;
-    j->maps = (unsigned)slot + 2;
-    j->index = 3 + 2 * j->maps;
     j->sectors = capacity(slot) * 512;
+    j->maps = (j->sectors + 8159) / 8160;
+    j->index = 3 + 2 * j->maps;
     if (update) {
         j->edit = (struct bd_update*)(j + 1);
         j->edit->host = host;

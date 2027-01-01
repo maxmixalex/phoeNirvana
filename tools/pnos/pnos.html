@@ -20,7 +20,7 @@ footer{border-top:1px solid #d1d6e2;padding:16px 28px;display:flex;justify-conte
 <header><strong>phoeNirvana</strong><small>PNOS BUILDER</small></header>
 <section>
 <h1>制作系统安装包</h1>
-<p>文件只在本机处理。把生成的文件放进启动器旁的 os 文件夹。</p>
+<p>保存时自动合并重复资源。文件只在本机处理。把生成的文件放进启动器旁的 os 文件夹。</p>
 <label id="runtimeRow" style="display:none">配套运行时<input type="file" id="runtime" accept=".tns"><small>请选择 runtime/guest.pnrt.tns。</small></label>
 <label>系统来源<input type="file" id="base" accept=".tns"></label>
 <small>选择随包提供的 .pnos.tns。版本和系统类型会自动识别。</small>
@@ -101,6 +101,55 @@ async function findRelease(id,identity){
  }
 }
 const hex=data=>Array.from(data,b=>b.toString(16).padStart(2,"0")).join("");
+// Resource offsets remain logical, including ZIP members used by several files.
+// References point into the literal pool, never into another reference.
+function unpackSection(s,logical){
+ const count=get(s,8),base=16+36*count,tag=dec.decode(s.subarray(0,8));
+ check(count>=3&&count<=16&&base<=s.length&&crc(s.subarray(16,base))===get(s,12));
+ if(tag==="PNFILES1")return s;
+ check(tag==="PNFILES2"&&logical>=base&&logical<=16*1024*1024&&s.length>=base+8);
+ const n=get(s,base),start=base+8+n*12;
+ check(n>0&&n<=128&&start<=s.length&&crc(s.subarray(base+8,start))===get(s,base+4));
+ const out=new Uint8Array(logical),pool=s.subarray(start);
+ out.set(s.subarray(0,base));out[7]=49;
+ let pos=0,cursor=0;
+ for(let p=base+8;p<start;p+=12){
+  const at=get(s,p),src=get(s,p+4),len=get(s,p+8),stop=cursor+at-pos;
+  check(at>=pos&&stop<=pool.length&&len>0&&src+len<=stop&&base+at+len<=logical);
+  out.set(pool.subarray(cursor,stop),base+pos);
+  out.set(pool.subarray(src,src+len),base+at);
+  pos=at+len;cursor=stop;
+ }
+ check(base+pos+pool.length-cursor===logical);
+ out.set(pool.subarray(cursor),base+pos);return out;
+}
+function compactSection(s){
+ const head=16+36*get(s,8),raw=s.subarray(head),pool=new Uint8Array(raw.length);
+ const refs=new Uint8Array(128*12),seen=new Map();
+ let n=0,pos=0,base=0,used=0;
+ while(n<128){
+  pos=raw.indexOf(0,pos);
+  if(pos<0||pos+9>raw.length)break;
+  const key=get(raw,pos+1)+","+get(raw,pos+5);
+  const offset=used+pos-base;
+  if(!seen.has(key)){seen.set(key,offset);pos++;continue}
+  const src=seen.get(key),room=offset-src;
+  if(room<1024){pos++;continue}
+  pool.set(raw.subarray(base,pos),used);used=offset;
+  const prev=base;base=pos;
+  let size=0,back=0;
+  while(size<room&&pos+size<raw.length&&raw[pos+size]===pool[src+size])size++;
+  if(size<1024){pos++;continue}
+  while(back<Math.min(pos-prev,src,room-size)&&raw[pos-back-1]===pool[src-back-1])back++;
+  used-=back;
+  set(refs,12*n,pos-back);set(refs,12*n+4,src-back);set(refs,12*n+8,size+back);
+  n++;base=pos=pos+size;
+ }
+ if(!n)return s;
+ const meta=new Uint8Array(8),rows=refs.subarray(0,n*12);
+ set(meta,0,n);set(meta,4,crc(rows));
+ return cat(enc.encode("PNFILES2"),s.subarray(8,head),meta,rows,pool.subarray(0,used),raw.subarray(base));
+}
 async function parse(a,update){
  check(a.length>=128&&dec.decode(a.subarray(0,8))==="PNOS0001"&&crc(a.subarray(0,124))===get(a,124));
  const id=get(a,8),o=get(a,20);
@@ -114,7 +163,8 @@ async function parse(a,update){
  check(release&&release[1]===identity,"请选择与本工具配套的系统包。");
  const version=release[0];
  check(o===128+get(a,12)+get(a,16)&&o+get(a,24)===a.length&&crc(a.subarray(o))===get(a,36));
- const count=get(a,o+8),start=o+16+36*count,m=files(a.subarray(start,start+get(a,o+20)));
+ const section=unpackSection(a.subarray(o),get(a,32)),start=16+36*get(section,8)+get(section,24);
+ const m=files(section.subarray(start,start+get(section,20)));
  const parts=await Promise.all(keys.map(k=>read(m,k)));
  if(update){
   const z=files(update);
@@ -148,8 +198,8 @@ async function build(s,sample,py){
   for(const [name,k] of libs)add(4,name+".tns",k,5,await read(s.lib,"documents/PyLib/"+name+".tns"));
  }
  const m=new Uint8Array(16);m.set(enc.encode("PNFILES1"));set(m,8,rows.length);set(m,12,crc(cat(...rows)));
- const section=cat(m,...rows,...d);
- set(a,24,section.length);set(a,28,(sample?2:0)+(py?1:0));set(a,32,section.length);set(a,36,crc(section));set(a,124,crc(a.subarray(0,124)));
+ const raw=cat(m,...rows,...d),section=compactSection(raw);
+ set(a,24,section.length);set(a,28,(sample?2:0)+(py?1:0));set(a,32,raw.length);set(a,36,crc(section));set(a,124,crc(a.subarray(0,124)));
  return cat(a,section);
 }
 let selected,sourceFile,token=0;

@@ -4,12 +4,13 @@
  */
 #include "../boot_storage/pn_instance.h"
 #include "../nest/pn_nest_maintenance.h"
+#include "../stock_container/pn_sparse.h"
 #include "disk_family.h"
 #include "disk_grow.h"
 #include "pnsc_transaction.h"
-#include "../stock_container/pn_sparse.h"
 extern uint32_t pncp_crc32_extend(uint32_t, const void*, uint32_t);
 #include "boot_package.h"
+#include "../../legacy/CM24/source/boot/include/pn_platform_identity.h"
 #include "disk_setup.h"
 #include "pn_launcher_animation.h"
 #include "pn_nest.h"
@@ -43,10 +44,16 @@ static int stop(struct pn_disk_progress* ui, const char* msg) {
     return -1;
 }
 static unsigned capacity(int slot) {
-    return (slot + 1) * 16u;
+    /* The generated geometry is shared by both hosts. Only the transport
+     * identifier differs. Read sector count and container size from it. */
+    uint32_t sectors;
+    memcpy(&sectors, pn_disk_id[slot] + 16, sizeof(sectors));
+    return sectors >> 9;
 }
 static unsigned disk_bytes(int slot) {
-    return 22528u + (capacity(slot) << 20);
+    uint32_t bytes;
+    memcpy(&bytes, pn_disk_id[slot] + 20, sizeof(bytes));
+    return bytes;
 }
 static void digits(char* s, int slot) {
     unsigned v = capacity(slot), t = 0;
@@ -116,8 +123,8 @@ struct pn_record {
 #include "boot_disk39.inc"
 
 #ifdef PN_RESIDENT_SWITCH
-#include "pn_switch_io.h"
 #include "pn_switch.h"
+#include "pn_switch_io.h"
 static int switch_terminated(const char* path, unsigned size) {
     for (unsigned i = 0; i < size; ++i)
         if (!path[i])
@@ -241,6 +248,8 @@ struct browser {
         struct instance records[MAX_RECORDS];
     };
     unsigned count, systems, known, sparse;
+    const char* skipped;
+    char (*names)[96];
     enum pn_catalog_issue issue;
 };
 /* Keep Settings available, including About, even with a broken installation.
@@ -312,7 +321,7 @@ static int safe_name(const char* s) {
 }
 /* No filesystem calls under the native REL enumeration lock. */
 struct listing {
-    char names[12][96];
+    char (*names)[96];
     unsigned seen, skip, count;
     int disks;
 };
@@ -326,7 +335,7 @@ static int collect(void* owner, const char* name, uint32_t kind, uint32_t bytes)
     } else if (kind != 1 || n <= 9 || n >= sizeof(l->names[0]) ||
                !same(name + n - 9, ".pnos.tns") || !safe_name(name))
         return 0;
-    if (l->seen++ >= l->skip && l->count < 12)
+    if (l->seen++ >= l->skip && l->count < 8192 / sizeof(*l->names))
         put(l->names[l->count++], name);
     return 0;
 }
@@ -339,6 +348,7 @@ static unsigned find_os(struct browser* b, uint32_t id) {
 static int discover(struct browser* b, int disks) {
     struct listing entries = {0};
     entries.disks = disks;
+    entries.names = b->names;
     do {
         entries.seen = entries.count = 0;
         if (!scan(disks ? b->boot : b->os, collect, &entries))
@@ -350,14 +360,22 @@ static int discover(struct browser* b, int disks) {
                 continue;
             if (disks) {
                 struct pn_record r;
-                if (!join(path, 123, path, DISK_FILE) || !pn_record_read(path, b->ui->cx, &r) ||
-                    !r.id || r.slot >= PN_DISK_COUNT)
+                if (!join(path, 123, path, DISK_FILE) ||
+                    !bd_lookup(path, b->ui->cx, &r, 0, b->known != 0) || !r.id ||
+                    r.slot >= PN_DISK_COUNT) {
+                    if (!b->skipped)
+                        b->skipped = "Check boot folders and disk files.";
                     continue;
+                }
                 unsigned os = find_os(b, r.os_id);
                 while (os < b->known && b->images[os].info.os_id != r.os_id)
                     os++;
-                if (os >= b->known)
+                if ((b->known || b->issue == PN_CATALOG_OK) && os >= b->known) {
+                    b->skipped = "No matching guest for these disks.";
+                    if (b->ui->product == PN_BOARD_CX && (r.os_id >> 24) == 0x1e)
+                        b->skipped = "CAS disks need CX-debug here.";
                     continue;
+                }
                 if (b->count >= MAX_RECORDS)
                     return 0;
                 unsigned k = b->count++;
@@ -371,7 +389,8 @@ static int discover(struct browser* b, int disks) {
                 put(d->name, name);
                 put(d->label, name);
                 put(d->label + length(name), " [");
-                put(d->label + length(d->label), b->images[os].info.label);
+                put(d->label + length(d->label),
+                    b->known ? b->images[os].info.label : "Unavailable");
                 put(d->label + length(d->label), "]");
             } else {
                 struct pn_os_info info;
@@ -414,8 +433,9 @@ static int resolve(struct browser* b, const struct instance* d) {
     ui->os_id = b->images[d->os].info.os_id;
     return 1;
 }
-/* Cold and resident entry points use the same boot list and selection semantics.
- * The caller supplies the available records and owns any follow-up actions. */
+/* Cold and resident entry points use the same boot list and selection
+ * semantics. The caller supplies the available records and owns any follow-up
+ * actions. */
 static int boot_menu(struct pn_disk_progress* ui, const char* detail, const char* const* items,
                      unsigned count, const char* const* missing) {
     ui->mode = PN_MENU_BOOT;
@@ -994,7 +1014,8 @@ static int remove_record(struct browser* b, const struct instance* d, const char
     put(path + 5, d->name);
     put(path + length(path), "/");
     char* end = path + length(path);
-    put(end, "\nand everything inside it, including\nthe disk, documents, Ndless and Nest.");
+    put(end, "\nand everything inside it, including\nthe disk, documents, Ndless "
+             "and Nest.");
     rc = confirm(b, "Please Confirm Again", line);
     if (rc <= 0)
         return rc;
@@ -1211,22 +1232,28 @@ static int manager(struct browser* b) {
         memcpy(info->label, b->catalog.profiles[i].label, sizeof(info->label));
         absent->file[0] = 0;
     }
-    if (b->known)
-        (void)pn_mkdir(b->boot, 0700);
+
     (void)load_note(ui->prefs, &b->note);
     uint32_t selected = b->note.last;
     int first = !ui->force_menu;
+    int refresh = 1;
     for (;;) {
-        b->count = 0;
-        if (b->known && !discover(b, 1))
-            return stop(ui, "Cannot read the boot folder.");
+        if (refresh) {
+            b->count = 0;
+            b->skipped = 0;
+            if (!discover(b, 1) && b->known) {
+                if (b->count || pn_mkdir(b->boot, 0700) || !discover(b, 1))
+                    return stop(ui, "Cannot read the boot folder.");
+            }
+        }
+        refresh = 0;
         const char* items[MAX_RECORDS + 1];
         ui->cursor = 0;
         ui->countdown = 0;
         for (unsigned i = 0; i < b->count; i++) {
             const struct instance* d = b->records + i;
             const struct system_image* image = b->images + d->os;
-            b->choices[i] = d->os < b->systems ? 0 : image->info.label;
+            b->choices[i] = !b->known ? "" : d->os < b->systems ? 0 : image->info.label;
             items[i] = d->label;
             if (d->disk.id == selected) {
                 ui->cursor = i;
@@ -1238,6 +1265,8 @@ static int manager(struct browser* b) {
         b->choices[b->count] = 0;
         first = 0;
         const char* detail = b->systems ? "" : issue_text(b);
+        if (!b->count && b->skipped && b->issue == PN_CATALOG_OK)
+            detail = b->skipped;
         int rc = boot_menu(ui, detail, items, b->count + 1, b->choices);
         unsigned k = ui->cursor;
         ui->cursor = 0;
@@ -1253,16 +1282,17 @@ static int manager(struct browser* b) {
                 return -1;
             k = rc - 1;
         }
-        if (k == b->count) {
+        if (!b->known || k == b->count) {
             if (!b->systems && b->issue != PN_CATALOG_OK) {
                 const char* hint =
                     b->issue == PN_CATALOG_MISMATCH
                         ? "Check guest.pnrt.tns format and\nstandard or debug edition."
                         : detail;
-                if (rc != PN_MENU_OPTIONS && alert(b, "Boot Manager", hint) < 0)
+                if ((k < b->count || rc != PN_MENU_OPTIONS) && alert(b, "Boot Manager", hint) < 0)
                     return -1;
                 continue;
             }
+            refresh = rc != PN_MENU_OPTIONS;
             if (rc != PN_MENU_OPTIONS && new_record(b, 0, &selected) < 0)
                 return -1;
             continue;
@@ -1270,7 +1300,19 @@ static int manager(struct browser* b) {
         if (k > b->count || !resolve(b, b->records + k))
             return -1;
         selected = ui->instance_id;
+        /* Listing never walks large files to EOF. The full extent map and
+         * identity must agree before boot, cleanup or any maintenance. */
+        struct pn_record current_disk;
+        if (!pn_record_read(ui->live, ui->cx, &current_disk) || current_disk.id != selected ||
+            current_disk.os_id != ui->os_id) {
+            if (alert(b, "Disk Status", "Cannot open this disk.\nCheck disk.pnvd.tns.") < 0)
+                return -1;
+            refresh = 1;
+            continue;
+        }
+        b->records[k].disk = current_disk;
         if (rc == PN_MENU_OPTIONS || b->records[k].os >= b->systems) {
+            refresh = 1;
             rc = record_menu(b, k, &selected);
             if (rc < 0)
                 return -1;
@@ -1299,11 +1341,13 @@ static int manager(struct browser* b) {
 int pn_disk_select(const char* source, uint8_t* scratch, const struct pnnest_handoff* host,
                    struct pn_disk_progress* ui) {
     (void)source;
-    (void)scratch;
     struct browser* b = pn_malloc(sizeof(*b));
     if (!b)
         return stop(ui, "Close documents and retry.");
     memset(b, 0, sizeof(*b));
+    /* The loader reserves 8192 bytes ahead of the persistent handoff.
+     * Reuse that window for names between enumeration and file I/O. */
+    b->names = (void*)scratch;
     b->ui = ui;
     b->host = host;
     int rc = manager(b);

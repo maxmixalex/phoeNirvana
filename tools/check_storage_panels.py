@@ -21,6 +21,7 @@ from cx_guest.boot import BASE
 from guest_about import IDENTITY, PANEL_POINTER, PNUI, STATUS_ROWS, UI
 from guest_link import load_symbols
 from guest_ndless import R2023, phase_offset
+from pnos_resources import expand as expand_manifest
 from unicorn import arm_const as arm
 
 MIB = 1 << 20
@@ -34,7 +35,7 @@ STACK = 0x1800F000
 def templates(pnos: bytes, language: str) -> dict[int, str]:
     """Read the actual guest templates. Native formatting inserts units here."""
     pos, size = OS.unpack_from(pnos)[4:6]
-    body = pnos[pos : pos + size]
+    body = expand_manifest(pnos[pos : pos + size])
     tag, count, _ = disk.HEADER.unpack_from(body)
     assert tag == disk.MAGIC
     end = disk.HEADER.size + count * disk.ENTRY.size

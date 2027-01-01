@@ -1,9 +1,9 @@
 """Desktop-only 5.0 to 5.2 writer ABI. Operates on the phoeNirvana component in RAM."""
 
-from guest_link import _dest, _put, _word
-from guest_ndless import R2023
+from typing import NamedTuple
 
-EARLY = (0x103B5790, 0x103B6660, 0x103B3FD0, 0x103B4EA0, 0x103B2F50, 0x103B2090, 0x103B2EE0)
+from guest_link import _dest, _put, _word
+from guest_touch51 import SKIP
 
 # Restored argument loads in the original writer. Each must exactly match
 # both the reference word and the original 5.2 word at its relocated site.
@@ -17,6 +17,40 @@ LOADS = {
 }
 
 
+class Services(NamedTuple):
+    early_panel: bool
+    before_python: bool
+    legacy_writer: bool
+    literal_entry: bool
+
+
+def services(raw: bytes, symbols: dict[int, int]) -> Services:
+    """Resolve once on the unmodified OS for either host layout.
+
+    The short poll has only the sensor entry. The full interface also has
+    I2C and callback anchors. The writer prologue and parameter layout vary
+    independently of Python and of any optional Ndless SDK.
+    """
+    panel = {key for key in SKIP if key in symbols}
+    if panel != {0x1001F4FC} and panel != set(SKIP):
+        raise ValueError("incomplete sensor interface")
+    legacy = set()
+    for key, (modern, older, _) in LOADS.items():
+        value = _word(raw, symbols[key])
+        if value not in (modern, older):
+            raise ValueError(f"unknown writer argument at {key:#x}")
+        legacy.add(value == older)
+    prologue = (_word(raw, symbols[0x1005BBE0]), _word(raw, symbols[0x1005BC08]))
+    literal = prologue == (0xE59F2294, 0xE3A0E000)
+    if (
+        len(legacy) != 1
+        or (literal and False in legacy)
+        or (not literal and prologue != (0xE92D4FF0, 0xE1A04001))
+    ):
+        raise ValueError("inconsistent document writer layout")
+    return Services(len(panel) == 1, 0x10366BC4 not in symbols, True in legacy, literal)
+
+
 def matches(pc: int | None, old: int, actual: int) -> bool:
     if (pc, old, actual) in (
         (0x1005BBE0, 0xE92D4FF0, 0xE59F2294),
@@ -26,8 +60,8 @@ def matches(pc: int | None, old: int, actual: int) -> bool:
     return pc is not None and pc in LOADS and LOADS[pc][:2] == (old, actual)
 
 
-def bind_writer(image: bytearray, symbols: dict[int, int]) -> None:
-    if _word(image, 0x10000020) not in (*EARLY, *R2023["5.2.0.771"][1]):
+def bind_writer(image: bytearray, symbols: dict[int, int], abi: Services) -> None:
+    if not abi.legacy_writer:
         return
 
     def target(site: int) -> int:
@@ -35,7 +69,7 @@ def bind_writer(image: bytearray, symbols: dict[int, int]) -> None:
         addr = _dest(_word(image, pc), pc)
         if not 0x116C0000 <= addr < 0x116E0000:
             raise ValueError(f"unknown guard at {addr:#x}")
-        return addr
+        return int(addr)
 
     def replace(addr: int, old: int, new: int) -> None:
         if _word(image, addr) != old:
@@ -61,7 +95,7 @@ def bind_writer(image: bytearray, symbols: dict[int, int]) -> None:
         replace(frame + offset, old, new)
     # Context moved from sp+28 to sp+24. Keep sp+8 sticky state unchanged.
     replace(target(0x1005BDDC) + 0x24, 0xE5053014, 0xE5053010)
-    if _word(image, 0x10000020) in EARLY:
+    if abi.literal_entry:
         # 5.1 loads r2 before pushing the registers. Return to the original
         # push after reproducing the PC-relative load with a local literal.
         # 5.1 failure return needs only r4, leaving a literal slot.

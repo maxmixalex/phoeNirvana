@@ -146,12 +146,9 @@ def derive(
     from cx_guest.splash import BASE as SPLASH
     from guest_about import about_imports
     from guest_touch51 import SKIP, bind_early
-    from guest_writer import bind_writer, matches
+    from guest_writer import bind_writer, matches, services
 
-    version = stem.removesuffix("-cas").removesuffix("-exact")
-    early_panel = version.startswith(("5.0.", "5.1.0."))
-    before_python = version.startswith(("5.0.", "5.1."))
-    legacy_writer = before_python or version == "5.2.0.771"
+    abi = services(raw, symbols)
 
     operations = json.loads((maps / "cx.json").read_text())
     about_imports(work, True, operations["pointers"], operations["jumps"])
@@ -195,13 +192,13 @@ def derive(
         pc = BASE + pos * 4
         if 0x108CFB60 <= pc <= 0x10990170:
             continue  # Individual board reads are linked below from this OS.
-        if early_panel and imports.get(pc) in SKIP:
+        if abi.early_panel and imports.get(pc) in SKIP:
             continue
-        if before_python and imports.get(pc) == 0x10366BC4:
+        if abi.before_python and imports.get(pc) == 0x10366BC4:
             continue
         loc = move(pc)
         actual = _word(raw, loc)
-        if legacy_writer and matches(imports.get(pc), before, actual):
+        if abi.legacy_writer and matches(imports.get(pc), before, actual):
             before = actual
         if actual != before and not (
             ((actual ^ before) & 0xFF000000 == 0 and before & 0x0E000000 == 0x0A000000)
@@ -256,7 +253,7 @@ def derive(
         exact_descriptor=move(DESCRIPTOR) if exact else None,
         descriptor_only=stem == "5.0.0.1509-cas",
     )
-    if early_panel:
+    if abi.early_panel:
         bind_early(out, symbols, END)
-    bind_writer(out, symbols)
+    bind_writer(out, symbols, abi)
     return bytes(out)

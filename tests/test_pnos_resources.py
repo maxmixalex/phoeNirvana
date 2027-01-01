@@ -12,6 +12,7 @@ from zlib import crc32
 
 from boot_disk39 import PYLIB, stock_resources
 from boot_package import ENTRY, OS, PROFILE, pnos
+from pnos_resources import compact, expand
 
 EDITOR = Path(__file__).resolve().parents[1] / "tools/pnos/pnos.html"
 
@@ -49,6 +50,25 @@ def catalog(tag: bytes, key: int, identity: bytes) -> bytes:
 
 
 class PnosOptions(unittest.TestCase):
+    def test_streaming_references(self) -> None:
+        files = resources(PYLIB)
+        files["embedresources.zip"] = archive({"large": bytes(range(256)) * 700})
+        section = stock_resources(archive(files), "tcc2").manifest
+        packed = compact(section)
+        self.assertTrue(packed.startswith(b"PNFILES2"))
+        self.assertEqual(expand(packed), section)
+        self.assertEqual(expand(section), section)
+        table = 16 + 36 * struct.unpack_from("<I", packed, 8)[0]
+        count = struct.unpack_from("<I", packed, table)[0]
+        for bad in ((0, 0, 1), (0xFFFFFFFE, 0, 64), (4096, 4000, 128), (4096, 0, 0)):
+            # A valid table checksum cannot authorize a forward reference.
+            data = bytearray(packed)
+            pos = table + 8
+            struct.pack_into("<III", data, pos, *bad)
+            struct.pack_into("<I", data, table + 4, crc32(data[pos : pos + count * 12]))
+            with self.assertRaisesRegex(ValueError, "range"):
+                expand(bytes(data))
+
     def test_defaults_come_from_available_resources(self) -> None:
         for suffix in ("tco2", "tcc2", "tct2"):
             for libs, expected in [((), 2), (PYLIB, 3)]:

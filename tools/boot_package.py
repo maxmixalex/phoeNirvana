@@ -13,6 +13,7 @@ from zlib import crc32
 from boot_disk39 import stock_resources
 from boot_layers import BLOCK, CM, CX, apply, digest, encode_os, expand, runtime
 from guest_ndless import bind_cm_sdk, bind_ndless, profile_label
+from pnos_resources import compact_packet
 from resident_fast import install_cm_poll, install_resident_fast
 from resident_pages import private_pages
 from vbf_regions import install_regions
@@ -585,6 +586,8 @@ def prepare(
                 flush=True,
             )
     publish(out, bindings, debug_allow_cas=debug_allow_cas)
+    for path in sorted((files / "os").glob("*.pnos.tns")):
+        path.write_bytes(compact_packet(path.read_bytes()))
 
 
 def link(inputs: Path, out: Path, *, debug_allow_cas: bool = False) -> None:

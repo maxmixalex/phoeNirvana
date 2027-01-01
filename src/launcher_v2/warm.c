@@ -35,6 +35,7 @@ static struct {
     struct pnla_ops ops;
     struct pn_switch_plan plan;
     unsigned size, ready, extra, used;
+    uint32_t service_abi;
 } pw;
 
 /* The menu may use its original optional canvas before the transition.
@@ -155,8 +156,8 @@ int pnsg_switch_read(struct pn_switch_request* q) {
     int rc = -1;
     uint32_t saved = pnba_lock(), target = REG(base + 12);
     if (REG(base) != 0x33475350u || REG(base + 4) != (cx ? 0x116b0000u : 0x1153c000u) ||
-        target != (cx ? 0x131034ecu : 0x11e03528u) || REG(base + 16) != 83 || REG(flag) ||
-        REG(cx ? flag - 4 : flag + 4) || REG(cx ? flag - 8 : flag + 8) ||
+        target != (cx ? 0x131034ecu : 0x11e03528u) || REG(base + 16) != PNNEST_RETAINED_EPOCH ||
+        REG(flag) || REG(cx ? flag - 4 : flag + 4) || REG(cx ? flag - 8 : flag + 8) ||
         REG(cx ? flag + 4 : flag + 12) != 1 || q->bytes > sizeof(q->data))
         goto end;
     REG(flag) = 1;
@@ -181,8 +182,15 @@ end:
 int pn_touchpad_read(unsigned offset, unsigned last, void* packet) {
     return pw.touch && !pw.touch(offset, last, packet);
 }
+/* Retain the actual private service ABI, not the stock OS version.
+ * Both this and Documents were captured before the first detach. */
+static const struct pnnest_handoff* mounted_root(const struct pw_state* seed) {
+    if (pw.ui.cx)
+        return &((const struct cx_bindings*)(const void*)seed->bindings)->nest.handoff;
+    return (const void*)((const uint8_t*)seed->context + PNNEST_HANDOFF_OFFSET);
+}
 uint32_t pw_signature(void) {
-    return pw.ui.cx ? 0x103b1860u : 0x102dc6b0u;
+    return pw.service_abi;
 }
 
 static unsigned identity(uint32_t a, uint32_t length) {
@@ -245,13 +253,13 @@ static int bind_disk(struct pw_state* seed, struct pn_switch_plan* plan) {
         path[i + 2] = c == '/' ? '\\' : c;
     }
     if (path[127] || plan->slot >= PN_DISK_COUNT ||
-        pnnest_handoff_native_paths(&handoff, path, "A:\\documents"))
+        pnnest_handoff_native_paths(&handoff, path, mounted_root(seed)->host_documents))
         return 0;
     if (!pw.ui.cx) {
         uint8_t* context = (void*)seed->context;
         context[PN_DISK_SLOT] = (uint8_t)(plan->slot + 1);
         context[PN_DISK_SLOT + 1] = (uint8_t)~context[PN_DISK_SLOT];
-        memcpy(context + 0x4e0, &handoff, sizeof(handoff));
+        memcpy(context + PNNEST_HANDOFF_OFFSET, &handoff, sizeof(handoff));
         return 1;
     }
     struct cx_bindings* b = (void*)seed->bindings;
@@ -286,6 +294,10 @@ unsigned pw_prepare(uint32_t alloc, uint32_t release, uint32_t poll, uint32_t to
     pw.seed = seed;
     pw.ui.cx = seed->model == 1;
     pw.ui.product = seed->choices.product;
+    const struct pnnest_handoff* root = mounted_root(seed);
+    pw.service_abi = root->stock_signature;
+    if (!root->reserved || !pnnest_handoff_valid(root, PNNEST_BOOT_CONTEXT_BYTES, pw.service_abi))
+        return 0;
     if (!identity((uint32_t)base, PW_END) || !pw_power_ready(pw.ui.cx) || !setup_screen())
         return 0;
     if (!pn_switch_pick(&pw.ui, &seed->choices, seed->running))

@@ -3,9 +3,9 @@
  * Menu layout is independent of the later guest boot animation.
  */
 #include "disk_ui.h"
+#include "boot_package.h"
 #include "disk_font.private.h"
 #include "disk_setup.h"
-#include "boot_package.h"
 #include "pn_boot_logo.h"
 #include "pn_launcher_animation.h"
 
@@ -438,7 +438,8 @@ static void window_box(Screen* s, const char* title) {
 }
 static void caret(Screen* s, const char* name, unsigned n, unsigned from) {
     const unsigned x = 57 + 7 * from;
-    /* Include the previous caret after a deletion. Stop before the closing bracket. */
+    /* Include the previous caret after a deletion. Stop before the closing
+     * bracket. */
     unsigned end = n < PN_DISK_STEM ? n + 2 : n + 1;
     rect(s, x, 112, 7 * (end - from), 15, BLUE);
     text(s, name + from, x, 114, WHITE, CELL);
@@ -577,12 +578,15 @@ static void list_row(Screen* s, const char* const* items, unsigned k, unsigned y
     text(s, item, x, y + 2, highlight ? WHITE : INK, CELL);
     if (missing) {
         rect(s, 218, y + 1, 78, 13, GOLD);
-        text(s, "OS MISSING", 222, y + 3, INK, BOLD);
+        text(s, *missing ? "OS MISSING" : "NO RUNTIME", 222, y + 3, INK, BOLD);
     }
 }
 static void boot_caption(Screen* s, unsigned delay, const char* missing) {
     rect(s, 0, 200, 320, 28, BLUE);
-    if (missing) {
+    if (missing && !*missing) {
+        center(s, "Check the files in runtime/", 201, GOLD, CELL);
+        legend(s, 6, "[Enter]", "Details");
+    } else if (missing) {
         unsigned x = (320 - extent(missing, CELL) - 12 * 7) / 2;
         x = text(s, "Copy ", x, 201, WHITE, CELL);
         x = text(s, missing, x, 201, GOLD, CELL);
@@ -620,7 +624,7 @@ static void list_box(Screen* s, const char* title, const char* detail, const cha
         if (count == 1 && *detail) {
             center(s, detail, 119, INK, BOLD);
             if (!ui->read_only)
-                center(s, "Boot records are hidden.", 141, INK, CELL);
+                center(s, "[Scratchpad] Settings", 141, INK, CELL);
         }
         if (ui->read_only) {
             if (count > 1)

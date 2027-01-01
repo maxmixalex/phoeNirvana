@@ -2,9 +2,9 @@
  * Only the two small directories and the OS header are read during discovery.
  * The input streams are gathered in their decode order before host detach. */
 #include "boot_package.h"
-#include "pn_unified.h"
 #include "../../legacy/CM24/source/boot/include/pn_platform_identity.h"
 #include "pn_compressed.h"
+#include "pn_unified.h"
 #include <string.h>
 extern void* pn_malloc(uint32_t);
 extern void pn_free(void*);
@@ -114,27 +114,35 @@ static int matches(const struct pn_runtime_profile* p, const struct os* o) {
 }
 /* Compact profiles are contiguous. Opening the menu only reads this
  * roster, never a descriptor, edit dictionary or guest code. */
-static int discover(void* f, struct index* page, const struct pn_disk_progress* ui,
-                    struct pn_os_catalog* catalog, unsigned rows, unsigned* count) {
-    uint8_t* bytes = (uint8_t*)page;
+static int discover(void* f, const struct pn_disk_progress* ui, struct pn_os_catalog* catalog,
+                    unsigned rows, unsigned* count) {
+    /* Read straight into the output array. The source stride includes a
+     * checksum, so compaction can only move rows towards the front. */
+    uint8_t* bytes = (uint8_t*)catalog->profiles;
+    unsigned buffered = sizeof(catalog->profiles) / RECORD_BYTES;
+    if (buffered > rows)
+        buffered = rows;
+    if (buffered && pn_fread(bytes, 1, buffered * RECORD_BYTES, f) != buffered * RECORD_BYTES)
+        return 0;
     *count = 0;
-    for (unsigned i = 0; i < rows;) {
-        unsigned n = rows - i;
-        if (n > sizeof(*page) / RECORD_BYTES)
-            n = sizeof(*page) / RECORD_BYTES;
-        if (pn_fread(bytes, 1, n * RECORD_BYTES, f) != n * RECORD_BYTES)
-            return 0;
-        for (unsigned j = 0; j < n; ++j, ++i) {
-            unsigned id = catalog->ids[i];
-            struct pn_runtime_profile* profile = &catalog->profiles[*count];
+    for (unsigned i = 0; i < rows; ++i) {
+        struct {
             uint32_t checksum;
-            memcpy(&checksum, bytes + j * RECORD_BYTES, 4);
-            memcpy(profile, bytes + j * RECORD_BYTES + 4, sizeof(*profile));
-            if (pncp_crc32_extend(pncp_crc32_extend(0, &id, 4), profile, sizeof(*profile)) !=
-                checksum)
-                return 0;
-            if (compatible(ui, profile->family, id) && profile->label[0] && !profile->label[27])
-                catalog->ids[(*count)++] = id;
+            struct pn_runtime_profile profile;
+        } row;
+        _Static_assert(sizeof(row) == RECORD_BYTES, "runtime row stride");
+        if (i < buffered)
+            memcpy(&row, bytes + i * RECORD_BYTES, RECORD_BYTES);
+        else if (pn_fread(&row, 1, RECORD_BYTES, f) != RECORD_BYTES)
+            return 0;
+        unsigned id = catalog->ids[i];
+        if (pncp_crc32_extend(pncp_crc32_extend(0, &id, 4), &row.profile, sizeof(row.profile)) !=
+            row.checksum)
+            return 0;
+        if (compatible(ui, row.profile.family, id) && row.profile.label[0] &&
+            !row.profile.label[27]) {
+            catalog->profiles[*count] = row.profile;
+            catalog->ids[(*count)++] = id;
         }
     }
     return 1;
@@ -231,7 +239,7 @@ static int profiles(const char* path, unsigned n, const struct pn_disk_progress*
         count++;
     }
     if (ok && catalog) {
-        ok = discover(f, &index, ui, catalog, count, &count);
+        ok = discover(f, ui, catalog, count, &count);
     }
     if (pn_fclose(f) || !ok)
         return 0;

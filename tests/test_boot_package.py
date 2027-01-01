@@ -32,6 +32,7 @@ from boot_package import (
     unpack,
 )
 from build_cx_gate import PACKED, TABLE, table
+from pnos_resources import compact_packet
 from resident_pages import BASE, private_pages, small_page
 from vbf_regions import REGION_SLOTS, region_words
 
@@ -202,7 +203,7 @@ class Package(unittest.TestCase):
             rt.mkdir()
             parts = io.BytesIO()
             with zipfile.ZipFile(parts, "w") as archive:
-                archive.writestr("embedresources.zip", b"data" * 300000)
+                archive.writestr("embedresources.zip", bytes(range(256)) * 4688)
             manifest = install_manifest(parts.getvalue(), False, False)
             body = b"fake" * 20000
             host, prefix, suffix = b"host", b"guest", b"patches"
@@ -214,7 +215,10 @@ class Package(unittest.TestCase):
                 bundle(GUEST_TAG, [(CM, bytes(header) + prefix + suffix, len(prefix))], profiles)
             )
             src = folder / "arbitrary.pnos.tns"
-            src.write_bytes(pnos(CM, body, b"ignored", digest(body), manifest, 0))
+            legacy = pnos(CM, body, b"ignored", digest(body), manifest, 0)
+            packed = compact_packet(legacy)
+            self.assertLess(len(packed), len(legacy))
+            src.write_bytes(packed)
             self.assertEqual(int(subprocess.check_output([run, root, "ok", "1one;111"])), 0)
             # A partial update must identify the broken pair and leave an
             # existing disk and the last selection alone. Restoring the pair
@@ -243,7 +247,9 @@ class Package(unittest.TestCase):
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
             for tag in (b"PNGUES04", b"PNGUES05", b"PNGUES06", b"PNGUES07", b"PNGUES08"):
                 guest_file.write_bytes(tag + active[8:])
-                self.assertIn("Boot Manager | Launcher and runtime do not match.", trace_issue())
+                trace = trace_issue()
+                self.assertIn("Boot Manager | Launcher and runtime do not match.", trace)
+                self.assertIn("one [Unavailable]", trace)
             self.assertIn("standard or debug edition.", trace_issue("1x"))
             guest_file.write_bytes(active[:32])
             self.assertIn("Check runtime/guest.pnrt.tns", trace_issue())
@@ -259,6 +265,8 @@ class Package(unittest.TestCase):
             self.assertIn("Check runtime/host.pnrt.tns", trace_issue())
             missing.rename(host_file)
             self.assertEqual((disk.read_bytes(), state.read_bytes()), initial)
+            # Switching between packed and raw resources requires no reinstall.
+            src.write_bytes(legacy)
             self.assertEqual(int(subprocess.check_output([run, root, "ok", "!"])), 0)
             self.assertEqual(int(subprocess.check_output([run, root, "cx", "!"])), -1)
             src.write_bytes(pnos(CM, body, b"", digest(b"other"), manifest, 0))
