@@ -129,6 +129,15 @@ static PN_STORAGE_CODE void pnui_disk_rows(unsigned sectors, uint16_t out[3][32]
     values[3] = out[2];
 }
 
+/* Both native views use flowing text, including the locale's punctuation. */
+static PN_STORAGE_CODE const uint16_t* pnui_separator(const struct pnui_text* lang) {
+    if (lang->locale[0] == 'z' && lang->locale[1] == 'h')
+        return u"： ";
+    if (lang->locale[0] == 'f' && lang->locale[1] == 'r')
+        return u"\u00a0: ";
+    return u": ";
+}
+
 static PN_STORAGE_CODE void pnui_row(void* parent, const uint16_t* key, const uint16_t* value,
                                      const uint16_t* separator) {
     void* row = pnui_storage_ops.new_row(parent);
@@ -162,7 +171,7 @@ __attribute__((used)) static PN_STORAGE_CODE void pnui_available(void* row, cons
     else
         *pnui_append(available + i, unit) = 0;
     const uint16_t* effective = pnui_host(host, guest, available, unit);
-    const uint16_t* separator = lang->locale[0] == 'z' && lang->locale[1] == 'h' ? u"：" : u": ";
+    const uint16_t* separator = pnui_separator(lang);
     if (PN_STORAGE_INFO->sparse)
         pnui_row(parent, t->sparse_free, effective, separator);
     pnui_row(parent, t->host_free, host, separator);

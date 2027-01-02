@@ -150,8 +150,6 @@ __attribute__((target("thumb"))) static const uint16_t* pnui_version(uint16_t ou
     return out;
 }
 
-extern uint32_t png_gc(void);
-extern int png_width(uint32_t, int, const uint16_t*, int, int);
 
 /* Keep the original ARM callback ABI. Thumb UI code fits the smaller
  * CM reservation without borrowing any further pages from the heap. */

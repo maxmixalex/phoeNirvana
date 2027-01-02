@@ -66,7 +66,7 @@ static int retired_close(void) {
 }
 
 /* The caller has detached every guest filesystem. Only a confirmed target
- * may retire the current guest. A canceled picker resumes normal shutdown.
+ * may enter the next guest. Esc/On close on the same stack, then reboot.
  * The cooperative window must be idle: its old owner could enable IRQs
  * while resident storage is working. Keep the task record used by the
  * outer proof out of the launcher's input and scratch region. */

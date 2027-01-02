@@ -93,6 +93,17 @@ static void unmask(void* obj, uint32_t v) {
     (void)obj;
     pnba_unlock(v);
 }
+/* After document settlement the guest may rearm its wait cursor on a timer.
+ * Disable the plane and blank its sprite with PL111 transparent pixels. The
+ * next OS initializes its own cursor. No full LCD redraw or polling delay. */
+static void hide_cursor(void) {
+    uint32_t saved = pnba_lock();
+    REG(LCD + 0xc00) = 0;
+    for (unsigned offset = 0x800; offset < 0xc00; offset += 4)
+        REG(LCD + offset) = 0xaaaaaaaau;
+    drain();
+    pnba_unlock(saved);
+}
 static uint32_t ticks(void* obj) {
     (void)obj;
     watch();
@@ -101,7 +112,7 @@ static uint32_t ticks(void* obj) {
      * without stopping guest input, timers or power handling. */
     uint32_t cursor = REG(LCD + 0xc00);
     if (cursor & 1u)
-        REG(LCD + 0xc00) = cursor & ~1u;
+        hide_cursor();
     return REG(0x900d0024u);
 }
 static void prepare_screen(void* obj) {
@@ -127,6 +138,7 @@ static int setup_screen(void) {
     if (!stride || (ctl & 0xebf) != 0x82d || fb < CX_RAM ||
         fb > (pw.ui.cx ? CX_TOP : 0x12000000u) - CX_PIXELS || (fb & 7))
         return 0;
+    hide_cursor();
     pw.ops.lock = mask;
     pw.ops.unlock = unmask;
     pw.ops.ticks = ticks;
@@ -300,22 +312,36 @@ unsigned pw_prepare(uint32_t alloc, uint32_t release, uint32_t poll, uint32_t to
         return 0;
     if (!identity((uint32_t)base, PW_END) || !pw_power_ready(pw.ui.cx) || !setup_screen())
         return 0;
+    /* Once the picker runs, the stock watchdog task may have become
+     * runnable while the shutdown owner was polling keys. Even Esc/On
+     * must leave via the retained stack. With no target, close_host()
+     * still runs exactly once and the launcher cold-restarts the host. */
+    pw.ready = 0;
     if (!pn_switch_pick(&pw.ui, &seed->choices, seed->running))
-        return 0;
+        return PW_RETIRE;
     unsigned bytes = pn_boot_length(&pw.ui), slot;
-    if (bytes >= 146 &&
-        bytes < (pw.ui.cx ? PW_SCRATCH - PW_INPUT - PNND_RESOURCE_BYTES : 0x700000u) - PW_BYTES &&
-        pn_switch_inspect(&pw.ui, &slot) && pn_switch_idle() &&
-        identity(PW_INPUT, PW_LIMIT - PW_INPUT) &&
-        !cx_intersects(REG(LCD + 16), CX_PIXELS, PW_INPUT, PW_LIMIT - PW_INPUT)) {
+    const char* reason;
+    if (!pn_switch_idle())
+        reason = "Host storage read failed.";
+    else if (bytes < 146)
+        reason = "Cannot read OS or runtime.";
+    else if (bytes >=
+             (pw.ui.cx ? PW_SCRATCH - PW_INPUT - PNND_RESOURCE_BYTES : 0x700000u) - PW_BYTES)
+        reason = "Image exceeds loader memory.";
+    else if (!pn_switch_inspect(&pw.ui, &slot) || !pn_switch_idle())
+        reason = "Cannot open target disk.";
+    else if (!identity(PW_INPUT, PW_LIMIT - PW_INPUT) ||
+             cx_intersects(REG(LCD + 16), CX_PIXELS, PW_INPUT, PW_LIMIT - PW_INPUT))
+        reason = "Loader memory unavailable.";
+    else {
         pw.size = bytes;
         pw.ready = PW_SEED;
         return PW_RETIRE;
     }
     const char* action[] = {"Restart Host OS"};
     pw.ui.mode = PN_MENU_LIST;
-    menu(&pw.ui, "Switch stopped", "Check the target files.", action, 1);
-    return 0;
+    menu(&pw.ui, "Switch stopped", reason, action, 1);
+    return PW_RETIRE;
 }
 extern void pw_physical(uint8_t*) __attribute__((noreturn));
 /* Called only from the verified terminal path after document settlement
@@ -328,6 +354,7 @@ __attribute__((noreturn)) void pw_retired(int (*close_host)(void), uint8_t* base
                 pw.seed == (void*)(base + PW_DATA) && identity((uint32_t)base, PW_END) &&
                 identity(PW_INPUT, PW_LIMIT - PW_INPUT) &&
                 !cx_intersects(REG(LCD + 16), CX_PIXELS, PW_INPUT, PW_LIMIT - PW_INPUT);
+    hide_cursor();
     pw.ready = 0;
     pw.alloc = 0;
     pw.free = 0;

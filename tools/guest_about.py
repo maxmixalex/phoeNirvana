@@ -215,7 +215,7 @@ SECTIONS {{
     struct.pack_into("<I", image, hook, syms["pnui_show"])
 
 
-# Common 6.2-6.4 native Status layout. Match both row assignments, their
+# Common native Status layout. Match both row assignments, their
 # PC-relative calls to the same setter and the widget construction in between.
 # Keep all three guest pointers in the unused tail of the localized PNUI page.
 STATUS_ROWS = bytes.fromhex(
@@ -225,13 +225,27 @@ STATUS_ROWS = bytes.fromhex(
 
 
 def _bind_status(image: bytearray, cx: bool) -> None:
+    # BL offsets and the LDR displacement change with the literal pool.
+    # Identify the row by its argument moves, then resolve actual call
+    # targets below. The same pair of calls must build both native rows.
     rows = STATUS_ROWS
-    site = image.find(rows)
-    if site < 0:
-        rows = STATUS_ROWS.replace(bytes.fromhex("94a09fe5"), bytes.fromhex("98a09fe5"))
-        site = image.find(rows)
-    if site < 0 or site & 3 or image.find(rows, site + 1) >= 0:
+    anchor = rows[12:24]
+    positions = []
+    at = image.find(anchor)
+    while at >= 0:
+        start = at - 12
+        if (
+            start >= 272
+            and not start & 3
+            and image[start : start + 4] == rows[:4]
+            and image[start + 9 : start + 12] == rows[9:12]
+            and image[start + 28 : start + 40] == rows[28:40]
+        ):
+            positions.append(start)
+        at = image.find(anchor, at + 4)
+    if len(positions) != 1:
         raise ValueError("unknown guest Status row layout")
+    site = positions[0]
 
     def native_call(offset: int) -> int:
         if image[offset + 3] != 0xEB:

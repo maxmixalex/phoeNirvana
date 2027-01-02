@@ -137,11 +137,10 @@ static void pnui_show(void *parent) {
 #ifdef PNUI_LINKED
     pnui_disk_rows(disk,storage,values+4);
     if(phase==PNND_UNAVAILABLE)values[8]=u"N/A";
-    uint32_t gc=png_gc();
+    const uint16_t *separator=pnui_separator(t);
 #else
     uint16_t size[9];
     if(!(disk&511u))values[4]=pnui_mib(size,disk>>9);
-    uint32_t gc=FN(uint32_t (*)(void),PNUI_GC)();
 #endif
     for(unsigned i=0;i<sizeof(values)/sizeof(*values);++i){
 #ifdef PNUI_LINKED
@@ -160,18 +159,13 @@ static void pnui_show(void *parent) {
         while(*s)*w++=*s++;
         if(key==keys)keys=s+1;
 #ifdef PNUI_LINKED
-        int width=gc?png_width(gc,10,key,0,s-key):100;
+        /* The stock TextPane uses proportional glyphs and wraps whole rows.
+         * Keep labels and values in one flow, just like Handheld Status. */
+        w=pnui_append(w,separator);
 #else
-        int width=gc?FN(int (*)(uint32_t,int,const uint16_t *,int,int),PNUI_WIDTH)
-                    (gc,10,key,0,s-key):100;
+        *w++=(t->locale[0]=='z'&&t->locale[1]=='h')?0xff1au:':';
+        *w++=' ';
 #endif
-        /* Face 10 advances four pixels per ASCII space. */
-#ifdef PNUI_LINKED
-        unsigned pad=(width>=24&&width<128)?(132u-(unsigned)width)/4u:1u;
-#else
-        unsigned pad=(width>=24&&width<94)?(97u-(unsigned)width)/4u:1u;
-#endif
-        while(pad--)*w++=' ';
         for(s=values[i];*s;)*w++=*s++;
 #ifdef PNUI_LINKED
         /* The selected PNOS supplies the edition. A debug CX can run CAS

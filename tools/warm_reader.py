@@ -13,6 +13,9 @@ ENTRY = {False: 0x11E0E000, True: 0x1310E000}
 PTE = {False: 0x11542038, True: 0x116B6838}
 MAIL = {False: 0x11539A50, True: 0x11539000}
 ACTIVE = {False: 0x11E0DAE0, True: 0x1310D95C}
+# Same resident ABI relative to the private arena on both boards.
+STACK = {False: 0x11100000, True: 0x13100000}
+STATS = {cx: top - 0x100000 + 0x2DB0 for cx, top in STACK.items()}
 REL = {False: 0x10395630, True: 0x1046E8E4}
 GATE = {False: 0x11539998, True: 0x11538F30}
 SERVICE = {False: 0x11E03528, True: 0x131034EC}
@@ -46,6 +49,11 @@ def build(out: Path, cx: bool) -> bytes:
             "-fno-builtin",
             "-flto",
             "-nostdlib",
+            "-I",
+            SRC.parent / "stock_container",
+            "-I",
+            SRC.parent / "virtual_disk",
+            f"-DPN_WARM_STATS={STATS[cx]:#x}u",
             f"-DPN_WARM_PAYLOAD={MAIL[cx]:#x}u",
             f"-DPN_WARM_ACTIVE={ACTIVE[cx]:#x}u",
             f"-DPN_STOCK31_SIGNATURE={signature:#x}u",
@@ -69,7 +77,7 @@ def build(out: Path, cx: bool) -> bytes:
 def install(image: bytearray, pages: dict[int, int], out: Path, cx: bool) -> None:
     """Verify the existing resident ABI. The launcher carries the code separately."""
     entry, table = ENTRY[cx], limits(cx)[0]
-    top = 0x13100000 if cx else 0x11100000
+    top = STACK[cx]
     config = struct.unpack_from("<6I", image, GATE[cx] - BASE)
     if config != (0x33475350, table, top, SERVICE[cx], 83, 8192):
         raise ValueError("unexpected storage gateway profile")
@@ -88,6 +96,10 @@ def install(image: bytearray, pages: dict[int, int], out: Path, cx: bool) -> Non
     def offset(addr: int) -> int:
         return pages[addr & -4096] + (addr & 4095)
 
+    # The resident entry page has a literal reference to its state table.
+    state = struct.unpack_from("<I", image, offset((SERVICE[cx] & -65536) + 0xF4))[0]
+    if state != STATS[cx] or state & -4096 not in pages:
+        raise ValueError("inconsistent resident state binding")
     active = offset(ACTIVE[cx])
     if image[active : active + 3] != b"A:\\":
         raise ValueError("missing private disk path")

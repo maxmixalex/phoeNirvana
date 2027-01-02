@@ -100,10 +100,11 @@ def run(
     symbols = load_symbols(inputs / "relocations", name, key, digest)
     image = unpack(files, package.resolve(), family=family)
     cx = family == 1
-    # The early 5.0 literal pool is one instruction further away.
-    start = image.index(STATUS_ROWS[12:36]) - 12
-    assert image[start + 4 : start + 8] == STATUS_ROWS[4:8]
-    assert image[start + 8 : start + 12] in (STATUS_ROWS[8:12], bytes.fromhex("98a09fe5"))
+    # Locate the modified method independently of the linker's row search.
+    frame = bytes.fromhex("f0452de9 0cd04de2 0080a0e1")
+    start = image.index(frame) + 272
+    assert image[start + 12 : start + 24] == STATUS_ROWS[12:24]
+    assert image[start + 28 : start + 40] == STATUS_ROWS[28:40]
     site = start + BASE
     page = PNUI[cx]
     native_free, new, setter = struct.unpack_from("<3I", image, page - BASE + 4084)
@@ -215,7 +216,7 @@ def run(
         elif pc == width:
             result = 4 * len(text(c))
         elif pc == dialog:
-            about.extend(" ".join(line.split()) for line in text(c).splitlines())
+            about.extend(text(c).splitlines())
             # Model the iconless native message tree, not a null dialog.
             # Run the actual root accessor and both sizing routines.
             cpu.mem_write(window, bytes(5 * 512))
@@ -311,11 +312,11 @@ def run(
         assert about[2].endswith(f"{version} {edition}"), about
         assert about[4].endswith("32 MiB" + suffix) and about[5].endswith("25.90 MiB"), about
         if sparse:
-            assert about[6] == f"Sparse Disk Available {available} MiB", about
-        assert about[6 + sparse] == f"Host Disk Available {host_amount} MiB", about
+            assert about[6] == f"Sparse Disk Available: {available} MiB", about
+        assert about[6 + sparse] == f"Host Disk Available: {host_amount} MiB", about
         ndless = about[7 + sparse]
-        assert ndless == ("Ndless N/A" if no_ndless else "Ndless On"), about
-        assert about[1] == ("Host OS 4.5.0.1180" if cx else "Host OS 3.1.0.392"), about
+        assert ndless == ("Ndless: N/A" if no_ndless else "Ndless: On"), about
+        assert about[1] == ("Host OS: 4.5.0.1180" if cx else "Host OS: 3.1.0.392"), about
     # French is the one locale where the native Status unit is Mo.
     labels = templates(pnos, "fr")
     cpu.mem_write(LOCALE, b"fr\0")
@@ -330,6 +331,24 @@ def run(
     assert rows[1] == labels[space] % "25.9", rows
     assert len(rows) == 4 and rows[2].split()[-2:] == ["25.9", "Mo"], rows
     assert rows[3].split()[-2:] == ["44.32", "Mo"], rows
+    # Width metrics in the model do not represent CJK font advances. Verify
+    # the actual native text, especially the gap before each value.
+    for locale, host_label, sep in (
+        ("zh_CN", "宿主系统", "\uff1a "),
+        ("zh_TW", "宿主系統", "\uff1a "),
+        ("fr", "", "\u00a0: "),
+    ):
+        cpu.mem_write(LOCALE, locale.encode() + b"\0")
+        about.clear()
+        dialogs.clear()
+        invoke(read(PANEL_POINTER[cx]))
+        assert dialogs == [focus, show, close]
+        assert about[1].startswith(host_label)
+        assert all(
+            sep in line and not line.partition(sep)[2].startswith(" ") for line in about[:10]
+        ), (locale, about)
+        if verbose:
+            print(locale, about, flush=True)
     print(name, "CX" if cx else "CM", ndless, "OK" if not errors else errors[0], flush=True)
     return errors
 

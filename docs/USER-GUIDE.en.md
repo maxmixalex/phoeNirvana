@@ -1,14 +1,13 @@
-# phoeNirvana W68 on CM and CX
+# phoeNirvana W69 Debug on CM and CX
 
-Back up important records before updating. Use [5] → [9] to return to the original OS. Keep `boot/` and `os/` in place. Copy `launcher.tns` and `runtime/` from one W68 package into the existing launcher directory. Use the CX-debug package to test a CAS guest on a non-CAS CX. Use the standard package otherwise.
+Save your documents and restart the original OS. Back up your records. Leave `boot/` and `os/` in place. Copy the launcher and both runtime files from the W69 update into your existing launcher directory. The same Debug package works on CM and CX.
 
-Keep both `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. You can remove the old `runtime/guests/` directory and `runtime/links.pnrt.tns`. Existing W54–W67 PNOS packages and disks still work.
+Keep both `runtime/host.pnrt.tns` and `runtime/guest.pnrt.tns`. You can remove the old `runtime/guests/` directory and `runtime/links.pnrt.tns`. Existing W54–W68 PNOS packages and disks still work.
 
-Keep the original folder. Do not create a second `phoe/` inside it. W63 disks work in place. For W67 within the same edition, replacing the launcher alone is sufficient.
+Keep the original folder. Do not create a second `phoe/` inside it. W63 disks work in place. Even on W68, replace all three files together.
 
 - **NO RUNTIME** keeps readable disk names visible. Press [Enter] for details and replace the launcher and both runtime files from one package.
 - **OS MISSING** identifies the PNOS to put back in `os/`.
-- **CAS disks need CX-debug here** means the standard build on this non-CAS CX cannot open the CAS record. Use the CX-debug set.
 
 To save space, replace a PNOS with the compact package for the same release and edition. You can also open the old file in the new offline editor and save a compact copy. Back it up first. No disk reinstall is needed. Update the launcher before creating or upgrading disks from compact packages.
 
@@ -21,7 +20,7 @@ Start with working Ndless on the original OS. Keep the installed system if it al
 
 Keep your current 6.2, 6.3 or 6.4 installation. The 5.x and 6.0 guests are experimental and tested offline only. To try one, copy just the desired file from `phoe/os/` in the full archive and create a separate record. The whole catalog will not fit on the handheld. On a non-CAS CM or CX, choose an ordinary or Exact guest. A CAS host runs CAS guests. The debug build also accepts CAS on a non-CAS CX.
 
-For CX II-T Exact, the full archive includes compact copies of the W67 systems under `optional/w67-exact/`. Copy just one file such as `6.4.0.74-exact.pnos.tns` into `phoe/os/` and create a record for **6.4.0.74 Exact**. The available Exact releases are 6.2.0.333, 6.3.0.119 and 6.4.0.74. Guest Ndless r2023 covers 6.2 and 6.4. It shows **N/A** on 6.3. There is no need to transfer Flash or manufacturing data.
+For CX II-T Exact, choose one `-exact.pnos.tns` file from `phoe/os/` and create a record. Available releases include 5.0.0.1683, 5.1.0.177, 5.1.3.73, 5.2.0.771, 5.3.0.564, 5.3.2.129, 5.4.0.257, 5.4.0.259, 6.0.3.374, 6.2.0.333, 6.3.0.119 and 6.4.0.74. The same guest Ndless release list applies to Exact, standard and CAS editions. No separate flash image is needed.
 
 ## Exit or switch operating systems
 
@@ -60,7 +59,7 @@ Select a record and press **[Menu]**. Each record owns a folder. Its disk is `ph
 - **Reinstall Operating System...** refreshes resources from the same version. **Upgrade Operating System...** selects another supported version, including an older one.
 - **Delete...** asks you to confirm the name, then the folder. Confirming twice permanently removes the folder and its disk, documents, Ndless and Nest files. Press [Esc] or [N] at either prompt to cancel. Once **Deleting Boot Record** appears, wait for the list to return.
 
-W68 ships all available stock samples and Python libraries by default. The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
+W69 ships all available stock samples and Python libraries by default. The optional desktop tool `phoeNirvana.html` takes a matching `.pnos.tns` from `phoe/os/` as input. Select the examples and Python libraries to include. To restore missing resources, add the original update for the same edition and version. Put the output into `phoe/os/`. The most complete copy of each version wins, so move the full copy aside to use a smaller one. Existing disks stay unchanged until you reinstall.
 
 ## Sparse disks
 
