@@ -150,7 +150,6 @@ __attribute__((target("thumb"))) static const uint16_t* pnui_version(uint16_t ou
     return out;
 }
 
-
 /* Keep the original ARM callback ABI. Thumb UI code fits the smaller
  * CM reservation without borrowing any further pages from the heap. */
 #pragma GCC target("thumb")
